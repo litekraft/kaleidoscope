@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/litekraft/kaleidoscope"
+rust-version = "1.88"
+
+[workspace.dependencies]
+# internal
+kaleidoscope-core = { path = "crates/kaleidoscope-core" }
+
+# external
+serde = { version = "1", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "warn"
+dbg_macro = "warn"
+
+# Dependencies are optimised even in debug builds; geometry, nesting and rendering are slow at opt-level 0.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+panic = "unwind"
+lto = "thin"
+codegen-units = 1

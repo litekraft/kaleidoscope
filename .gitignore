@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+.DS_Store
+
+# Never commit real customer job files
+/corpus/
