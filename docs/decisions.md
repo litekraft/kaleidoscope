@@ -37,10 +37,16 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - One SQLite database per installation holds settings, the shop's machines and every job.
   - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
-  - Each entity is stored as its current state, keyed by its UUIDv7 as `TEXT`. Undo history lasts for the session.
+  - Each kind of thing the shop works with has its own table with typed columns (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Lengths are integer micrometres. Undo history lasts for the session.
   - Every committed transaction is written immediately. There is no Save button.
-  - The database schema is the native format, versioned from its first table.
+  - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets) load through its associations. It is synchronous, so the egui app needs no async runtime.
+  - The database schema is the native format: the migrations in `apps/kaleidoscope/migrations/`, embedded in the app, run at startup and recorded in Diesel's `__diesel_schema_migrations` table. A released migration never changes.
+  - Tables are `STRICT`. Diesel reads their `INTEGER` columns as `i32`, so `src/store/schema.patch` maps the 64-bit ones (timestamps, lengths) to `BigInt`.
+  - Domain types (`Uuid`, `Status`, later `Length`) cross into SQL through wrappers in the store, so engine crates stay free of database code.
+  - SQLite is bundled through `libsqlite3-sys`, compiled from SQLite's C source.
 - **Consequences:**
+  - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
+  - Contributors and CI need the Diesel CLI. `cargo xtask schema` fails when `schema.rs` no longer matches the migrations.
   - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
   - Sharing a job between installations needs a per-job export, planned when shops ask for it.
 
@@ -104,7 +110,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Context:** A job needs a name and a place in the job list. Its edits must undo and save like any other, and engine crates stay free of filesystem calls.
 - **Decision:**
   - One job is one document, edited through one session.
-  - The job's own fields live on a single top-level entity of kind `job`, created with the session and outside its undo history. Its ID is the job's ID in the store. Its only field is `name` until shops need more.
+  - The job's own fields live on a single top-level entity of kind `job`, created with the session and outside its undo history. Its ID is the job's ID in the store. Its fields are `name` and `status`, and the store also records when the job was created and last changed.
   - `job.set` edits it. The generic entity commands refuse the `job` kind, and `entity.delete` refuses the job entity.
   - Creating, listing, opening and deleting jobs belong to the app's store, not the command registry: they touch the filesystem and are not undo steps.
 - **Consequences:**
@@ -112,3 +118,12 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The job list reads names from the store without loading whole documents.
   - An MCP server runs inside the app process, sharing its store and open session.
   - Customer and other job fields arrive as new `job` properties.
+
+## 2026-10-18: Job status is a fixed list
+- **Context:** Shops track where each job stands. Unlike cabinet type or finish, the app itself acts on a job's stage: the job list shows it, and sorting, filtering and reports by stage need every job to use the same values.
+- **Decision:**
+  - A job's status is one of Quoting, Approved, Design, Build, On Hold and Completed, defined as `kaleidoscope_model::Status`. A new job starts as Quoting.
+  - Each status has a stable key (`quoting`, `on_hold`, …) for storage and commands, separate from the label the UI shows. The `job` table's `CHECK` constraint accepts only these keys.
+- **Consequences:**
+  - A label can be reworded without a migration. A new status is a new key in `Status` plus a migration that widens the `CHECK`.
+  - Code that reads a status from the database treats an unknown key as an error, never a crash.
