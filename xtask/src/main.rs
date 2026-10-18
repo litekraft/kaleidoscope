@@ -10,15 +10,13 @@ usage: cargo xtask <command>
 
 commands:
   layers   check crate dependencies against the layers in docs/architecture.md
-  wasm     build every layered crate for wasm32-unknown-unknown
   package  build the desktop installers for this OS into target/packages (needs cargo-packager)
-  ci       fmt --check, clippy -D warnings, test, layers, wasm (stops at the first failure)
+  ci       fmt --check, clippy -D warnings, test, layers (stops at the first failure)
 ";
 
 fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         Some("layers") => layers_cmd(),
-        Some("wasm") => wasm_cmd(),
         Some("package") => package_cmd(),
         Some("ci") => ci_cmd(),
         Some("-h" | "--help" | "help") | None => {
@@ -105,24 +103,6 @@ fn layers_cmd() -> Result<(), String> {
     Err(format!("{} layering violation(s)", violations.len()))
 }
 
-fn wasm_cmd() -> Result<(), String> {
-    let crates: Vec<String> = workspace_crates()?
-        .into_iter()
-        .filter(|c| {
-            matches!(
-                layers::classify(&c.name),
-                Some(layers::Class::Layer(_) | layers::Class::Format)
-            )
-        })
-        .map(|c| c.name)
-        .collect();
-    let mut args = vec!["build", "--target", "wasm32-unknown-unknown"];
-    for c in &crates {
-        args.extend(["-p", c.as_str()]);
-    }
-    run(&args)
-}
-
 fn package_cmd() -> Result<(), String> {
     let formats = match std::env::consts::OS {
         "macos" => "dmg",
@@ -135,7 +115,7 @@ fn package_cmd() -> Result<(), String> {
 
 fn ci_cmd() -> Result<(), String> {
     type Step = (&'static str, fn() -> Result<(), String>);
-    let steps: [Step; 5] = [
+    let steps: [Step; 4] = [
         ("fmt", || run(&["fmt", "--all", "--", "--check"])),
         ("clippy", || {
             run(&[
@@ -151,7 +131,6 @@ fn ci_cmd() -> Result<(), String> {
         }),
         ("test", || run(&["test", "--workspace", "--profile", "ci"])),
         ("layers", layers_cmd),
-        ("wasm", wasm_cmd),
     ];
     for (name, step) in steps {
         eprintln!("\n=== ci: {name} ===");

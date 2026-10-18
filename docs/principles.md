@@ -18,7 +18,7 @@ All behaviour lives in the engine as typed commands in a single registry. The de
 Crates belong to the layers listed in `docs/architecture.md`. A crate depends only on lower layers. Format crates depend only on `core`. `cargo xtask layers` enforces this from the table in `xtask/src/layers.rs`, where every new crate must be registered.
 
 ## 6. Native and portable
-Pure Rust, with a native egui/eframe UI on wgpu. No Electron, Tauri or webviews. Runs on macOS, Windows and Linux. Engine crates make no OS or filesystem calls, so they also build for wasm32.
+Pure Rust, with a native egui/eframe UI on wgpu. No Electron, Tauri or webviews. Runs on macOS, Windows and Linux. Engine crates make no OS or filesystem calls.
 
 ## 7. Exact numbers
 Lengths are `kaleidoscope_core::Length`, stored as integer micrometres. Never store dimensions as `f64`. Inches and millimetres exist only at the edges (UI, I/O).

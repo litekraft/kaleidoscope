@@ -1,6 +1,6 @@
 //! Layer L0: units, geometry primitives and shared types.
 //!
-//! No filesystem or OS access here, so this crate can target wasm32.
+//! No filesystem or OS access here.
 
 pub mod units;
 

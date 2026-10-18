@@ -7,7 +7,7 @@ Entry point for contributors and AI agents. Read these before doing anything:
 Each fact lives in exactly one file. Link to it rather than repeating it.
 
 ## Before you finish
-- `cargo fmt --all`, then `cargo xtask ci` (fmt check, clippy, tests, layering, wasm build).
+- `cargo fmt --all`, then `cargo xtask ci` (fmt check, clippy, tests, layering).
 - Keep commits small and focused, with a clear subject line.
 
 ## Agent skills
