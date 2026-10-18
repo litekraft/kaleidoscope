@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor B, stages</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&amp;family=Source+Code+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5c5189}a:hover{color:#1c1c1c}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:inherit}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: grid; grid-template-columns: 88px minmax(0, 1fr); background: #f7f7f7; color: #1c1c1c; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; overflow: hidden">
+
+<nav aria-label="Stages" style="border-right: 1px solid #d4d4d4; display: flex; flex-direction: column; padding: 12px 8px; gap: 4px">
+<span style="font-weight: 500; text-align: center; padding: 4px 0 12px">K</span>
+<sc-for list="{{stages}}" as="s" hint-placeholder-count="6">
+<button aria-current="{{s.current}}" style="{{s.style}}"><span style="font-family: 'Source Code Pro', monospace; font-size: 11px; color: #5c5c5c">{{s.n}}</span><span>{{s.label}}</span></button>
+</sc-for>
+</nav>
+
+<div style="display: flex; flex-direction: column; min-width: 0; min-height: 0">
+<header style="height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #d4d4d4">
+<span style="font-weight: 500">Henderson kitchen</span>
+<label style="display: flex; align-items: center; gap: 8px; color: #5c5c5c">Status
+<select style="height: 24px; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 4px; color: #1c1c1c"><option>Design</option></select></label>
+<div role="tablist" aria-label="Rooms" style="display: flex; gap: 16px; margin-left: 16px; align-self: stretch; align-items: stretch">
+<button role="tab" aria-selected="true" style="border: 0; border-bottom: 2px solid #5c5189; background: transparent; padding: 0">Kitchen</button>
+<button role="tab" style="border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0; color: #5c5c5c">Pantry</button>
+<button style="border: 0; background: transparent; padding: 0; color: #5c5c5c">Add room</button>
+</div>
+<div style="flex-grow: 1"></div>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Undo</button>
+<button style="height: 24px; padding: 0 12px; border: 1px solid #5c5189; background: #c4bee6">Next: parts</button>
+</header>
+
+<div style="flex-grow: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 352px">
+<div style="display: flex; flex-direction: column; min-width: 0; border-right: 1px solid #d4d4d4">
+
+<main style="position: relative; flex-grow: 1; background: #ffffff; overflow: hidden">
+<img src="../drawings/kitchen-3d-plain.svg" alt="3D view of the kitchen with the SB36 sink base selected" style="position: absolute; left: 0; top: 8px; width: 100%; height: calc(100% - 16px); object-fit: contain">
+<div style="position: absolute; top: 12px; left: 12px; display: flex; gap: 4px">
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Orbit</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Front</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Top</button>
+</div>
+<div style="position: absolute; top: 12px; right: 12px; display: flex; gap: 4px">
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Materials</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Hide wall cabinets</button>
+</div>
+</main>
+
+<section aria-label="Wall elevation" style="height: 360px; flex-shrink: 0; border-top: 1px solid #d4d4d4; display: flex; flex-direction: column">
+<div style="height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #d4d4d4">
+<div role="tablist" aria-label="Walls" style="display: flex; gap: 16px; align-self: stretch">
+<button role="tab" aria-selected="true" style="border: 0; border-bottom: 2px solid #5c5189; background: transparent; padding: 0">North wall</button>
+<button role="tab" style="border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0; color: #5c5c5c">West wall</button>
+<button role="tab" style="border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0; color: #5c5c5c">Island</button>
+</div>
+<span style="font-size: 11px; color: #5c5c5c"><span style="font-family: 'Source Code Pro', monospace">168 in</span> wall, <span style="font-family: 'Source Code Pro', monospace">0 in</span> left over</span>
+<div style="flex-grow: 1"></div>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Add filler</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Distribute widths</button>
+</div>
+<div style="flex-grow: 1; background: #ffffff; display: flex; justify-content: center; align-items: center">
+<div style="position: relative; width: 504px; height: 300px">
+<div style="position: absolute; left: 0; top: 0; width: 504px; height: 270px; background: #fafafa; border-bottom: 2px solid #1c1c1c"></div>
+<div style="position: absolute; left: 174px; top: 30px; width: 84px; height: 108px; border: 1px solid #b5b5b5; box-sizing: border-box; background: #ffffff; display: flex; align-items: center; justify-content: center; font-size: 11px; color: #8c8c8c">Window</div>
+<sc-for list="{{elev}}" as="c" hint-placeholder-count="11">
+<div style="{{c.style}}">{{c.label}}</div>
+</sc-for>
+<div style="position: absolute; left: 0; top: 162px; width: 414px; height: 5px; background: #d4d4d4; border: 1px solid #8c8c8c; box-sizing: border-box"></div>
+<sc-for list="{{chain}}" as="d" hint-placeholder-count="6">
+<div style="{{d.style}}">{{d.label}}</div>
+</sc-for>
+</div>
+</div>
+</section>
+</div>
+
+<aside aria-label="Properties" style="display: flex; flex-direction: column; min-height: 0; overflow: hidden">
+<div style="padding: 16px; border-bottom: 1px solid #d4d4d4">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 500">SB36 Sink base</h2>
+<p style="margin: 4px 0 0; font-size: 11px; line-height: 14px; color: #5c5c5c">North wall, position <span style="font-family: 'Source Code Pro', monospace">3</span> of <span style="font-family: 'Source Code Pro', monospace">6</span></p>
+</div>
+
+<details open="" style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▾</span><span>Cabinet</span></summary>
+<div style="padding: 0 16px 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Width</span><input value="36 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 6px; font-family: 'Source Code Pro', monospace"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Height</span><input value="34.5 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 6px; font-family: 'Source Code Pro', monospace"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Depth</span><input value="24 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 6px; font-family: 'Source Code Pro', monospace"></label>
+</div>
+</details>
+
+<sc-for list="{{closed}}" as="s" hint-placeholder-count="2">
+<details style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▸</span><span>{{s.name}}</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">{{s.summary}}</span></summary>
+</details>
+</sc-for>
+
+<details open="" style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▾</span><span>Fronts</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">2 doors, false front</span></summary>
+<ul style="list-style: none; margin: 0; padding: 0 16px 12px 36px; display: flex; flex-direction: column">
+<li style="display: flex; align-items: center; height: 28px; gap: 8px; border-bottom: 1px solid #d4d4d4"><span>False front</span><span style="margin-left: auto; font-family: 'Source Code Pro', monospace; color: #5c5c5c">35.75 × 5.5</span></li>
+<li style="display: flex; align-items: center; height: 28px; gap: 8px; border-bottom: 1px solid #d4d4d4; background: #eeecfb; margin: 0 -8px; padding: 0 8px"><span>Left door</span><span style="margin-left: auto; font-family: 'Source Code Pro', monospace; color: #5c5c5c">17.81 × 24.25</span></li>
+<li style="display: flex; align-items: center; height: 28px; gap: 8px"><span>Right door</span><span style="margin-left: auto; font-family: 'Source Code Pro', monospace; color: #5c5c5c">17.81 × 24.25</span></li>
+</ul>
+<div style="margin: 0 16px 16px 36px; padding: 12px; border: 1px solid #d4d4d4; background: #ffffff; display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 11px; color: #5c5c5c">Left door</span>
+<label style="display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px"><span>Hinge side</span><select style="height: 24px; border: 1px solid #8c8c8c; background: #ffffff"><option>Left</option></select></label>
+<label style="display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px"><span>Hinges</span><input value="2, soft close" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 6px"></label>
+<label style="display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px"><span>Pull</span><input value="Bar, 5 in, vertical" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 6px"></label>
+</div>
+</details>
+
+<sc-for list="{{closed2}}" as="s" hint-placeholder-count="2">
+<details style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▸</span><span>{{s.name}}</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">{{s.summary}}</span></summary>
+</details>
+</sc-for>
+</aside>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const names = ['Room', 'Layout', 'Cabinets', 'Parts', 'Nest', 'Export'];
+    const stages = names.map((label, i) => {
+      const on = i === 2, done = i < 2;
+      return {
+        n: String(i + 1), label, current: on ? 'step' : 'false',
+        style: 'display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0; border: 1px solid ' + (on ? '#5c5189' : 'transparent') + '; background: ' + (on ? '#c4bee6' : 'transparent') + '; color: ' + (done || on ? '#1c1c1c' : '#5c5c5c') + ';',
+      };
+    });
+    const S = 3, T = 90;
+    const cell = 'position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-family: "Source Code Pro", monospace; font-size: 11px;';
+    const box = (x, w, z0, z1, label, sel, fill) => ({
+      label,
+      style: cell + 'left: ' + x * S + 'px; width: ' + w * S + 'px; top: ' + (T - z1) * S + 'px; height: ' + (z1 - z0) * S + 'px; background: ' + (sel ? '#eeecfb' : fill || '#f7f7f7') + '; border: ' + (sel ? '2px solid #5c5189' : '1px solid #8c8c8c') + '; color: ' + (sel ? '#5c5189' : '#5c5c5c') + ';',
+    });
+    const elev = [
+      box(0, 36, 4, 34.5, 'BC36'), box(36, 18, 4, 34.5, 'DB18'), box(54, 36, 4, 34.5, 'SB36', true),
+      box(90, 24, 4, 34.5, 'DW24', false, '#e9e9e9'), box(114, 24, 4, 34.5, 'B24'), box(138, 30, 0, 84, 'T30'),
+      box(0, 36, 54, 84, 'W3630'), box(36, 18, 54, 84, 'W1830'), box(90, 24, 54, 84, 'W2430'), box(114, 24, 54, 84, 'W2430'),
+      box(3, 132, 0, 4, '', false, '#d4d4d4'),
+    ];
+    const xs = [0, 36, 54, 90, 114, 138, 168];
+    const chain = xs.slice(0, -1).map((x, i) => ({
+      label: String(xs[i + 1] - x),
+      style: 'position: absolute; top: 280px; height: 14px; left: ' + x * S + 'px; width: ' + (xs[i + 1] - x) * S + 'px; border-left: 1px solid #5c5189; border-right: 1px solid #5c5189; border-top: 1px solid #5c5189; box-sizing: border-box; text-align: center; font-family: "Source Code Pro", monospace; font-size: 11px; line-height: 14px; color: #5c5189;' + (i === 2 ? 'background: #eeecfb;' : ''),
+    }));
+    const closed = [
+      { name: 'Carcass', summary: '3/4 in plywood, dado' },
+      { name: 'Inserts', summary: 'None' },
+    ];
+    const closed2 = [
+      { name: 'Hardware', summary: '4 hinges' },
+      { name: 'Machining', summary: '40 shelf pins, 4 cup bores' },
+    ];
+    return { stages, elev, chain, closed, closed2 };
+  }
+}
+</script>
+</body>
+</html>

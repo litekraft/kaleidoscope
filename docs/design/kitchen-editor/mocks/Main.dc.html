@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor A, inspector</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&amp;family=Source+Code+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5c5189}a:hover{color:#1c1c1c}
+button{font:inherit;color:inherit;cursor:pointer}
+input{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; flex-direction: column; background: #f7f7f7; color: #1c1c1c; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; overflow: hidden">
+
+<header style="height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #d4d4d4">
+<span style="font-weight: 500">Kaleidoscope</span>
+<nav aria-label="Breadcrumb" style="display: flex; align-items: center; gap: 8px; color: #5c5c5c">
+<a href="#" style="color: #5c5c5c; text-decoration: none">Henderson kitchen</a><span aria-hidden="true">/</span>
+<a href="#" style="color: #5c5c5c; text-decoration: none">Kitchen</a><span aria-hidden="true">/</span>
+<a href="#" style="color: #5c5c5c; text-decoration: none">North wall</a><span aria-hidden="true">/</span>
+<a href="#" style="color: #5c5c5c; text-decoration: none">Base run</a><span aria-hidden="true">/</span>
+<span style="color: #1c1c1c">SB36 Sink base</span>
+</nav>
+<div style="flex-grow: 1"></div>
+<div role="tablist" aria-label="Workflow" style="display: flex; border: 1px solid #8c8c8c">
+<button role="tab" aria-selected="true" style="height: 24px; padding: 0 12px; border: 0; background: #eeecfb; border-right: 1px solid #8c8c8c">Design</button>
+<button role="tab" style="height: 24px; padding: 0 12px; border: 0; background: transparent; border-right: 1px solid #8c8c8c">Parts <span style="font-family: 'Source Code Pro', monospace; color: #5c5c5c">112</span></button>
+<button role="tab" style="height: 24px; padding: 0 12px; border: 0; background: transparent; border-right: 1px solid #8c8c8c">Nest <span style="font-family: 'Source Code Pro', monospace; color: #5c5c5c">7</span></button>
+<button role="tab" style="height: 24px; padding: 0 12px; border: 0; background: transparent">Export</button>
+</div>
+<button style="height: 24px; padding: 0 12px; border: 1px solid #5c5189; background: #c4bee6; color: #1c1c1c">Nest parts</button>
+</header>
+
+<div style="flex-grow: 1; min-height: 0; display: grid; grid-template-columns: 264px minmax(0, 1fr) 344px">
+
+<aside aria-label="Room" style="border-right: 1px solid #d4d4d4; display: flex; flex-direction: column; min-height: 0">
+<div style="padding: 16px 16px 8px; display: flex; align-items: baseline; gap: 8px">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 500">Kitchen</h2>
+<span style="font-family: 'Source Code Pro', monospace; color: #5c5c5c; font-size: 11px">168 × 150 in</span>
+</div>
+<ul style="list-style: none; margin: 0; padding: 0 8px; flex-grow: 1">
+<sc-for list="{{tree}}" as="row" hint-placeholder-count="14">
+<li style="{{row.style}}"><span style="color: #8c8c8c; width: 12px; display: inline-block">{{row.caret}}</span><span style="font-family: 'Source Code Pro', monospace; min-width: 40px; display: inline-block">{{row.code}}</span><span>{{row.name}}</span><span style="margin-left: auto; color: #5c5c5c; font-family: 'Source Code Pro', monospace; font-size: 11px">{{row.meta}}</span></li>
+</sc-for>
+</ul>
+<div style="border-top: 1px solid #d4d4d4; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="color: #5c5c5c">Add from library</span>
+<input placeholder="Base, wall, tall, vanity…" style="height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 8px"></label>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px">
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Base</button>
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Wall</button>
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Tall</button>
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Corner</button>
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Filler</button>
+<button style="height: 24px; border: 1px solid #8c8c8c; background: #e9e9e9">Panel</button>
+</div>
+</div>
+</aside>
+
+<main style="position: relative; background: #ffffff; min-width: 0; overflow: hidden">
+<img src="../drawings/kitchen-3d.svg" alt="3D view of the kitchen: L-shaped run on the north and west walls, tall oven cabinet, island; SB36 sink base selected" style="position: absolute; left: 24px; right: 24px; top: 56px; bottom: 64px; width: calc(100% - 48px); height: calc(100% - 120px); object-fit: contain">
+<div style="position: absolute; top: 16px; left: 16px; display: flex; border: 1px solid #8c8c8c; background: #f7f7f7">
+<button style="height: 24px; padding: 0 10px; border: 0; background: #eeecfb; border-right: 1px solid #8c8c8c">3D</button>
+<button style="height: 24px; padding: 0 10px; border: 0; background: transparent; border-right: 1px solid #8c8c8c">Plan</button>
+<button style="height: 24px; padding: 0 10px; border: 0; background: transparent; border-right: 1px solid #8c8c8c">Elevation</button>
+<button style="height: 24px; padding: 0 10px; border: 0; background: transparent">Split</button>
+</div>
+<div style="position: absolute; top: 16px; right: 16px; display: flex; gap: 4px">
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #eeecfb">Dimensions</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Section</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #f7f7f7">Fit</button>
+</div>
+<div role="toolbar" aria-label="Tools" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; border: 1px solid #d4d4d4; background: #f7f7f7">
+<button style="height: 24px; padding: 0 10px; border: 1px solid #5c5189; background: #c4bee6">Select</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent">Move</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent">Add cabinet</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent">Fill run</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent">Measure</button>
+<span aria-hidden="true" style="width: 1px; background: #d4d4d4; margin: 0 4px"></span>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent">Walls</button>
+</div>
+<p style="position: absolute; bottom: 20px; left: 16px; margin: 0; font-size: 11px; line-height: 14px; color: #5c5c5c">Snapped to North base run, <span style="font-family: 'Source Code Pro', monospace">54 in</span> from corner</p>
+</main>
+
+<aside aria-label="Properties" style="border-left: 1px solid #d4d4d4; display: flex; flex-direction: column; min-height: 0">
+<div style="padding: 16px 16px 0">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 500">SB36 Sink base</h2>
+<p style="margin: 4px 0 0; font-size: 11px; line-height: 14px; color: #5c5c5c">From template Sink base, 2 doors · <a href="#">Detach</a></p>
+</div>
+<div role="tablist" aria-label="Cabinet levels" style="display: flex; gap: 16px; padding: 12px 16px 0; border-bottom: 1px solid #d4d4d4">
+<button role="tab" aria-selected="true" style="height: 28px; padding: 0; border: 0; border-bottom: 2px solid #5c5189; background: transparent">Cabinet</button>
+<button role="tab" style="height: 28px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5c5c5c">Carcass</button>
+<button role="tab" style="height: 28px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5c5c5c">Inserts</button>
+<button role="tab" style="height: 28px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5c5c5c">Fronts</button>
+<button role="tab" style="height: 28px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5c5c5c">Parts <span style="font-family: 'Source Code Pro', monospace">9</span></button>
+</div>
+<div style="flex-grow: 1; padding: 0 16px; display: flex; flex-direction: column">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="5">
+<section style="padding: 12px 0; border-bottom: 1px solid #d4d4d4; display: flex; flex-direction: column; gap: 6px">
+<h3 style="margin: 0 0 2px; font-size: 13px; font-weight: 400; color: #5c5c5c">{{g.name}}</h3>
+<sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+<label style="display: grid; grid-template-columns: 104px minmax(0, 1fr) 44px; align-items: center; gap: 8px">
+<span>{{r.label}}</span>
+<span style="display: flex; align-items: center; height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 8px">
+<input value="{{r.value}}" readonly style="{{r.inputStyle}}">
+<span style="font-size: 11px; color: #5c5c5c">{{r.unit}}</span>
+</span>
+<span style="font-size: 11px; color: #5c5189">{{r.note}}</span>
+</label>
+</sc-for>
+</section>
+</sc-for>
+</div>
+<div style="padding: 16px; display: flex; gap: 8px; border-top: 1px solid #d4d4d4">
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Reset to template</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Save as template</button>
+</div>
+</aside>
+</div>
+
+<footer style="height: 24px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid #d4d4d4; font-size: 11px; color: #5c5c5c">
+<span><span style="font-family: 'Source Code Pro', monospace">15</span> cabinets</span>
+<span><span style="font-family: 'Source Code Pro', monospace">112</span> parts</span>
+<span><span style="font-family: 'Source Code Pro', monospace">7</span> sheets of 3/4 in plywood</span>
+<span style="margin-left: auto">Snap <span style="font-family: 'Source Code Pro', monospace">1/16 in</span></span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const base = 'display: flex; align-items: center; gap: 4px; height: 24px; padding-right: 8px;';
+    const rows = [
+      [0, '▾', '', 'North wall', '168 in'],
+      [1, '▾', '', 'Base run', '5'],
+      [2, '', 'BC36', 'Blind corner', ''],
+      [2, '', 'DB18', 'Drawer base', ''],
+      [2, '', 'SB36', 'Sink base', '', true],
+      [2, '', 'DW24', 'Dishwasher', ''],
+      [2, '', 'B24', 'Base', ''],
+      [1, '▸', '', 'Wall run', '4'],
+      [1, '', 'T30', 'Oven tower', ''],
+      [0, '▾', '', 'West wall', '150 in'],
+      [1, '▸', '', 'Base run', '3'],
+      [1, '▸', '', 'Wall run', '3'],
+      [0, '▸', '', 'Island', '3'],
+    ];
+    const tree = rows.map(([d, caret, code, name, meta, sel]) => ({
+      caret, code, name, meta,
+      style: base + 'padding-left: ' + (8 + d * 16) + 'px;' + (sel ? 'background: #eeecfb; outline: 1px solid #5c5189; outline-offset: -1px;' : ''),
+    }));
+    const num = 'flex-grow: 1; min-width: 0; border: 0; padding: 0; background: transparent; font-family: "Source Code Pro", monospace; font-size: 13px; outline: none;';
+    const txt = 'flex-grow: 1; min-width: 0; border: 0; padding: 0; background: transparent; outline: none;';
+    const r = (label, value, unit, note) => ({ label, value, unit: unit || '', note: note || '', inputStyle: unit ? num : txt });
+    const groups = [
+      { name: 'Size', rows: [r('Width', '36', 'in', 'edited'), r('Height', '34.5', 'in'), r('Depth', '24', 'in')] },
+      { name: 'Placement', rows: [r('Run', 'North base run'), r('From corner', '54', 'in'), r('Elevation', '0', 'in')] },
+      { name: 'Toe kick', rows: [r('Height', '4', 'in'), r('Setback', '3', 'in')] },
+      { name: 'Construction', rows: [r('Material', '3/4 in plywood'), r('Joinery', 'Dado and screw'), r('Back', 'Full, captured')] },
+      { name: 'Fronts', rows: [r('Style', 'Slab'), r('Overlay', 'Full'), r('Reveal', '0.125', 'in')] },
+    ];
+    return { tree, groups };
+  }
+}
+</script>
+</body>
+</html>

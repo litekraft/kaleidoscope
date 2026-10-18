@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor A refined, cabinet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&amp;family=Source+Code+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5c5189}a:hover{color:#1c1c1c}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:inherit}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: grid; grid-template-columns: 104px minmax(0, 1fr); background: #f7f7f7; color: #1c1c1c; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; overflow: hidden">
+
+<nav aria-label="Workflow" style="border-right: 1px solid #d4d4d4; display: flex; flex-direction: column; padding: 0 8px 12px; gap: 4px">
+<span style="height: 44px; display: flex; align-items: center; justify-content: center; font-weight: 500">K</span>
+<sc-for list="{{stages}}" as="s" hint-placeholder-count="5">
+<button aria-current="{{s.current}}" style="{{s.style}}"><span>{{s.label}}</span><span style="font-size: 11px; line-height: 14px; color: #5c5c5c">{{s.meta}}</span></button>
+</sc-for>
+<div style="flex-grow: 1"></div>
+<button style="padding: 12px 0; border: 1px solid transparent; background: transparent; color: #5c5c5c">Library</button>
+</nav>
+
+<div style="display: flex; flex-direction: column; min-width: 0; min-height: 0">
+<header style="height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #d4d4d4">
+<nav aria-label="Breadcrumb" style="display: flex; align-items: center; gap: 8px; color: #5c5c5c">
+<a href="#" style="color: #5c5c5c; text-decoration: none">Henderson kitchen</a><span aria-hidden="true">/</span>
+<a href="#" style="color: #5c5c5c; text-decoration: none">Kitchen</a><span aria-hidden="true">/</span>
+<a href="#" style="color: #1c1c1c; text-decoration: none">SB36 Sink base</a>
+</nav>
+<label style="display: flex; align-items: center; gap: 8px; color: #5c5c5c">Status
+<select style="height: 24px; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 4px; color: #1c1c1c"><option>Design</option></select></label>
+<div style="flex-grow: 1"></div>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent; color: #5c5c5c">Undo</button>
+<button style="height: 24px; padding: 0 10px; border: 1px solid transparent; background: transparent; color: #5c5c5c">Redo</button>
+</header>
+
+<div style="flex-grow: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px">
+
+<main style="position: relative; background: #ffffff; min-width: 0; overflow: hidden">
+<img src="../drawings/sb36-exploded.svg" alt="Exploded SB36: sides, bottom, back, two stretchers, two doors, false front; left side selected" style="position: absolute; left: 32px; top: 64px; width: calc(100% - 64px); height: calc(100% - 152px); object-fit: contain">
+<div style="position: absolute; top: 16px; left: 16px; display: flex; gap: 8px">
+<button style="height: 32px; padding: 0 12px; border: 1px solid #8c8c8c; background: #f7f7f7">← Kitchen</button>
+<label style="display: flex"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden">View</span>
+<select style="height: 32px; min-width: 132px; border: 1px solid #8c8c8c; background: #f7f7f7; padding: 0 8px"><option>Exploded</option><option>Assembled</option><option>Flat parts</option></select></label>
+</div>
+<div style="position: absolute; top: 16px; right: 16px; display: flex; gap: 8px">
+<button style="height: 32px; padding: 0 14px; border: 1px solid #8c8c8c; background: #f7f7f7">Swap template</button>
+<button style="height: 32px; padding: 0 14px; border: 1px solid #5c5189; background: #c4bee6">Add insert</button>
+</div>
+<div role="listbox" aria-label="Parts" style="position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 4px; flex-wrap: wrap">
+<sc-for list="{{parts}}" as="p" hint-placeholder-count="7">
+<button role="option" aria-selected="{{p.on}}" style="{{p.style}}"><span style="font-family: 'Source Code Pro', monospace; color: #5c5c5c">{{p.n}}</span>{{p.name}}</button>
+</sc-for>
+</div>
+</main>
+
+<aside aria-label="Part properties" style="border-left: 1px solid #d4d4d4; display: flex; flex-direction: column; min-height: 0; overflow: hidden">
+<div style="padding: 16px; display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid #d4d4d4">
+<div>
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 500">Left side</h2>
+<p style="margin: 4px 0 0; font-size: 11px; line-height: 14px; color: #5c5c5c">Part <span style="font-family: 'Source Code Pro', monospace">1</span> of <span style="font-family: 'Source Code Pro', monospace">9</span> in SB36 Sink base</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Length</span><input value="30.5 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #d4d4d4; background: #f7f7f7; padding: 0 6px; font-family: 'Source Code Pro', monospace; color: #5c5c5c"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Width</span><input value="24 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #d4d4d4; background: #f7f7f7; padding: 0 6px; font-family: 'Source Code Pro', monospace; color: #5c5c5c"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #5c5c5c">Thickness</span><input value="0.75 in" readonly style="height: 24px; box-sizing: border-box; border: 1px solid #d4d4d4; background: #f7f7f7; padding: 0 6px; font-family: 'Source Code Pro', monospace; color: #5c5c5c"></label>
+</div>
+<p style="margin: 0; font-size: 11px; line-height: 14px; color: #5c5c5c">Size follows the cabinet. <a href="#">Edit cabinet size</a></p>
+</div>
+
+<details open="" style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▾</span><span>Material</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">3/4 in plywood</span></summary>
+<div style="padding: 0 16px 16px 36px">
+<label style="display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 8px"><span>Grain</span><select style="height: 24px; border: 1px solid #8c8c8c; background: #ffffff"><option>Along length</option></select></label>
+</div>
+</details>
+
+<details open="" style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▾</span><span>Edge banding</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">Front edge</span></summary>
+<div style="padding: 0 16px 16px 36px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<label style="display: flex; align-items: center; gap: 8px"><input type="checkbox" checked="" style="accent-color: #5c5189; margin: 0">Front</label>
+<label style="display: flex; align-items: center; gap: 8px"><input type="checkbox" style="accent-color: #5c5189; margin: 0">Back</label>
+<label style="display: flex; align-items: center; gap: 8px"><input type="checkbox" style="accent-color: #5c5189; margin: 0">Top</label>
+<label style="display: flex; align-items: center; gap: 8px"><input type="checkbox" style="accent-color: #5c5189; margin: 0">Bottom</label>
+</div>
+</details>
+
+<details open="" style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▾</span><span>Machining</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">4 operations</span></summary>
+<ul style="list-style: none; margin: 0; padding: 0 16px 12px 36px">
+<sc-for list="{{ops}}" as="o" hint-placeholder-count="4">
+<li style="display: flex; align-items: center; height: 28px; gap: 8px; border-bottom: 1px solid #d4d4d4"><span>{{o.name}}</span><span style="margin-left: auto; font-family: 'Source Code Pro', monospace; font-size: 11px; color: #5c5c5c">{{o.spec}}</span></li>
+</sc-for>
+</ul>
+<button style="margin: 0 16px 16px 36px; height: 24px; padding: 0 10px; border: 1px solid #8c8c8c; background: #e9e9e9">Add operation</button>
+</details>
+
+<details style="border-bottom: 1px solid #d4d4d4">
+<summary style="display: flex; align-items: center; height: 40px; padding: 0 16px; gap: 8px"><span aria-hidden="true" style="color: #8c8c8c; width: 12px">▸</span><span>Nesting</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">Sheet 1 of 7</span></summary>
+</details>
+<div style="flex-grow: 1"></div>
+</aside>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = [['Room', '168 × 150 in'], ['Cabinets', '15'], ['Parts', '112'], ['Nest', '7 sheets'], ['Export', '']];
+    const stages = S.map(([label, meta], i) => {
+      const on = i === 1;
+      return {
+        label, meta, current: on ? 'step' : 'false',
+        style: 'display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 4px; border: 1px solid ' + (on ? '#5c5189' : 'transparent') + '; background: ' + (on ? '#c4bee6' : 'transparent') + ';',
+      };
+    });
+    const P = ['Left side', 'Right side', 'Bottom', 'Stretchers', 'Back', 'Doors', 'False front'];
+    const parts = P.map((name, i) => ({
+      n: String(i + 1), name, on: i === 0 ? 'true' : 'false',
+      style: 'display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid ' + (i === 0 ? '#5c5189' : '#8c8c8c') + '; background: ' + (i === 0 ? '#eeecfb' : '#f7f7f7') + ';',
+    }));
+    const ops = [
+      { name: 'Dado for bottom', spec: '0.75 × 0.375' },
+      { name: 'Rabbet for back', spec: '0.75 × 0.375' },
+      { name: 'Shelf pins', spec: '2 × 10, 32 mm' },
+      { name: 'Hinge plates', spec: '2, 37 mm' },
+    ];
+    return { stages, parts, ops };
+  }
+}
+</script>
+</body>
+</html>

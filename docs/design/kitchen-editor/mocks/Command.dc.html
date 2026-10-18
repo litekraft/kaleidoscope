@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Editor D, command and quad</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&amp;family=Source+Code+Pro:wght@400&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#5c5189}a:hover{color:#1c1c1c}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:inherit}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; display: flex; flex-direction: column; background: #f7f7f7; color: #1c1c1c; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 18px; overflow: hidden">
+
+<header style="height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #d4d4d4">
+<span style="font-weight: 500">Kaleidoscope</span>
+<span style="color: #5c5c5c">Henderson kitchen / Kitchen</span>
+<div style="flex-grow: 1"></div>
+<label style="display: flex; align-items: center; width: 420px; height: 24px; box-sizing: border-box; border: 1px solid #8c8c8c; background: #ffffff; padding: 0 8px; gap: 8px">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden">Command</span>
+<input placeholder="Run a command or find a cabinet" style="flex-grow: 1; border: 0; padding: 0; background: transparent; outline: none">
+<span style="font-family: 'Source Code Pro', monospace; font-size: 11px; color: #5c5c5c">⌘K</span>
+</label>
+<div style="flex-grow: 1"></div>
+<div role="tablist" aria-label="Layout" style="display: flex; border: 1px solid #8c8c8c">
+<button role="tab" style="height: 24px; padding: 0 10px; border: 0; border-right: 1px solid #8c8c8c; background: transparent">Single</button>
+<button role="tab" aria-selected="true" style="height: 24px; padding: 0 10px; border: 0; background: #eeecfb">Quad</button>
+</div>
+</header>
+
+<div style="flex-grow: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px">
+
+<main style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 1px; background: #d4d4d4; min-width: 0">
+<section aria-label="3D" style="position: relative; background: #ffffff; overflow: hidden">
+<div style="position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 11px; color: #5c5c5c; background: #f7f7f7; border-bottom: 1px solid #d4d4d4">3D</div>
+<img src="../drawings/kitchen-3d-plain.svg" alt="3D kitchen with SB36, DB18 and DW24 selected" style="position: absolute; left: 0; top: 32px; width: 100%; height: calc(100% - 40px); object-fit: contain">
+</section>
+<section aria-label="Plan" style="position: relative; background: #ffffff; overflow: hidden">
+<div style="position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 11px; color: #5c5c5c; background: #f7f7f7; border-bottom: 1px solid #d4d4d4">Plan</div>
+<img src="../drawings/kitchen-plan.svg" alt="Plan of the kitchen" style="position: absolute; left: 0; top: 36px; width: 100%; height: calc(100% - 48px); object-fit: contain">
+</section>
+<section aria-label="North wall elevation" style="position: relative; background: #ffffff; overflow: hidden">
+<div style="position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; padding: 0 12px; font-size: 11px; color: #5c5c5c; background: #f7f7f7; border-bottom: 1px solid #d4d4d4">Elevation, north wall</div>
+<div style="position: absolute; left: 50%; top: 56px; width: 370px; height: 232px; margin-left: -185px">
+<div style="position: absolute; left: 0; top: 0; width: 370px; height: 198px; background: #fafafa; border-bottom: 2px solid #1c1c1c"></div>
+<div style="position: absolute; left: 127.6px; top: 22px; width: 61.6px; height: 79.2px; border: 1px solid #b5b5b5; box-sizing: border-box; background: #ffffff"></div>
+<sc-for list="{{elev}}" as="c" hint-placeholder-count="11">
+<div style="{{c.style}}">{{c.label}}</div>
+</sc-for>
+<div style="position: absolute; left: 0; top: 118.8px; width: 303.6px; height: 4px; background: #d4d4d4; border: 1px solid #8c8c8c; box-sizing: border-box"></div>
+</div>
+</section>
+<section aria-label="Sheets" style="position: relative; background: #ffffff; overflow: hidden">
+<div style="position: absolute; top: 0; left: 0; right: 0; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 11px; color: #5c5c5c; background: #f7f7f7; border-bottom: 1px solid #d4d4d4">
+<span>Sheets, 3/4 in plywood, <span style="font-family: 'Source Code Pro', monospace">96 × 48 in</span></span>
+<span style="margin-left: auto">Sheet <span style="font-family: 'Source Code Pro', monospace">1</span> of <span style="font-family: 'Source Code Pro', monospace">7</span></span>
+<span>Yield <span style="font-family: 'Source Code Pro', monospace; color: #1c1c1c">81%</span></span>
+</div>
+<img src="../drawings/sheet-1.svg" alt="Sheet 1 nest: SB36 left side highlighted among ten parts" style="position: absolute; left: 24px; top: 52px; width: calc(100% - 48px); height: 200px; object-fit: contain">
+<div style="position: absolute; left: 24px; right: 24px; bottom: 16px; display: flex; gap: 4px">
+<sc-for list="{{sheets}}" as="s" hint-placeholder-count="7">
+<button aria-label="{{s.aria}}" style="{{s.style}}">{{s.n}}</button>
+</sc-for>
+</div>
+</section>
+</main>
+
+<aside aria-label="Selection" style="border-left: 1px solid #d4d4d4; display: flex; flex-direction: column; min-height: 0">
+<div style="padding: 16px; border-bottom: 1px solid #d4d4d4">
+<h2 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 500"><span style="font-family: 'Source Code Pro', monospace">3</span> cabinets</h2>
+<p style="margin: 4px 0 0; font-size: 11px; line-height: 14px; color: #5c5c5c">DB18, SB36, DW24 · edits apply to all three</p>
+</div>
+<div style="padding: 4px 16px 12px; border-bottom: 1px solid #d4d4d4">
+<sc-for list="{{props}}" as="p" hint-placeholder-count="9">
+<label style="display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; height: 28px; border-bottom: 1px solid #e9e9e9"><span style="color: #5c5c5c">{{p.k}}</span><input value="{{p.v}}" readonly style="{{p.style}}"></label>
+</sc-for>
+</div>
+<section style="padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid #d4d4d4">
+<h3 style="margin: 0; font-size: 13px; font-weight: 400; color: #5c5c5c">Checks</h3>
+<p style="margin: 0"><span style="color: #c0261d">Too narrow</span> · DW24 opening is <span style="font-family: 'Source Code Pro', monospace">23.875 in</span>, the dishwasher needs <span style="font-family: 'Source Code Pro', monospace">24 in</span>. <a href="#">Trim DB18</a></p>
+</section>
+<div style="flex-grow: 1"></div>
+</aside>
+</div>
+
+<footer style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid #d4d4d4">
+<span style="font-weight: 500">Export</span>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked="" style="accent-color: #5c5189; margin: 0">Cut list</label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked="" style="accent-color: #5c5189; margin: 0">Part labels</label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" style="accent-color: #5c5189; margin: 0">DXF per part</label>
+<label style="display: flex; align-items: center; gap: 6px"><input type="checkbox" checked="" style="accent-color: #5c5189; margin: 0">G-code</label>
+<label style="display: flex; align-items: center; gap: 8px; color: #5c5c5c">Machine<select style="height: 24px; border: 1px solid #8c8c8c; background: #ffffff; color: #1c1c1c"><option>Shop router, 4 × 8</option></select></label>
+<div style="flex-grow: 1"></div>
+<span style="display: flex; align-items: center; height: 24px; padding: 0 8px; background: #fbefd9; color: #8a5300">Verify before you run</span>
+<button style="height: 24px; padding: 0 12px; border: 1px solid #8c8c8c; background: #e9e9e9">Preview toolpaths</button>
+<button style="height: 24px; padding: 0 12px; border: 1px solid #5c5189; background: #c4bee6">Export 7 sheets</button>
+</footer>
+
+<div role="dialog" aria-label="Command palette" style="position: absolute; top: 56px; left: 50%; margin-left: -300px; width: 600px; background: #f7f7f7; border: 1px solid #8c8c8c">
+<div style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-bottom: 1px solid #d4d4d4; background: #ffffff">
+<input aria-label="Command" value="3 drawer" readonly style="flex-grow: 1; border: 0; padding: 0; background: transparent; outline: none; font-size: 13px">
+<span style="font-size: 11px; color: #5c5c5c">Esc</span>
+</div>
+<ul style="list-style: none; margin: 0; padding: 4px 0">
+<sc-for list="{{cmds}}" as="c" hint-placeholder-count="5">
+<li style="{{c.style}}"><span style="width: 72px; font-size: 11px; color: #5c5c5c">{{c.scope}}</span><span>{{c.text}}</span><span style="margin-left: auto; font-size: 11px; color: #5c5c5c">{{c.hint}}</span></li>
+</sc-for>
+</ul>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const S = 2.2, T = 90;
+    const cell = 'position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-family: "Source Code Pro", monospace; font-size: 10px;';
+    const box = (x, w, z0, z1, label, sel, fill) => ({
+      label,
+      style: cell + 'left: ' + x * S + 'px; width: ' + w * S + 'px; top: ' + (T - z1) * S + 'px; height: ' + (z1 - z0) * S + 'px; background: ' + (sel ? '#eeecfb' : fill || '#f7f7f7') + '; border: ' + (sel ? '2px solid #5c5189' : '1px solid #8c8c8c') + '; color: ' + (sel ? '#5c5189' : '#5c5c5c') + ';',
+    });
+    const elev = [
+      box(0, 36, 4, 34.5, 'BC36'), box(36, 18, 4, 34.5, 'DB18', true), box(54, 36, 4, 34.5, 'SB36', true),
+      box(90, 24, 4, 34.5, 'DW24', true), box(114, 24, 4, 34.5, 'B24'), box(138, 30, 0, 84, 'T30'),
+      box(0, 36, 54, 84, 'W3630'), box(36, 18, 54, 84, ''), box(90, 24, 54, 84, 'W2430'), box(114, 24, 54, 84, 'W2430'),
+      box(3, 132, 0, 4, '', false, '#d4d4d4'),
+    ];
+    const sheets = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+      n: String(n), aria: 'Sheet ' + n,
+      style: 'width: 32px; height: 24px; border: 1px solid ' + (n === 1 ? '#5c5189' : '#8c8c8c') + '; background: ' + (n === 1 ? '#eeecfb' : '#f7f7f7') + '; font-family: "Source Code Pro", monospace; font-size: 11px;',
+    }));
+    const num = 'border: 0; padding: 0; background: transparent; outline: none; font-family: "Source Code Pro", monospace; font-size: 13px;';
+    const txt = 'border: 0; padding: 0; background: transparent; outline: none;';
+    const mixed = 'border: 0; padding: 0; background: transparent; outline: none; color: #5c5c5c;';
+    const props = [
+      ['Width', 'Mixed', mixed], ['Height', '34.5 in', num], ['Depth', '24 in', num],
+      ['Toe kick', '4 in', num], ['Material', '3/4 in plywood', txt], ['Joinery', 'Dado and screw', txt],
+      ['Front style', 'Slab', txt], ['Reveal', '0.125 in', num], ['Hinges', 'Soft close', txt],
+    ].map(([k, v, style]) => ({ k, v, style }));
+    const C = [
+      ['Insert', 'Add 3-drawer stack to B24', '↵', true],
+      ['Fronts', 'Change SB36 fronts to 3 drawers', ''],
+      ['Cabinet', 'Add DB24 Drawer base, 3 drawers, to west base run', ''],
+      ['Library', 'Drawer base, 3 drawers', 'Template'],
+      ['Find', 'DB18 Drawer base, 3 drawers', 'North wall'],
+    ];
+    const cmds = C.map(([scope, text, hint, on]) => ({
+      scope, text, hint,
+      style: 'display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;' + (on ? 'background: #eeecfb;' : ''),
+    }));
+    return { elev, sheets, props, cmds };
+  }
+}
+</script>
+</body>
+</html>

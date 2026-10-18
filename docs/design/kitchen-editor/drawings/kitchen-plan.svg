@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 196 166"><rect x="0" y="0" width="168" height="150" fill="#ffffff"></rect>
+<path d="M -4 150 L -4 -4 L 172 -4 L 172 150" fill="none" stroke="#1c1c1c" stroke-width="2"></path>
+<line x1="58" y1="-4" x2="86" y2="-4" stroke="#ffffff" stroke-width="1.2"></line><line x1="58" y1="-4.8" x2="86" y2="-4.8" stroke="#8c8c8c" stroke-width="0.3"></line><line x1="58" y1="-3.2" x2="86" y2="-3.2" stroke="#8c8c8c" stroke-width="0.3"></line>
+<rect x="0" y="0" width="36" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="18.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">BC36</text>
+<rect x="36" y="0" width="18" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="45.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">DB18</text>
+<rect x="54" y="0" width="36" height="24" fill="#eeecfb" stroke="#5c5189" stroke-width="0.6"></rect><text x="72.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5189" font-family="Source Code Pro, monospace">SB36</text>
+<rect x="90" y="0" width="24" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="102.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">DW24</text>
+<rect x="114" y="0" width="24" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="126.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">B24</text>
+<rect x="138" y="0" width="30" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="153.0" y="18.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">T30</text>
+<rect x="0" y="24" width="24" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="12.0" y="42.480000000000004" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">DB24</text>
+<rect x="0" y="48" width="24" height="30" fill="#e3e3e3" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="12.0" y="70.8" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">R30</text>
+<rect x="0" y="78" width="24" height="24" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="12.0" y="96.48" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">B24</text>
+<rect x="60" y="90" width="72" height="36" fill="#f7f7f7" stroke="#8c8c8c" stroke-width="0.35"></rect><text x="96.0" y="117.12" font-size="3.4" text-anchor="middle" fill="#5c5c5c" font-family="Source Code Pro, monospace">Island 72</text>
+<line x1="84" y1="90" x2="84" y2="126" stroke="#b5b5b5" stroke-width="0.3"></line><line x1="108" y1="90" x2="108" y2="126" stroke="#b5b5b5" stroke-width="0.3"></line>
+<path d="M 30 24 A 0 0 0 0 0 30 24" fill="none"></path>
+<rect x="0" y="0" width="36" height="12" fill="none" stroke="#8c8c8c" stroke-width="0.35" stroke-dasharray="1.5 1"></rect>
+<rect x="36" y="0" width="18" height="12" fill="none" stroke="#8c8c8c" stroke-width="0.35" stroke-dasharray="1.5 1"></rect>
+<rect x="90" y="0" width="24" height="12" fill="none" stroke="#8c8c8c" stroke-width="0.35" stroke-dasharray="1.5 1"></rect>
+<rect x="114" y="0" width="24" height="12" fill="none" stroke="#8c8c8c" stroke-width="0.35" stroke-dasharray="1.5 1"></rect>
+<line x1="0" y1="-12" x2="168" y2="-12" stroke="#5c5189" stroke-width="0.3"></line><line x1="0" y1="-13.5" x2="0" y2="-10.5" stroke="#5c5189" stroke-width="0.3"></line><line x1="168" y1="-13.5" x2="168" y2="-10.5" stroke="#5c5189" stroke-width="0.3"></line><text x="84.0" y="-13.2" font-size="3.2" text-anchor="middle" fill="#5c5189" font-family="Source Code Pro, monospace">168</text>
+<line x1="-12" y1="0" x2="-12" y2="150" stroke="#5c5189" stroke-width="0.3"></line><text x="-14" y="76" font-size="3.2" text-anchor="middle" fill="#5c5189" font-family="Source Code Pro, monospace" transform="rotate(-90 -14 76)">150</text>
+<line x1="60" y1="138" x2="132" y2="138" stroke="#5c5189" stroke-width="0.3"></line><line x1="60" y1="136.5" x2="60" y2="139.5" stroke="#5c5189" stroke-width="0.3"></line><line x1="132" y1="136.5" x2="132" y2="139.5" stroke="#5c5189" stroke-width="0.3"></line><text x="96.0" y="136.8" font-size="3.2" text-anchor="middle" fill="#5c5189" font-family="Source Code Pro, monospace">72</text>
+<text x="84" y="52" font-size="3.4" fill="#8c8c8c" text-anchor="middle" font-family="Inter, sans-serif">Kitchen</text></svg>

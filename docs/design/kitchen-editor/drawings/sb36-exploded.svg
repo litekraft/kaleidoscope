@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-34 -40 74 80"><polygon points="6.7,-32.9 36.6,-15.6 35.9,-15.2 6.1,-32.5" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="6.1,-3.5 35.9,13.8 35.9,-15.2 6.1,-32.5" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="36.6,13.4 35.9,13.8 35.9,-15.2 36.6,-15.6" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-6.1,-34.0 -5.4,-33.6 -26.2,-21.6 -26.8,-22.0" fill="#eeecfb" stroke="#5c5189" stroke-width="0.35" stroke-linejoin="round"></polygon>
+<polygon points="-26.8,8.5 -26.2,8.9 -26.2,-21.6 -26.8,-22.0" fill="#eeecfb" stroke="#5c5189" stroke-width="0.35" stroke-linejoin="round"></polygon>
+<polygon points="-5.4,-3.1 -26.2,8.9 -26.2,-21.6 -5.4,-33.6" fill="#dcd8f3" stroke="#5c5189" stroke-width="0.35" stroke-linejoin="round"></polygon>
+<polygon points="0.6,6.6 30.5,23.9 9.7,35.9 -20.1,18.6" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-20.1,19.4 9.7,36.6 9.7,35.9 -20.1,18.6" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="30.5,24.6 9.7,36.6 9.7,35.9 30.5,23.9" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="0.6,-37.1 30.5,-19.9 27.1,-17.9 -2.8,-35.1" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-2.8,-34.4 27.1,-17.1 27.1,-17.9 -2.8,-35.1" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="30.5,-19.1 27.1,-17.1 27.1,-17.9 30.5,-19.9" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-16.7,-27.1 13.2,-9.9 9.7,-7.9 -20.1,-25.1" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-20.1,-24.4 9.7,-7.1 9.7,-7.9 -20.1,-25.1" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="13.2,-9.1 9.7,-7.1 9.7,-7.9 13.2,-9.9" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="36.6,-9.4 37.2,-9.0 16.5,3.0 15.8,2.6" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="15.8,33.1 16.5,33.5 16.5,3.0 15.8,2.6" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="37.2,21.5 16.5,33.5 16.5,3.0 37.2,-9.0" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-30.5,-6.9 -14.9,2.1 -15.6,2.4 -31.1,-6.5" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-31.1,18.0 -15.6,26.9 -15.6,2.4 -31.1,-6.5" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-14.9,26.6 -15.6,26.9 -15.6,2.4 -14.9,2.1" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-14.8,2.1 0.7,11.1 0.0,11.5 -15.5,2.5" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-15.5,27.0 0.0,36.0 0.0,11.5 -15.5,2.5" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="0.7,35.6 0.0,36.0 0.0,11.5 0.7,11.1" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-30.5,-12.9 0.7,5.1 0.0,5.5 -31.1,-12.5" fill="#fdfdfd" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="-31.1,-6.7 0.0,11.3 0.0,5.5 -31.1,-12.5" fill="#efefef" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<polygon points="0.7,10.9 0.0,11.3 0.0,5.5 0.7,5.1" fill="#dedede" stroke="#8c8c8c" stroke-width="0.15" stroke-linejoin="round"></polygon>
+<circle cx="-7.1" cy="-8.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="1.9" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-10.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-0.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-12.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-2.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-14.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-4.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-16.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-6.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-18.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-8.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-20.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-10.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-22.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-12.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-24.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-14.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-7.1" cy="-26.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="-24.5" cy="-16.1" r="0.2" fill="#5c5189"></circle>
+<circle cx="21.3" cy="-9.6" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="21.3" y="-8.7" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">5</text>
+<circle cx="-16.1" cy="-12.6" r="1.9" fill="#ffffff" stroke="#5c5189" stroke-width="0.25"></circle><text x="-16.1" y="-11.7" font-size="2.4" text-anchor="middle" fill="#5c5189" font-family="Source Code Pro, monospace">1</text>
+<circle cx="5.2" cy="21.6" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="5.2" y="22.5" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">3</text>
+<circle cx="13.9" cy="-27.1" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="13.9" y="-26.2" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">4</text>
+<circle cx="26.5" cy="12.1" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="26.5" y="13.0" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">2</text>
+<circle cx="-23.0" cy="10.0" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="-23.0" y="10.9" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">6</text>
+<circle cx="-15.2" cy="-0.8" r="1.9" fill="#ffffff" stroke="#1c1c1c" stroke-width="0.25"></circle><text x="-15.2" y="0.1" font-size="2.4" text-anchor="middle" fill="#1c1c1c" font-family="Source Code Pro, monospace">7</text></svg>
