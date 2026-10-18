@@ -1,0 +1,19 @@
+[package]
+name = "kaleidoscope-commands"
+description = "Session, command registry and undo for Kaleidoscope (layer L4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kaleidoscope-doc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+kaleidoscope-core = { workspace = true }
+
+[lints]
+workspace = true

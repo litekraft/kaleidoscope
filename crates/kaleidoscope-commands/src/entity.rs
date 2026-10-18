@@ -1,0 +1,126 @@
+//! Generic entity editing. Typed commands (rooms, cabinets) will build on the same operations.
+
+use std::collections::BTreeMap;
+
+use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+
+use crate::registry::{CommandSpec, always, params};
+use crate::{CommandError, Session};
+
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        id: "entity.create",
+        label: "Create Entity",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"kind": string, "parent"?: "client:seq", "props"?: {name: value}}"#,
+        enabled: always,
+        run: create,
+        journal: true,
+    },
+    CommandSpec {
+        id: "entity.set",
+        label: "Set Property",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": "client:seq", "key": string, "value": value | null}"#,
+        enabled: always,
+        run: set,
+        journal: true,
+    },
+    CommandSpec {
+        id: "entity.delete",
+        label: "Delete",
+        menu: &["Edit"],
+        shortcut: Some("Delete"),
+        params: r#"{"id": "client:seq"} (deletes children too)"#,
+        enabled: always,
+        run: delete,
+        journal: true,
+    },
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateParams {
+    kind: String,
+    #[serde(default)]
+    parent: Option<EntityId>,
+    #[serde(default)]
+    props: BTreeMap<String, Value>,
+}
+
+fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: CreateParams = params("entity.create", p)?;
+    let id = s.new_id();
+    let label = format!("Create {}", p.kind);
+    let entity = Entity {
+        kind: p.kind,
+        parent: p.parent,
+        props: p.props,
+    };
+    s.commit(label, vec![Op::Insert { id, entity }])?;
+    Ok(json!({ "id": id }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetParams {
+    id: EntityId,
+    key: String,
+    value: Option<Value>,
+}
+
+fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: SetParams = params("entity.set", p)?;
+    let entity = s.document().get(p.id).ok_or(DocError::NotFound(p.id))?;
+    let old = entity.props.get(&p.key).cloned();
+    if old == p.value {
+        return Ok(json!({}));
+    }
+    let label = format!("Set {}", p.key);
+    s.commit(
+        label,
+        vec![Op::Set {
+            id: p.id,
+            key: p.key,
+            old,
+            new: p.value,
+        }],
+    )?;
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteParams {
+    id: EntityId,
+}
+
+fn delete(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: DeleteParams = params("entity.delete", p)?;
+    let doc = s.document();
+    let root = doc.get(p.id).ok_or(DocError::NotFound(p.id))?;
+    let label = format!("Delete {}", root.kind);
+    // Collect the subtree parents-first, then delete in reverse so children go before their parents.
+    let mut order = vec![p.id];
+    let mut next = 0;
+    while let Some(&id) = order.get(next) {
+        order.extend(doc.children(id));
+        next += 1;
+    }
+    let ops = order
+        .iter()
+        .rev()
+        .filter_map(|&id| {
+            doc.get(id).map(|e| Op::Delete {
+                id,
+                entity: e.clone(),
+            })
+        })
+        .collect();
+    s.commit(label, ops)?;
+    Ok(json!({ "deleted": order.len() }))
+}

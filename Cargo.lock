@@ -16,6 +16,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaleidoscope-commands"
+version = "0.0.1"
+dependencies = [
+ "kaleidoscope-core",
+ "kaleidoscope-doc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kaleidoscope-core"
 version = "0.0.1"
 dependencies = [
