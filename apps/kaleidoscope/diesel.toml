@@ -1,0 +1,9 @@
+# Diesel CLI settings. `diesel migration run` regenerates the schema file from the migrations.
+
+[print_schema]
+file = "src/store/schema.rs"
+# STRICT tables only take INTEGER, which Diesel reads as i32. Timestamps and lengths are i64.
+patch_file = "src/store/schema.patch"
+
+[migrations_directory]
+dir = "migrations"

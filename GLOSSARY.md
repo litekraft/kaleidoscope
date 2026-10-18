@@ -9,6 +9,9 @@ Shop talk is flexible. A vanity, a bathroom unit and a sink cabinet are the same
 **Job**:
 Everything a shop designs, builds and delivers for one customer. Often called a project or an order.
 
+**Job status**:
+Where a job stands: Quoting (pricing it for the customer), Approved (the customer said yes), Design (working out the final details), Build (cutting and assembly), On Hold (paused) or Completed. Unlike most shop words, these are fixed.
+
 **Room**:
 A space within a job where things get built and installed: a kitchen, a bathroom, a closet. A job always has at least one, even for a single cabinet, so the customer sees it in a 3D room.
 

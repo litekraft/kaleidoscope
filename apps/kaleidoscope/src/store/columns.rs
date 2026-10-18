@@ -1,0 +1,76 @@
+//! Domain types as SQLite column values. They are wrappers here because engine crates stay free of database code.
+
+use diesel::backend::Backend;
+use diesel::deserialize::{self, FromSql, FromSqlRow};
+use diesel::expression::AsExpression;
+use diesel::serialize::{self, IsNull, Output, ToSql};
+use diesel::sql_types::Text;
+use diesel::sqlite::Sqlite;
+use kaleidoscope_model::Status;
+use uuid::Uuid;
+
+/// Stored as a hyphenated UUID.
+#[derive(Debug, Clone, Copy, AsExpression, FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub struct DbUuid(Uuid);
+
+impl From<Uuid> for DbUuid {
+    fn from(id: Uuid) -> Self {
+        DbUuid(id)
+    }
+}
+
+impl From<DbUuid> for Uuid {
+    fn from(id: DbUuid) -> Self {
+        id.0
+    }
+}
+
+impl ToSql<Text, Sqlite> for DbUuid {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.0.to_string());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<Text, Sqlite> for DbUuid {
+    fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
+        let text = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        Uuid::try_parse(&text)
+            .map(DbUuid)
+            .map_err(|e| format!("bad id `{text}`: {e}").into())
+    }
+}
+
+/// Stored as [`Status::key`].
+#[derive(Debug, Clone, Copy, AsExpression, FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub struct DbStatus(Status);
+
+impl From<Status> for DbStatus {
+    fn from(status: Status) -> Self {
+        DbStatus(status)
+    }
+}
+
+impl From<DbStatus> for Status {
+    fn from(status: DbStatus) -> Self {
+        status.0
+    }
+}
+
+impl ToSql<Text, Sqlite> for DbStatus {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.0.key());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<Text, Sqlite> for DbStatus {
+    fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
+        let key = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        Status::from_key(&key)
+            .map(DbStatus)
+            .ok_or_else(|| format!("unknown job status `{key}`").into())
+    }
+}

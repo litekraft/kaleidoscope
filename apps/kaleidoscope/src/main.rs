@@ -7,6 +7,7 @@ mod jobs;
 mod library;
 mod machine;
 mod shell;
+mod store;
 mod theme;
 
 use std::sync::Arc;
@@ -44,8 +45,9 @@ fn main() -> eframe::Result {
 
 struct Kaleidoscope {
     logo: egui::TextureHandle,
-    fonts_loaded: bool,
+    started: bool,
     view: View,
+    jobs: jobs::Jobs,
     category: Category,
 }
 
@@ -53,8 +55,9 @@ impl Kaleidoscope {
     fn new(ctx: &egui::Context, logo: &egui::IconData) -> Self {
         Self {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
-            fonts_loaded: false,
+            started: false,
             view: View::Jobs,
+            jobs: jobs::Jobs::default(),
             category: Category::Cabinets,
         }
     }
@@ -64,13 +67,16 @@ impl eframe::App for Kaleidoscope {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         shell::top_bar(ui, &mut self.view);
         match self.view {
-            View::Jobs => jobs::ui(ui, &self.logo),
+            View::Jobs => self.jobs.ui(ui, &self.logo),
             View::Machine => machine::ui(ui),
             View::Library => library::ui(ui, &mut self.category),
         }
-        if !self.fonts_loaded {
+        // Fonts and the job database load after the first frame, so the window opens without waiting on them.
+        if !self.started {
             theme::load_fonts(ui.ctx());
-            self.fonts_loaded = true;
+            self.jobs.open(store::default_path());
+            ui.ctx().request_repaint();
+            self.started = true;
         }
     }
 }
