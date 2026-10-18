@@ -3,14 +3,15 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
-    Style, TextStyle, Theme, vec2,
+    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow,
+    Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 const SOURCE_CODE_PRO_REGULAR: &[u8] = include_bytes!("../assets/fonts/SourceCodePro-Regular.ttf");
 const MEDIUM: &str = "medium";
+const TITLE: &str = "title";
 
 struct Palette {
     surface_0: Color32,
@@ -55,7 +56,9 @@ const DARK: Palette = Palette {
 };
 
 const SPACE_1: f32 = 4.0;
-const SPACE_2: f32 = 8.0;
+pub const SPACE_2: f32 = 8.0;
+pub const SPACE_3: f32 = 16.0;
+pub const SPACE_4: f32 = 24.0;
 const CONTROL_HEIGHT: f32 = 24.0;
 const STROKE: f32 = 1.0;
 const FOCUS_RING: f32 = 2.0;
@@ -101,12 +104,31 @@ pub fn load_fonts(ctx: &egui::Context) {
         style
             .text_styles
             .insert(TextStyle::Heading, FontId::new(18.0, medium.clone()));
+        style
+            .text_styles
+            .insert(title(), FontId::new(24.0, medium.clone()));
     });
     ctx.request_repaint();
 }
 
+/// Text style for empty states and dialog titles, at most one per screen.
+pub fn title() -> TextStyle {
+    TextStyle::Name(TITLE.into())
+}
+
+/// Marks `button` as selected, outlined in accent-strong; egui's own selected look keeps the grey outline.
+pub fn select<'a>(ui: &Ui, button: Button<'a>, selected: bool) -> Button<'a> {
+    let button = button.selected(selected);
+    if selected {
+        button.stroke(Stroke::new(STROKE, ui.visuals().selection.stroke.color))
+    } else {
+        button
+    }
+}
+
 fn apply_to(style: &mut Style, p: &Palette) {
     style.text_styles = [
+        (title(), FontId::proportional(24.0)),
         (TextStyle::Heading, FontId::proportional(18.0)),
         (TextStyle::Body, FontId::proportional(13.0)),
         (TextStyle::Button, FontId::proportional(13.0)),
