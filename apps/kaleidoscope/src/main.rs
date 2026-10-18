@@ -38,12 +38,14 @@ fn main() -> eframe::Result {
 
 struct Kaleidoscope {
     logo: egui::TextureHandle,
+    fonts_loaded: bool,
 }
 
 impl Kaleidoscope {
     fn new(ctx: &egui::Context, logo: &egui::IconData) -> Self {
         Self {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
+            fonts_loaded: false,
         }
     }
 }
@@ -56,6 +58,10 @@ impl eframe::App for Kaleidoscope {
                 .tint(ui.visuals().strong_text_color());
             ui.centered_and_justified(|ui| ui.add(logo));
         });
+        if !self.fonts_loaded {
+            theme::load_fonts(ui.ctx());
+            self.fonts_loaded = true;
+        }
     }
 }
 

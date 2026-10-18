@@ -1,8 +1,16 @@
 //! The Kaleidoscope design system's tokens, mapped onto egui's light and dark styles.
 
+use std::sync::Arc;
+
 use eframe::egui::{
-    self, Color32, CornerRadius, FontId, Shadow, Stroke, Style, TextStyle, Theme, vec2,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke,
+    Style, TextStyle, Theme, vec2,
 };
+
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
+const SOURCE_CODE_PRO_REGULAR: &[u8] = include_bytes!("../assets/fonts/SourceCodePro-Regular.ttf");
+const MEDIUM: &str = "medium";
 
 struct Palette {
     surface_0: Color32,
@@ -55,6 +63,46 @@ const FOCUS_RING: f32 = 2.0;
 pub fn apply(ctx: &egui::Context) {
     ctx.style_mut_of(Theme::Light, |style| apply_to(style, &LIGHT));
     ctx.style_mut_of(Theme::Dark, |style| apply_to(style, &DARK));
+}
+
+/// Puts Inter and Source Code Pro ahead of egui's built-in fonts, which stay as fallbacks for
+/// symbols. Call it after the first frame: egui parses fonts at the start of the next pass, so the
+/// window opens without waiting on them.
+pub fn load_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let fallbacks = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    let medium = FontFamily::Name(MEDIUM.into());
+    fonts.families.insert(medium.clone(), fallbacks);
+    for (name, data, family) in [
+        ("Inter-Regular", INTER_REGULAR, FontFamily::Proportional),
+        ("Inter-Medium", INTER_MEDIUM, medium.clone()),
+        (
+            "SourceCodePro-Regular",
+            SOURCE_CODE_PRO_REGULAR,
+            FontFamily::Monospace,
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.to_owned(), Arc::new(FontData::from_static(data)));
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, name.to_owned());
+    }
+    ctx.set_fonts(fonts);
+    // The medium family exists only from the next pass on, the same pass the fonts arrive in.
+    ctx.all_styles_mut(|style| {
+        style
+            .text_styles
+            .insert(TextStyle::Heading, FontId::new(18.0, medium.clone()));
+    });
+    ctx.request_repaint();
 }
 
 fn apply_to(style: &mut Style, p: &Palette) {
