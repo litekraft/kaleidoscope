@@ -35,7 +35,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Set Cabinet Property",
         menu: &[],
         shortcut: None,
-        params: r#"{"id": "client:seq", "key": string, "value": value} (keys and kinds from cabinet.templates)"#,
+        params: r#"{"id": uuid, "key": string, "value": value} (keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set,
         journal: true,

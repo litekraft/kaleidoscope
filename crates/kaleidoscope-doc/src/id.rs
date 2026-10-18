@@ -2,24 +2,30 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-/// Globally unique entity ID: the creating client plus that client's own counter. Clients never need to coordinate to mint IDs. Written as `"client:seq"`.
+/// Globally unique entity ID. The app mints UUIDv7s, so IDs never collide and never need coordination, and tests mint deterministic ones (see `docs/decisions.md`, operation log). Written as a hyphenated UUID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct EntityId {
-    pub client: u32,
-    pub seq: u64,
-}
+#[serde(transparent)]
+pub struct EntityId(Uuid);
 
 impl EntityId {
-    pub const fn new(client: u32, seq: u64) -> Self {
-        EntityId { client, seq }
+    pub const fn from_uuid(uuid: Uuid) -> Self {
+        EntityId(uuid)
+    }
+
+    pub const fn from_u128(v: u128) -> Self {
+        EntityId(Uuid::from_u128(v))
+    }
+
+    pub const fn uuid(self) -> Uuid {
+        self.0
     }
 }
 
 impl fmt::Display for EntityId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.client, self.seq)
+        self.0.fmt(f)
     }
 }
 
@@ -27,30 +33,9 @@ impl FromStr for EntityId {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (client, seq) = s
-            .split_once(':')
-            .ok_or_else(|| format!("bad entity id `{s}`: expected `client:seq`"))?;
-        let client = client
-            .parse()
-            .map_err(|_| format!("bad entity id `{s}`: client is not a number"))?;
-        let seq = seq
-            .parse()
-            .map_err(|_| format!("bad entity id `{s}`: seq is not a number"))?;
-        Ok(EntityId { client, seq })
-    }
-}
-
-impl TryFrom<String> for EntityId {
-    type Error = String;
-
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        s.parse()
-    }
-}
-
-impl From<EntityId> for String {
-    fn from(id: EntityId) -> String {
-        id.to_string()
+        Uuid::try_parse(s)
+            .map(EntityId)
+            .map_err(|e| format!("bad entity id `{s}`: {e}"))
     }
 }
 
@@ -58,27 +43,27 @@ impl From<EntityId> for String {
 mod tests {
     use super::*;
 
+    const ID: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
+
     #[test]
     fn display_and_parse_round_trip() {
-        let id = EntityId::new(7, 42);
-        assert_eq!(id.to_string(), "7:42");
-        assert_eq!("7:42".parse::<EntityId>(), Ok(id));
+        let id: EntityId = ID.parse().unwrap();
+        assert_eq!(id.to_string(), ID);
     }
 
     #[test]
     fn rejects_malformed_ids() {
-        for bad in ["", "7", "7:", ":42", "a:1", "1:b", "1:2:3", "-1:2"] {
+        for bad in ["", "7:42", "01a14f98-58bf-75ce-a7b2", "not-a-uuid"] {
             assert!(bad.parse::<EntityId>().is_err(), "{bad} should not parse");
         }
     }
 
     #[test]
-    fn serializes_as_string() {
-        let json = serde_json::to_string(&EntityId::new(1, 2)).unwrap();
-        assert_eq!(json, "\"1:2\"");
-        assert_eq!(
-            serde_json::from_str::<EntityId>(&json).unwrap(),
-            EntityId::new(1, 2)
-        );
+    fn serializes_as_a_string() {
+        let id: EntityId = ID.parse().unwrap();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, format!("\"{ID}\""));
+        assert_eq!(serde_json::from_str::<EntityId>(&json).unwrap(), id);
+        assert!(serde_json::from_str::<EntityId>("\"7:42\"").is_err());
     }
 }

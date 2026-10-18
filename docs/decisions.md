@@ -99,3 +99,16 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - Cabinets can be built and edited before rooms exist.
   - When rooms land, `cabinet.create` takes a room, and existing top-level cabinets move into the job's first room.
+
+## 2026-10-18: A job is one document
+- **Context:** A job needs a name and a place in the job list. Its edits must undo and save like any other, and engine crates stay free of filesystem calls.
+- **Decision:**
+  - One job is one document, edited through one session.
+  - The job's own fields live on a single top-level entity of kind `job`, created with the session and outside its undo history. Its ID is the job's ID in the store. Its only field is `name` until shops need more.
+  - `job.set` edits it. The generic entity commands refuse the `job` kind, and `entity.delete` refuses the job entity.
+  - Creating, listing, opening and deleting jobs belong to the app's store, not the command registry: they touch the filesystem and are not undo steps.
+- **Consequences:**
+  - Renaming a job undoes, saves and syncs like any other edit.
+  - The job list reads names from the store without loading whole documents.
+  - An MCP server runs inside the app process, sharing its store and open session.
+  - Customer and other job fields arrive as new `job` properties.
