@@ -1,6 +1,6 @@
 [package]
 name = "kaleidoscope-model"
-description = "Job status and cabinets: properties, checks and creation from Library templates for Kaleidoscope (layer L2)"
+description = "Jobs and cabinets: properties, checks and creation from Library templates for Kaleidoscope (layer L2)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

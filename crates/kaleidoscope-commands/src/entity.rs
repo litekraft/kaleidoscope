@@ -1,9 +1,9 @@
-//! Generic entity editing for kinds without typed commands. Kinds with typed commands (cabinets) are refused here, so their checks always hold.
+//! Generic entity editing for kinds without typed commands. Kinds with typed commands (jobs, cabinets) are refused here, so their checks always hold.
 
 use std::collections::BTreeMap;
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
-use kaleidoscope_model::CABINET;
+use kaleidoscope_model::{CABINET, JOB};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -68,13 +68,15 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
 }
 
 fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
-    if kind == CABINET {
-        return Err(CommandError::BadParams {
-            id: id.into(),
-            msg: "cabinets are created and edited with the cabinet.* commands".into(),
-        });
-    }
-    Ok(())
+    let msg = match kind {
+        CABINET => "cabinets are created and edited with the cabinet.* commands",
+        JOB => "a job comes with its document and is edited with job.set",
+        _ => return Ok(()),
+    };
+    Err(CommandError::BadParams {
+        id: id.into(),
+        msg: msg.into(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -116,6 +118,12 @@ fn delete(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: DeleteParams = params("entity.delete", p)?;
     let doc = s.document();
     let root = doc.get(p.id).ok_or(DocError::NotFound(p.id))?;
+    if root.kind == JOB {
+        return Err(CommandError::BadParams {
+            id: "entity.delete".into(),
+            msg: "a job is deleted from the job list, not as an edit".into(),
+        });
+    }
     let label = format!("Delete {}", root.kind);
     // Collect the subtree parents-first, then delete in reverse so children go before their parents.
     let mut order = vec![p.id];

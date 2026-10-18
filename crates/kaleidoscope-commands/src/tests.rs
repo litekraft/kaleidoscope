@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{Entity, EntityId, Op, Value};
+use kaleidoscope_model::{Job, Status};
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
@@ -9,13 +10,32 @@ use crate::{CommandError, Session, commands};
 /// An entity no session in these tests ever mints.
 const MISSING: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
-/// A session whose IDs count up from 1, so results are deterministic.
-fn session() -> Session {
+/// IDs count up from 1, so results are deterministic.
+fn counting_ids() -> crate::IdSource {
     let mut next = 0;
-    Session::new(Box::new(move || {
+    Box::new(move || {
         next += 1;
         EntityId::from_u128(next)
-    }))
+    })
+}
+
+fn session() -> Session {
+    Session::new(counting_ids())
+}
+
+const JOB_ID: EntityId = EntityId::from_u128(100);
+
+/// A session on the job "Smith kitchen", as the app opens it from the store.
+fn job_session() -> Session {
+    let job = Job {
+        name: "Smith kitchen".into(),
+        status: Status::Quoting,
+    };
+    Session::open(job.document(JOB_ID).unwrap(), counting_ids())
+}
+
+fn job(s: &Session) -> Job {
+    Job::find(s.document()).unwrap().1
 }
 
 fn id_of(result: &Json) -> EntityId {
@@ -423,5 +443,80 @@ fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
             &before,
             "{id} {p} must not change the document"
         );
+    }
+}
+
+#[test]
+fn job_set_renames_and_sets_status_as_undo_steps() {
+    let mut s = job_session();
+    assert!(!s.can_undo(), "opening a job is not an undo step");
+    s.execute("job.set", json!({"name": "Smith kitchen"}))
+        .unwrap();
+    assert!(!s.can_undo(), "an unchanged name is not an undo step");
+
+    s.execute("job.set", json!({"name": "  Smith kitchen and bath "}))
+        .unwrap();
+    s.execute("job.set", json!({"status": "on_hold"})).unwrap();
+    assert_eq!(
+        job(&s),
+        Job {
+            name: "Smith kitchen and bath".into(),
+            status: Status::OnHold,
+        }
+    );
+
+    assert_eq!(s.undo_label(), Some("Set job status"));
+    s.undo().unwrap();
+    assert_eq!(job(&s).status, Status::Quoting);
+    assert_eq!(s.undo_label(), Some("Rename job"));
+    s.undo().unwrap();
+    assert_eq!(job(&s).name, "Smith kitchen");
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn job_set_rejects_fields_that_break_the_job() {
+    let cases = [
+        json!({"name": ""}),
+        json!({"name": "   "}),
+        json!({"name": 3}),
+        json!({"status": "shipped"}),
+        json!({"status": "On Hold"}),
+        json!({"name": "Lee vanity", "status": "shipped"}),
+        json!({"colour": "red"}),
+    ];
+    for p in cases {
+        let mut s = job_session();
+        let before = s.document().clone();
+        assert!(s.execute("job.set", p.clone()).is_err(), "{p} should fail");
+        assert_eq!(s.document(), &before, "{p} must not change the job");
+        assert!(!s.can_undo());
+    }
+}
+
+#[test]
+fn job_set_needs_an_open_job() {
+    let mut s = session();
+    assert!(matches!(
+        s.execute("job.set", json!({"name": "Smith kitchen"})),
+        Err(CommandError::Disabled { .. })
+    ));
+}
+
+#[test]
+fn generic_commands_cannot_touch_the_job() {
+    let mut s = job_session();
+    let before = s.document().clone();
+    let cases = [
+        ("entity.create", json!({"kind": "job"})),
+        (
+            "entity.set",
+            json!({"id": JOB_ID, "key": "name", "value": {"text": "Lee vanity"}}),
+        ),
+        ("entity.delete", json!({"id": JOB_ID})),
+    ];
+    for (id, p) in cases {
+        assert!(s.execute(id, p.clone()).is_err(), "{id} {p} should fail");
+        assert_eq!(s.document(), &before, "{id} {p} must not change the job");
     }
 }

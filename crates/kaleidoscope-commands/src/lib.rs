@@ -5,6 +5,7 @@
 mod cabinet;
 mod edit;
 mod entity;
+mod job;
 mod meta;
 mod registry;
 
@@ -90,8 +91,13 @@ pub struct Session {
 impl Session {
     /// `ids` supplies every new entity ID. The app passes UUIDv7s, which keeps clock and randomness out of the engine.
     pub fn new(ids: IdSource) -> Self {
+        Session::open(Document::new(), ids)
+    }
+
+    /// Edits an existing document, such as a job loaded from the store. Its undo history starts empty.
+    pub fn open(doc: Document, ids: IdSource) -> Self {
         Session {
-            doc: Document::new(),
+            doc,
             ids,
             undo: VecDeque::new(),
             redo: Vec::new(),
