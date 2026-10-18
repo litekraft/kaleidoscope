@@ -40,6 +40,7 @@ pub fn cabinet_templates() -> Result<&'static [CabinetTemplate], LibraryError> {
         .map_err(Clone::clone)
 }
 
+/// Ids are checked for uniqueness among cabinet templates, which today is the whole Library. A second entry type needs this check across all types.
 fn load(entries: &[(&'static str, &str)]) -> Result<Vec<CabinetTemplate>, LibraryError> {
     let mut ids = BTreeSet::new();
     entries
@@ -56,4 +57,42 @@ fn load(entries: &[(&'static str, &str)]) -> Result<Vec<CabinetTemplate>, Librar
             Ok(template)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str) -> String {
+        format!(
+            "id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\ntype = \"base\"\nwidth = 1\nheight = 1\ndepth = 1\n"
+        )
+    }
+
+    const V7: &str = "01a14f98-58bf-75ce-a7b2-000000000001";
+
+    #[test]
+    fn rejects_an_id_used_twice() {
+        let (a, b) = (entry(V7), entry(V7));
+        assert_eq!(
+            load(&[("a", &a), ("b", &b)]),
+            Err(LibraryError {
+                entry: "b",
+                msg: format!("id {V7} is used twice"),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_an_id_that_is_not_v7() {
+        let v4 = "01a14f98-58bf-45ce-a7b2-000000000001";
+        let a = entry(v4);
+        assert_eq!(
+            load(&[("a", &a)]),
+            Err(LibraryError {
+                entry: "a",
+                msg: format!("id {v4} is not a UUIDv7"),
+            })
+        );
+    }
 }
