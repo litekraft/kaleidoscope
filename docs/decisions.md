@@ -10,7 +10,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-10-18: Operation log, not snapshots, as the document's history
 - **Context:** Snapshot-based undo (swap back to a stored copy of the document) is simple, but it cannot support multiple users. Undo would revert other people's edits, there is nothing small to send over the network, and concurrent edits can't be merged.
 - **Decision:**
-  - The document is a store of entities. Each entity has a stable, globally unique ID: a client ID plus a per-client counter, so IDs never collide and never need coordination.
+  - The document is a store of entities. Each entity has a stable, globally unique UUIDv7, so IDs never collide and never need coordination. The app supplies the ID source, so engine crates stay free of clock and randomness, and tests use a deterministic one.
   - Every change is a small, invertible operation (insert, delete, set property, reparent) that records enough to undo itself. A command produces one transaction of operations.
   - Applying an operation checks its preconditions (for example, a property still holds the old value). A stale undo or a conflicting remote edit fails cleanly instead of corrupting the document.
   - Undo applies the inverse of the session's *own* transactions. Remote operations go through a separate path and never enter the local undo stack.
@@ -31,3 +31,39 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - macOS Gatekeeper and Windows SmartScreen warn on first launch until signing lands, which needs an Apple Developer account and a Windows certificate.
   - The macOS build is Apple Silicon only until an Intel or universal target is added.
   - The macOS app icon must follow Apple's grid (rounded tile with transparent margin); macOS does not mask icons itself.
+
+## 2026-10-18: One SQLite database for jobs and settings
+- **Context:** Kaleidoscope needs to keep jobs, settings and the shop's machine setup between sessions with as little code as possible.
+- **Decision:**
+  - One SQLite database per installation holds settings, the shop's machine and every job.
+  - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
+  - Each entity is stored as its current state, keyed by its UUIDv7 as `TEXT`. Undo history lasts for the session.
+  - Every committed transaction is written immediately. There is no Save button.
+  - The database schema is the native format, versioned from its first table.
+- **Consequences:**
+  - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
+  - Sharing a job between installations needs a per-job export, planned when shops ask for it.
+
+## 2026-10-18: The Library is embedded data, one file per entry
+- **Context:** The Library will hold many entries across several types, each with its own rules and often an image. It must ship inside the single installed app and change between versions without database migrations.
+- **Decision:**
+  - Entries are TOML files under `library/`, laid out as described in `library/README.md`.
+  - Each type is a Rust type in `kaleidoscope-library` that validates its own data. CI loads the whole Library with the same code the app uses and checks that UUIDs are unique and references resolve.
+  - The app embeds every entry and image in its binary and parses each type lazily. The Library is read-only and never copied into the database.
+  - Jobs reference entries by UUID, live: a job sees the entry from the installed app version.
+- **Consequences:**
+  - A new app version replaces the Library with no migration.
+  - CI and the app print Library load time and startup time on every run, so builds can be compared.
+  - Shop-made entries come later as an overlay in the user's data directory.
+
+## 2026-10-18: One machine per shop, concrete types per machine family
+- **Context:** Shops using Kaleidoscope typically own one CNC router. An endmill in a router slot and a drill in a boring machine have little in common beyond being called "tools".
+- **Decision:**
+  - The shop has one machine, a CNC router, and all G-code targets it. Jobs do not reference a machine.
+  - The machine is set up the first time machine output is needed, from a machine profile in the Library or a generic set of questions. Its tool slots hold Library endmills.
+  - Endmills carry their feeds and speeds, with an optional per-material override in the model.
+  - Each machine family gets concrete types. There is no generic `Tool` or `Machine` abstraction until three families share a shape.
+  - UI tools such as the handle editor are `Editor`s. They live in the app and change a job only through commands.
+- **Consequences:**
+  - Choosing a machine per job comes with multi-machine shops.
+  - Panel saws, boring machines and edge banders arrive as new machine families.
