@@ -67,3 +67,20 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - Choosing a machine per job comes with multi-machine shops.
   - Panel saws, boring machines and edge banders arrive as new machine families.
+
+## 2026-10-18: Cabinets copy their template
+- **Context:** Templates are Library entries, and jobs reference Library entries live. A cabinet that followed its template live would change shape whenever a new app version adjusted that template, under work the shop has already quoted or cut.
+- **Decision:**
+  - Creating a cabinet copies every value from its template and records the template's UUID as `template_ref`. This is the one exception to live Library references.
+  - Parts and everything after them are calculated from the cabinet, never stored (see the operation log decision).
+  - Inserts are their own entities under the cabinet, so one carcass can take different drawers and other inserts.
+- **Consequences:**
+  - A cabinet builds the same way after a Library update, or with its template gone.
+  - `template_ref` traces a cabinet back to its template, for comparing with it or re-applying it later.
+
+## 2026-10-18: Choice properties are free text with suggestions
+- **Context:** Many cabinet properties are picked from a list: cabinet type, construction, finish. Each shop has its own words for these, and a fixed list would reject the words it really uses.
+- **Decision:** A choice property is stored as plain text. The model publishes suggested values for each choice property, the UI offers them, and any other text is accepted.
+- **Consequences:**
+  - The document needs no enum type, and suggestions grow without a schema change.
+  - Code that acts on a choice (e.g. part calculation) matches the values it knows and handles any other text gracefully, never by crashing.

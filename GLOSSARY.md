@@ -10,10 +10,19 @@ Shop talk is flexible. A vanity, a bathroom unit and a sink cabinet are the same
 Everything a shop designs, builds and delivers for one customer. Often called a project or an order.
 
 **Room**:
-A space within a job where things get built and installed: a kitchen, a bathroom, a closet. A job always has at least one; for a single standalone item it sits in the background.
+A space within a job where things get built and installed: a kitchen, a bathroom, a closet. A job always has at least one, even for a single cabinet, so the customer sees it in a 3D room.
 
 **Cabinet**:
 Anything the shop designs as one unit and builds from parts: base, wall and tall cabinets, vanities, closet units, built-ins, storage boxes. Shops also say unit, box or piece.
+
+**Carcass**:
+The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different inserts. Shops also say case or box.
+
+**Insert**:
+Something fitted into a carcass to make it useful, such as a stack of drawers. Shops also say guts or interior.
+
+**Template**:
+A Library entry describing one kind of cabinet with its default sizes, construction and inserts. A cabinet keeps a reference to its template and carries its own full copy of everything it took from it. Shops also say cabinet type, standard or spec.
 
 **Part**:
 One physical piece cut from sheet or solid stock, with its material, size, edge banding and machining. Sides, tops, backs, shelves and fronts are all parts.
