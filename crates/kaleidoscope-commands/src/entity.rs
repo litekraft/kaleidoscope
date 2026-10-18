@@ -1,8 +1,9 @@
-//! Generic entity editing. Typed commands (rooms, cabinets) will build on the same operations.
+//! Generic entity editing for kinds without typed commands. Kinds with typed commands (cabinets) are refused here, so their checks always hold.
 
 use std::collections::BTreeMap;
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
+use kaleidoscope_model::CABINET;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -54,6 +55,7 @@ struct CreateParams {
 
 fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: CreateParams = params("entity.create", p)?;
+    untyped("entity.create", &p.kind)?;
     let id = s.new_id();
     let label = format!("Create {}", p.kind);
     let entity = Entity {
@@ -63,6 +65,16 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     };
     s.commit(label, vec![Op::Insert { id, entity }])?;
     Ok(json!({ "id": id }))
+}
+
+fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
+    if kind == CABINET {
+        return Err(CommandError::BadParams {
+            id: id.into(),
+            msg: "cabinets are created and edited with the cabinet.* commands".into(),
+        });
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -76,6 +88,7 @@ struct SetParams {
 fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: SetParams = params("entity.set", p)?;
     let entity = s.document().get(p.id).ok_or(DocError::NotFound(p.id))?;
+    untyped("entity.set", &entity.kind)?;
     let old = entity.props.get(&p.key).cloned();
     if old == p.value {
         return Ok(json!({}));

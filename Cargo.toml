@@ -13,11 +13,15 @@ rust-version = "1.95"
 # internal
 kaleidoscope-core = { path = "crates/kaleidoscope-core" }
 kaleidoscope-doc = { path = "crates/kaleidoscope-doc" }
+kaleidoscope-library = { path = "crates/kaleidoscope-library" }
+kaleidoscope-model = { path = "crates/kaleidoscope-model" }
 kaleidoscope-commands = { path = "crates/kaleidoscope-commands" }
 
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+uuid = { version = "1", features = ["serde"] }
 eframe = "0.37"
 
 [workspace.lints.rust]

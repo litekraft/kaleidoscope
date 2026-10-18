@@ -1,0 +1,16 @@
+[package]
+name = "kaleidoscope-model"
+description = "Cabinets: properties, checks and creation from Library templates for Kaleidoscope (layer L2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kaleidoscope-core = { workspace = true }
+kaleidoscope-doc = { workspace = true }
+kaleidoscope-library = { workspace = true }
+
+[lints]
+workspace = true

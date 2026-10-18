@@ -2,6 +2,7 @@
 //!
 //! Every user-visible action is a command with a stable id and JSON parameters, run through [`Session::execute`]. The desktop UI and any later front end (e.g., an MCP server) use that one entry point. Commands change the document only by committing transactions of [`Op`]s, which is what keeps undo per-user and leaves room for multi-user sync (see `docs/decisions.md`).
 
+mod cabinet;
 mod edit;
 mod entity;
 mod meta;
@@ -11,6 +12,7 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use kaleidoscope_doc::{DocError, Document, EntityId, Op};
+use kaleidoscope_library::LibraryError;
 use serde_json::Value as Json;
 
 pub use registry::{CommandSpec, commands, find};
@@ -24,6 +26,7 @@ pub enum CommandError {
     Disabled { id: String, reason: String },
     BadParams { id: String, msg: String },
     Doc(DocError),
+    Library(LibraryError),
 }
 
 impl fmt::Display for CommandError {
@@ -35,6 +38,7 @@ impl fmt::Display for CommandError {
                 write!(f, "invalid parameters for `{id}`: {msg}")
             }
             CommandError::Doc(e) => write!(f, "{e}"),
+            CommandError::Library(e) => write!(f, "{e}"),
         }
     }
 }
@@ -44,6 +48,12 @@ impl std::error::Error for CommandError {}
 impl From<DocError> for CommandError {
     fn from(e: DocError) -> Self {
         CommandError::Doc(e)
+    }
+}
+
+impl From<LibraryError> for CommandError {
+    fn from(e: LibraryError) -> Self {
+        CommandError::Library(e)
     }
 }
 

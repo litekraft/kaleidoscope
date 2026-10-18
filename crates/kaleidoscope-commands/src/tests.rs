@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{Entity, EntityId, Op, Value};
 use serde_json::{Value as Json, json};
@@ -16,26 +18,36 @@ fn mm(v: i64) -> Value {
     Value::Length(Length::from_mm(v).unwrap())
 }
 
+fn inches(v: f64) -> Value {
+    Value::Length(Length::from_inches_f64(v).unwrap())
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
+
 #[test]
 fn create_set_undo_redo() {
     let mut s = Session::new(1);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet", "parent": room}))
+    let wall = id_of(
+        &s.execute("entity.create", json!({"kind": "wall", "parent": room}))
             .unwrap(),
     );
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
-    assert_eq!(width(&s, cab), Some(mm(600)));
+    assert_eq!(width(&s, wall), Some(mm(600)));
 
     assert_eq!(s.undo_label(), Some("Set width"));
     s.execute("edit.undo", json!({})).unwrap();
-    assert_eq!(width(&s, cab), None);
+    assert_eq!(width(&s, wall), None);
     s.execute("edit.redo", json!({})).unwrap();
-    assert_eq!(width(&s, cab), Some(mm(600)));
+    assert_eq!(width(&s, wall), Some(mm(600)));
     assert_eq!(s.journal.len(), 3);
 }
 
@@ -51,7 +63,7 @@ fn delete_removes_subtree_and_undo_restores_it() {
     let mut s = Session::new(1);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     for _ in 0..3 {
-        s.execute("entity.create", json!({"kind": "cabinet", "parent": room}))
+        s.execute("entity.create", json!({"kind": "wall", "parent": room}))
             .unwrap();
     }
     let before = s.document().clone();
@@ -65,13 +77,10 @@ fn delete_removes_subtree_and_undo_restores_it() {
 #[test]
 fn undo_reverts_only_this_users_changes() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
 
@@ -84,7 +93,7 @@ fn undo_reverts_only_this_users_changes() {
     .unwrap();
 
     s.undo().unwrap();
-    assert_eq!(width(&s, cab), None);
+    assert_eq!(width(&s, wall), None);
     assert!(
         s.document().get(theirs).is_some(),
         "remote edit must survive a local undo"
@@ -94,19 +103,16 @@ fn undo_reverts_only_this_users_changes() {
 #[test]
 fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
 
     // Another user changes the same property.
     s.apply_remote(&[Op::Set {
-        id: cab,
+        id: wall,
         key: "width".into(),
         old: Some(mm(600)),
         new: Some(mm(450)),
@@ -153,22 +159,19 @@ fn unknown_command_is_an_error() {
 #[test]
 fn setting_the_same_value_adds_no_undo_step() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "doors", "value": {"int": 2}}),
+        json!({"id": wall, "key": "windows", "value": {"int": 2}}),
     )
     .unwrap();
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "doors", "value": {"int": 2}}),
+        json!({"id": wall, "key": "windows", "value": {"int": 2}}),
     )
     .unwrap();
     s.undo().unwrap();
-    assert!(s.document().get(cab).unwrap().props.is_empty());
+    assert!(s.document().get(wall).unwrap().props.is_empty());
 }
 
 #[test]
@@ -246,4 +249,163 @@ fn inspect_reports_entities() {
         r["document"]["entities"]["1:1"]["props"]["name"]["text"],
         "Kitchen"
     );
+}
+
+#[test]
+fn cabinet_from_template_copies_its_values() {
+    let mut s = Session::new(1);
+    let cab = id_of(
+        &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
+            .unwrap(),
+    );
+    let cabinet = s.document().get(cab).unwrap();
+    assert_eq!(cabinet.kind, "cabinet");
+    assert_eq!(
+        cabinet.props,
+        BTreeMap::from([
+            ("template_ref".into(), text(BASE_TEMPLATE)),
+            ("name".into(), text("Base cabinet")),
+            ("type".into(), text("base")),
+            ("width".into(), inches(24.0)),
+            ("height".into(), inches(34.5)),
+            ("depth".into(), inches(24.0)),
+        ])
+    );
+    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+#[test]
+fn templates_list_the_library_and_property_suggestions() {
+    let mut s = Session::new(1);
+    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+    let templates = listed["templates"].as_array().unwrap();
+    let names: Vec<&str> = templates
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Base cabinet", "Wall cabinet", "Tall cabinet", "Vanity"]
+    );
+    assert_eq!(templates[0]["id"], BASE_TEMPLATE);
+    assert_eq!(templates[1]["props"]["width"], json!({"length": 762_000}));
+    assert_eq!(
+        listed["properties"],
+        json!({
+            "name": {"kind": "text"},
+            "type": {"kind": "choice", "suggestions": ["base", "wall", "tall", "vanity"]},
+            "width": {"kind": "length"},
+            "height": {"kind": "length"},
+            "depth": {"kind": "length"},
+        })
+    );
+}
+
+#[test]
+fn every_listed_template_creates_a_matching_cabinet() {
+    let mut s = Session::new(1);
+    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+    for t in listed["templates"].as_array().unwrap() {
+        let cab = id_of(
+            &s.execute("cabinet.create", json!({"template": t["id"]}))
+                .unwrap(),
+        );
+        let props = serde_json::to_value(&s.document().get(cab).unwrap().props).unwrap();
+        assert_eq!(props, t["props"], "template {}", t["id"]);
+    }
+}
+
+fn base_cabinet(s: &mut Session) -> EntityId {
+    id_of(
+        &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
+            .unwrap(),
+    )
+}
+
+#[test]
+fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
+    let mut s = Session::new(1);
+    let cab = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "width", "value": {"length": 457_200}}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "type", "value": {"text": "sink base"}}),
+    )
+    .unwrap();
+    let props = &s.document().get(cab).unwrap().props;
+    assert_eq!(props["width"], inches(18.0));
+    assert_eq!(props["type"], text("sink base"));
+
+    assert_eq!(s.undo_label(), Some("Set type"));
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(s.document().get(cab).unwrap().props["type"], text("base"));
+}
+
+#[test]
+fn cabinet_set_rejects_values_that_break_the_cabinet() {
+    let mut s = Session::new(1);
+    let cab = base_cabinet(&mut s);
+    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let cases = [
+        json!({"id": cab, "key": "width", "value": {"length": 0}}),
+        json!({"id": cab, "key": "width", "value": {"length": -25_400}}),
+        json!({"id": cab, "key": "height", "value": {"length": 5_000_001}}),
+        json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
+        json!({"id": cab, "key": "name", "value": {"length": 1}}),
+        json!({"id": cab, "key": "type", "value": {"int": 2}}),
+        json!({"id": cab, "key": "width", "value": null}),
+        json!({"id": cab, "key": "template_ref", "value": {"text": "wall"}}),
+        json!({"id": cab, "key": "colour", "value": {"text": "red"}}),
+        json!({"id": room, "key": "width", "value": {"length": 1}}),
+        json!({"id": "9:9", "key": "width", "value": {"length": 1}}),
+    ];
+    let before = s.document().clone();
+    for p in cases {
+        assert!(
+            s.execute("cabinet.set", p.clone()).is_err(),
+            "{p} should fail"
+        );
+        assert_eq!(s.document(), &before, "{p} must not change the document");
+    }
+    assert_eq!(s.undo_label(), Some("Create room"));
+}
+
+#[test]
+fn cabinet_needs_a_template_from_the_library() {
+    for template in ["base", "01a14f98-58bf-75ce-a7b2-000000000000", ""] {
+        let mut s = Session::new(1);
+        let r = s.execute("cabinet.create", json!({ "template": template }));
+        assert!(r.is_err(), "{template} should fail");
+        assert!(s.document().is_empty() && !s.can_undo());
+    }
+}
+
+#[test]
+fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
+    let mut s = Session::new(1);
+    let cab = base_cabinet(&mut s);
+    let before = s.document().clone();
+    let cases = [
+        ("entity.create", json!({"kind": "cabinet"})),
+        (
+            "entity.set",
+            json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
+        ),
+        (
+            "entity.set",
+            json!({"id": cab, "key": "template_ref", "value": null}),
+        ),
+    ];
+    for (id, p) in cases {
+        assert!(s.execute(id, p.clone()).is_err(), "{id} {p} should fail");
+        assert_eq!(
+            s.document(),
+            &before,
+            "{id} {p} must not change the document"
+        );
+    }
 }

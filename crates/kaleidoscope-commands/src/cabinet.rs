@@ -1,0 +1,129 @@
+//! Cabinets and the Library templates they start from.
+
+use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
+use kaleidoscope_library::{Uuid, cabinet_templates};
+use kaleidoscope_model::{CABINET, PROPERTIES, PropertyKind, property, props_from};
+use serde::Deserialize;
+use serde_json::{Value as Json, json};
+
+use crate::registry::{CommandSpec, always, params};
+use crate::{CommandError, Session};
+
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        id: "cabinet.templates",
+        label: "Cabinet Templates",
+        menu: &[],
+        shortcut: None,
+        params: "{}",
+        enabled: always,
+        run: list,
+        journal: false,
+    },
+    CommandSpec {
+        id: "cabinet.create",
+        label: "New Cabinet",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"template": uuid} (from cabinet.templates)"#,
+        enabled: always,
+        run: create,
+        journal: true,
+    },
+    CommandSpec {
+        id: "cabinet.set",
+        label: "Set Cabinet Property",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": "client:seq", "key": string, "value": value} (keys and kinds from cabinet.templates)"#,
+        enabled: always,
+        run: set,
+        journal: true,
+    },
+];
+
+fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
+    let templates: Vec<Json> = cabinet_templates()?
+        .iter()
+        .map(|t| json!({ "id": t.id, "name": t.name, "props": props_from(t) }))
+        .collect();
+    let properties: serde_json::Map<String, Json> = PROPERTIES
+        .iter()
+        .map(|p| {
+            let kind = match p.kind {
+                PropertyKind::Text => json!({ "kind": "text" }),
+                PropertyKind::Choice(suggestions) => {
+                    json!({ "kind": "choice", "suggestions": suggestions })
+                }
+                PropertyKind::Length => json!({ "kind": "length" }),
+            };
+            (p.key.to_string(), kind)
+        })
+        .collect();
+    Ok(json!({ "templates": templates, "properties": properties }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateParams {
+    template: Uuid,
+}
+
+fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: CreateParams = params("cabinet.create", p)?;
+    let template = cabinet_templates()?
+        .iter()
+        .find(|t| t.id == p.template)
+        .ok_or_else(|| CommandError::BadParams {
+            id: "cabinet.create".into(),
+            msg: format!("no cabinet template {} in the Library", p.template),
+        })?;
+    let id = s.new_id();
+    let mut entity = Entity::new(CABINET);
+    entity.props = props_from(template);
+    s.commit(
+        format!("Create {}", template.name),
+        vec![Op::Insert { id, entity }],
+    )?;
+    Ok(json!({ "id": id }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetParams {
+    id: EntityId,
+    key: String,
+    value: Value,
+}
+
+fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: SetParams = params("cabinet.set", p)?;
+    let bad = |msg: String| CommandError::BadParams {
+        id: "cabinet.set".into(),
+        msg,
+    };
+    let cabinet = s.document().get(p.id).ok_or(DocError::NotFound(p.id))?;
+    if cabinet.kind != CABINET {
+        return Err(bad(format!(
+            "{} is a {}, not a cabinet",
+            p.id, cabinet.kind
+        )));
+    }
+    let property =
+        property(&p.key).ok_or_else(|| bad(format!("no cabinet property `{}`", p.key)))?;
+    property.check(&p.value).map_err(bad)?;
+    let old = cabinet.props.get(&p.key).cloned();
+    if old.as_ref() == Some(&p.value) {
+        return Ok(json!({}));
+    }
+    s.commit(
+        format!("Set {}", p.key),
+        vec![Op::Set {
+            id: p.id,
+            key: p.key,
+            old,
+            new: Some(p.value),
+        }],
+    )?;
+    Ok(json!({}))
+}
