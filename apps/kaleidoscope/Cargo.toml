@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-kaleidoscope-core = { workspace = true }
+eframe = { workspace = true }
 
 [lints]
 workspace = true

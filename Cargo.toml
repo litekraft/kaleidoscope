@@ -7,7 +7,7 @@ version = "0.0.1"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/litekraft/kaleidoscope"
-rust-version = "1.88"
+rust-version = "1.95"
 
 [workspace.dependencies]
 # internal
@@ -18,6 +18,7 @@ kaleidoscope-commands = { path = "crates/kaleidoscope-commands" }
 # external
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+eframe = "0.37"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

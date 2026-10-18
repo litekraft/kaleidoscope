@@ -1,10 +1,68 @@
-//! Kaleidoscope desktop app. Placeholder until the egui UI lands; proves the workspace builds on all platforms.
+//! Kaleidoscope desktop app.
 
-use kaleidoscope_core::Length;
+// Release builds on Windows would otherwise open a console window next to the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-fn main() {
-    println!("Kaleidoscope {}", env!("CARGO_PKG_VERSION"));
-    if let Some(depth) = Length::from_inches_f64(24.0) {
-        println!("Standard base cabinet depth: {depth}");
+use std::sync::Arc;
+
+use eframe::egui;
+
+const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
+const LOGO_SIZE: f32 = 320.0;
+
+fn main() -> eframe::Result {
+    let logo = eframe::icon_data::from_png_bytes(LOGO_PNG)
+        .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Kaleidoscope")
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([640.0, 400.0])
+            .with_icon(Arc::new(logo.clone())),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Kaleidoscope",
+        options,
+        Box::new(move |cc| Ok(Box::new(Kaleidoscope::new(&cc.egui_ctx, &logo)))),
+    )
+}
+
+struct Kaleidoscope {
+    logo: egui::TextureHandle,
+}
+
+impl Kaleidoscope {
+    fn new(ctx: &egui::Context, logo: &egui::IconData) -> Self {
+        Self {
+            logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
+        }
     }
+}
+
+impl eframe::App for Kaleidoscope {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let logo = egui::Image::new(&self.logo)
+                .max_size(egui::Vec2::splat(LOGO_SIZE))
+                .tint(ui.visuals().strong_text_color());
+            ui.centered_and_justified(|ui| ui.add(logo));
+        });
+    }
+}
+
+/// The logo is dark ink on white. Turning darkness into alpha lets the tint follow the light or dark theme.
+fn ink_mask(logo: &egui::IconData) -> egui::ColorImage {
+    let size = [logo.width as usize, logo.height as usize];
+    let pixels = logo
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, _]| {
+            let lightness = (u16::from(r) + u16::from(g) + u16::from(b)) / 3;
+            egui::Color32::from_white_alpha(u8::MAX - u8::try_from(lightness).unwrap_or(u8::MAX))
+        })
+        .collect();
+    egui::ColorImage::new(size, pixels)
 }
