@@ -12,6 +12,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 # internal
 kaleidoscope-core = { path = "crates/kaleidoscope-core" }
+kaleidoscope-doc = { path = "crates/kaleidoscope-doc" }
 
 # external
 serde = { version = "1", features = ["derive"] }
