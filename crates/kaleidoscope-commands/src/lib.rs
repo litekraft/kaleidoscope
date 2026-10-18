@@ -73,12 +73,13 @@ impl Transaction {
     }
 }
 
+/// Mints a new, globally unique entity ID on every call.
+pub type IdSource = Box<dyn FnMut() -> EntityId>;
+
 /// One user's editing session on one document.
-#[derive(Debug, Clone)]
 pub struct Session {
     doc: Document,
-    client: u32,
-    next_seq: u64,
+    ids: IdSource,
     undo: VecDeque<Transaction>,
     redo: Vec<Transaction>,
     revision: u64,
@@ -87,12 +88,11 @@ pub struct Session {
 }
 
 impl Session {
-    /// `client` must be unique among everyone editing the same document; it prefixes every new entity id.
-    pub fn new(client: u32) -> Self {
+    /// `ids` supplies every new entity ID. The app passes UUIDv7s, which keeps clock and randomness out of the engine.
+    pub fn new(ids: IdSource) -> Self {
         Session {
             doc: Document::new(),
-            client,
-            next_seq: 1,
+            ids,
             undo: VecDeque::new(),
             redo: Vec::new(),
             revision: 0,
@@ -110,9 +110,7 @@ impl Session {
     }
 
     pub fn new_id(&mut self) -> EntityId {
-        let id = EntityId::new(self.client, self.next_seq);
-        self.next_seq = self.next_seq.saturating_add(1);
-        id
+        (self.ids)()
     }
 
     /// Runs a command by id.

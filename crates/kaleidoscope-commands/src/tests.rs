@@ -6,6 +6,18 @@ use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
 
+/// An entity no session in these tests ever mints.
+const MISSING: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+/// A session whose IDs count up from 1, so results are deterministic.
+fn session() -> Session {
+    let mut next = 0;
+    Session::new(Box::new(move || {
+        next += 1;
+        EntityId::from_u128(next)
+    }))
+}
+
 fn id_of(result: &Json) -> EntityId {
     serde_json::from_value(result["id"].clone()).unwrap()
 }
@@ -30,7 +42,7 @@ const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
 
 #[test]
 fn create_set_undo_redo() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let wall = id_of(
         &s.execute("entity.create", json!({"kind": "wall", "parent": room}))
@@ -52,15 +64,19 @@ fn create_set_undo_redo() {
 }
 
 #[test]
-fn ids_are_client_scoped_and_sequential() {
-    let mut s = Session::new(7);
-    assert_eq!(s.new_id(), EntityId::new(7, 1));
-    assert_eq!(s.new_id(), EntityId::new(7, 2));
+fn new_entities_take_their_ids_from_the_id_source() {
+    let mut s = session();
+    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let cab = base_cabinet(&mut s);
+    assert_eq!(
+        [room, cab],
+        [EntityId::from_u128(1), EntityId::from_u128(2)]
+    );
 }
 
 #[test]
 fn delete_removes_subtree_and_undo_restores_it() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     for _ in 0..3 {
         s.execute("entity.create", json!({"kind": "wall", "parent": room}))
@@ -76,7 +92,7 @@ fn delete_removes_subtree_and_undo_restores_it() {
 
 #[test]
 fn undo_reverts_only_this_users_changes() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
@@ -85,7 +101,7 @@ fn undo_reverts_only_this_users_changes() {
     .unwrap();
 
     // Another user adds an entity of their own.
-    let theirs = EntityId::new(2, 1);
+    let theirs = EntityId::from_u128(u128::MAX);
     s.apply_remote(&[Op::Insert {
         id: theirs,
         entity: Entity::new("room"),
@@ -102,7 +118,7 @@ fn undo_reverts_only_this_users_changes() {
 
 #[test]
 fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
@@ -135,7 +151,7 @@ fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
 
 #[test]
 fn undo_and_redo_are_disabled_when_empty() {
-    let mut s = Session::new(1);
+    let mut s = session();
     assert!(!s.is_enabled("edit.undo"));
     assert!(matches!(
         s.execute("edit.undo", json!({})),
@@ -149,7 +165,7 @@ fn undo_and_redo_are_disabled_when_empty() {
 
 #[test]
 fn unknown_command_is_an_error() {
-    let mut s = Session::new(1);
+    let mut s = session();
     assert_eq!(
         s.execute("no.such", json!({})),
         Err(CommandError::UnknownCommand("no.such".into()))
@@ -158,7 +174,7 @@ fn unknown_command_is_an_error() {
 
 #[test]
 fn setting_the_same_value_adds_no_undo_step() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
@@ -181,20 +197,20 @@ fn bad_params_fail_gracefully() {
         ("entity.create", json!({"kind": 3})),
         ("entity.create", json!({"kind": "x", "extra": 1})),
         ("entity.create", json!({"kind": "x", "props": {"w": 1.5}})),
-        ("entity.create", json!({"kind": "x", "parent": "9:9"})),
+        ("entity.create", json!({"kind": "x", "parent": MISSING})),
         (
             "entity.set",
             json!({"id": "nope", "key": "w", "value": null}),
         ),
         (
             "entity.set",
-            json!({"id": "9:9", "key": "w", "value": null}),
+            json!({"id": MISSING, "key": "w", "value": null}),
         ),
-        ("entity.delete", json!({"id": "9:9"})),
+        ("entity.delete", json!({"id": MISSING})),
         ("entity.delete", json!([1, 2, 3])),
     ];
     for (id, p) in cases {
-        let mut s = Session::new(1);
+        let mut s = session();
         let r = s.execute(id, p.clone());
         assert!(r.is_err(), "{id} {p} should fail");
         assert!(
@@ -212,11 +228,11 @@ fn every_command_survives_hostile_params() {
         json!([]),
         json!(1),
         json!("x"),
-        json!({"id": "1:1", "kind": ""}),
+        json!({"id": MISSING, "kind": ""}),
     ];
     for spec in commands() {
         for p in &junk {
-            let mut s = Session::new(1);
+            let mut s = session();
             let _ = s.execute(spec.id, p.clone());
         }
     }
@@ -230,14 +246,14 @@ fn command_ids_are_unique_and_listed() {
     ids.dedup();
     assert_eq!(ids.len(), n, "duplicate command id");
 
-    let mut s = Session::new(1);
+    let mut s = session();
     let listed = s.execute("command.list", Json::Null).unwrap();
     assert_eq!(listed.as_array().map(Vec::len), Some(n));
 }
 
 #[test]
 fn inspect_reports_entities() {
-    let mut s = Session::new(1);
+    let mut s = session();
     s.execute(
         "entity.create",
         json!({"kind": "room", "props": {"name": {"text": "Kitchen"}}}),
@@ -246,14 +262,14 @@ fn inspect_reports_entities() {
     let r = s.execute("document.inspect", json!({})).unwrap();
     assert_eq!(r["revision"], 1);
     assert_eq!(
-        r["document"]["entities"]["1:1"]["props"]["name"]["text"],
+        r["document"]["entities"][EntityId::from_u128(1).to_string()]["props"]["name"]["text"],
         "Kitchen"
     );
 }
 
 #[test]
 fn cabinet_from_template_copies_its_values() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let cab = id_of(
         &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
             .unwrap(),
@@ -276,7 +292,7 @@ fn cabinet_from_template_copies_its_values() {
 
 #[test]
 fn templates_list_the_library_and_property_suggestions() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let listed = s.execute("cabinet.templates", json!({})).unwrap();
     let templates = listed["templates"].as_array().unwrap();
     let names: Vec<&str> = templates
@@ -303,7 +319,7 @@ fn templates_list_the_library_and_property_suggestions() {
 
 #[test]
 fn every_listed_template_creates_a_matching_cabinet() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let listed = s.execute("cabinet.templates", json!({})).unwrap();
     for t in listed["templates"].as_array().unwrap() {
         let cab = id_of(
@@ -324,7 +340,7 @@ fn base_cabinet(s: &mut Session) -> EntityId {
 
 #[test]
 fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let cab = base_cabinet(&mut s);
     s.execute(
         "cabinet.set",
@@ -347,7 +363,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
 
 #[test]
 fn cabinet_set_rejects_values_that_break_the_cabinet() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let cab = base_cabinet(&mut s);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let cases = [
@@ -361,7 +377,7 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
         json!({"id": cab, "key": "template_ref", "value": {"text": "wall"}}),
         json!({"id": cab, "key": "colour", "value": {"text": "red"}}),
         json!({"id": room, "key": "width", "value": {"length": 1}}),
-        json!({"id": "9:9", "key": "width", "value": {"length": 1}}),
+        json!({"id": MISSING, "key": "width", "value": {"length": 1}}),
     ];
     let before = s.document().clone();
     for p in cases {
@@ -377,7 +393,7 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
 #[test]
 fn cabinet_needs_a_template_from_the_library() {
     for template in ["base", "01a14f98-58bf-75ce-a7b2-000000000000", ""] {
-        let mut s = Session::new(1);
+        let mut s = session();
         let r = s.execute("cabinet.create", json!({ "template": template }));
         assert!(r.is_err(), "{template} should fail");
         assert!(s.document().is_empty() && !s.can_undo());
@@ -386,7 +402,7 @@ fn cabinet_needs_a_template_from_the_library() {
 
 #[test]
 fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
-    let mut s = Session::new(1);
+    let mut s = session();
     let cab = base_cabinet(&mut s);
     let before = s.document().clone();
     let cases = [

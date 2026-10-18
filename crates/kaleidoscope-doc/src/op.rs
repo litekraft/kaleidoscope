@@ -144,8 +144,8 @@ mod tests {
 
     use super::*;
 
-    const ROOM: EntityId = EntityId::new(1, 1);
-    const CAB: EntityId = EntityId::new(1, 2);
+    const ROOM: EntityId = EntityId::from_u128(1);
+    const CAB: EntityId = EntityId::from_u128(2);
 
     fn room_with_cabinet() -> Document {
         let mut doc = Document::new();
@@ -181,13 +181,13 @@ mod tests {
             set_width(None, Some(600)),
             set_width(Some(600), Some(450)),
             Op::Insert {
-                id: EntityId::new(2, 1),
+                id: EntityId::from_u128(3),
                 entity: Entity::new("room"),
             },
             Op::Reparent {
                 id: CAB,
                 old: Some(ROOM),
-                new: Some(EntityId::new(2, 1)),
+                new: Some(EntityId::from_u128(3)),
             },
         ];
         let start = room_with_cabinet();
@@ -218,12 +218,12 @@ mod tests {
             Err(DocError::AlreadyExists(ROOM))
         );
         let mut orphan = Entity::new("cabinet");
-        orphan.parent = Some(EntityId::new(9, 9));
+        orphan.parent = Some(EntityId::from_u128(99));
         let err = doc.apply(&Op::Insert {
-            id: EntityId::new(1, 3),
+            id: EntityId::from_u128(4),
             entity: orphan,
         });
-        assert_eq!(err, Err(DocError::NotFound(EntityId::new(9, 9))));
+        assert_eq!(err, Err(DocError::NotFound(EntityId::from_u128(99))));
     }
 
     #[test]
