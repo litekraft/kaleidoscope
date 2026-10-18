@@ -84,3 +84,17 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - The document needs no enum type, and suggestions grow without a schema change.
   - Code that acts on a choice (e.g. part calculation) matches the values it knows and handles any other text gracefully, never by crashing.
+
+## 2026-10-18: Typed commands own their entity kinds
+- **Context:** `entity.create` and `entity.set` edit any entity with any value. A cabinet's checks (a width is a positive length, `template_ref` is set) would hold only for `cabinet.*` commands if the generic ones could still reach cabinets.
+- **Decision:** Once a kind has typed commands, the generic `entity.create` and `entity.set` refuse it. Cabinets are created and edited only through `cabinet.*`. `entity.delete` stays generic.
+- **Consequences:**
+  - A kind's checks live in its typed commands and the model, and hold for every local edit.
+  - Each kind that gains typed commands joins the refused list in `entity.rs`. The generic commands remain for kinds without their own yet.
+
+## 2026-10-18: Cabinets start at the top of the job
+- **Context:** Every job has at least one room, so customers see even a single cabinet in a 3D room. Rooms and positioning are their own feature, built after cabinets.
+- **Decision:** `cabinet.create` places a new cabinet at the top of the job, with no parent. Rooms arrive with typed commands of their own, and a cabinet moves into a room as a reparent.
+- **Consequences:**
+  - Cabinets can be built and edited before rooms exist.
+  - When rooms land, `cabinet.create` takes a room, and existing top-level cabinets move into the job's first room.
