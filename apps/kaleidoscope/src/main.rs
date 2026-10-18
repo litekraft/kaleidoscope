@@ -3,6 +3,8 @@
 // Release builds on Windows would otherwise open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod theme;
+
 use std::sync::Arc;
 
 use eframe::egui;
@@ -27,7 +29,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Kaleidoscope",
         options,
-        Box::new(move |cc| Ok(Box::new(Kaleidoscope::new(&cc.egui_ctx, &logo)))),
+        Box::new(move |cc| {
+            theme::apply(&cc.egui_ctx);
+            Ok(Box::new(Kaleidoscope::new(&cc.egui_ctx, &logo)))
+        }),
     )
 }
 

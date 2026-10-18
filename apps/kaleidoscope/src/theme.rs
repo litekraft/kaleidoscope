@@ -1,0 +1,107 @@
+//! The Kaleidoscope design system's tokens, mapped onto egui's light and dark styles.
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontId, Shadow, Stroke, Style, TextStyle, Theme, vec2,
+};
+
+struct Palette {
+    surface_0: Color32,
+    surface_1: Color32,
+    surface_2: Color32,
+    border: Color32,
+    border_strong: Color32,
+    ink: Color32,
+    muted: Color32,
+    accent_strong: Color32,
+    accent_weak: Color32,
+    caution: Color32,
+    danger: Color32,
+}
+
+const LIGHT: Palette = Palette {
+    surface_0: Color32::from_rgb(0xff, 0xff, 0xff),
+    surface_1: Color32::from_rgb(0xf7, 0xf7, 0xf7),
+    surface_2: Color32::from_rgb(0xe9, 0xe9, 0xe9),
+    border: Color32::from_rgb(0xd4, 0xd4, 0xd4),
+    border_strong: Color32::from_rgb(0x8c, 0x8c, 0x8c),
+    ink: Color32::from_rgb(0x1c, 0x1c, 0x1c),
+    muted: Color32::from_rgb(0x5c, 0x5c, 0x5c),
+    accent_strong: Color32::from_rgb(0x5c, 0x51, 0x89),
+    accent_weak: Color32::from_rgb(0xee, 0xec, 0xfb),
+    caution: Color32::from_rgb(0x8a, 0x53, 0x00),
+    danger: Color32::from_rgb(0xc0, 0x26, 0x1d),
+};
+
+const DARK: Palette = Palette {
+    surface_0: Color32::from_rgb(0x0f, 0x0f, 0x0f),
+    surface_1: Color32::from_rgb(0x1b, 0x1b, 0x1b),
+    surface_2: Color32::from_rgb(0x2e, 0x2e, 0x2e),
+    border: Color32::from_rgb(0x36, 0x36, 0x36),
+    border_strong: Color32::from_rgb(0x72, 0x72, 0x72),
+    ink: Color32::from_rgb(0xec, 0xec, 0xec),
+    muted: Color32::from_rgb(0xa3, 0xa3, 0xa3),
+    accent_strong: Color32::from_rgb(0xbe, 0xb7, 0xe2),
+    accent_weak: Color32::from_rgb(0x2e, 0x2a, 0x40),
+    caution: Color32::from_rgb(0xef, 0xa5, 0x3f),
+    danger: Color32::from_rgb(0xff, 0x7b, 0x70),
+};
+
+const SPACE_1: f32 = 4.0;
+const SPACE_2: f32 = 8.0;
+const CONTROL_HEIGHT: f32 = 24.0;
+const STROKE: f32 = 1.0;
+const FOCUS_RING: f32 = 2.0;
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.style_mut_of(Theme::Light, |style| apply_to(style, &LIGHT));
+    ctx.style_mut_of(Theme::Dark, |style| apply_to(style, &DARK));
+}
+
+fn apply_to(style: &mut Style, p: &Palette) {
+    style.text_styles = [
+        (TextStyle::Heading, FontId::proportional(18.0)),
+        (TextStyle::Body, FontId::proportional(13.0)),
+        (TextStyle::Button, FontId::proportional(13.0)),
+        (TextStyle::Small, FontId::proportional(11.0)),
+        (TextStyle::Monospace, FontId::monospace(13.0)),
+    ]
+    .into();
+
+    style.spacing.item_spacing = vec2(SPACE_2, SPACE_1);
+    style.spacing.button_padding.x = SPACE_2;
+    style.spacing.interact_size.y = CONTROL_HEIGHT;
+
+    let v = &mut style.visuals;
+    v.panel_fill = p.surface_1;
+    v.window_fill = p.surface_1;
+    v.extreme_bg_color = p.surface_0;
+    v.window_stroke = Stroke::new(STROKE, p.border);
+    v.window_shadow = Shadow::NONE;
+    v.popup_shadow = Shadow::NONE;
+    v.window_corner_radius = CornerRadius::ZERO;
+    v.menu_corner_radius = CornerRadius::ZERO;
+    v.override_text_color = Some(p.ink);
+    v.weak_text_color = Some(p.muted);
+    v.hyperlink_color = p.accent_strong;
+    v.selection.bg_fill = p.accent_weak;
+    v.selection.stroke = Stroke::new(FOCUS_RING, p.accent_strong);
+    v.warn_fg_color = p.caution;
+    v.error_fg_color = p.danger;
+
+    let w = &mut v.widgets;
+    for (widget, fill, outline) in [
+        (&mut w.noninteractive, p.surface_1, p.border),
+        (&mut w.inactive, p.surface_2, p.border_strong),
+        (&mut w.hovered, p.surface_2, p.muted),
+        (&mut w.active, p.accent_weak, p.border_strong),
+        (&mut w.open, p.surface_2, p.border),
+    ] {
+        widget.weak_bg_fill = fill;
+        widget.bg_fill = fill;
+        widget.bg_stroke = Stroke::new(STROKE, outline);
+        widget.fg_stroke.color = p.ink;
+        widget.corner_radius = CornerRadius::ZERO;
+    }
+    // Checkbox and slider wells read `bg_fill`; they sit on the work ground, like text fields.
+    w.inactive.bg_fill = p.surface_0;
+}
