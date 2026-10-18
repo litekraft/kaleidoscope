@@ -31,7 +31,7 @@ One physical piece cut from sheet or solid stock, with its material, size, edge 
 The ready-made catalog shops pick from: materials, endmills, hinges, slides, cabinet types and machine profiles. Kaleidoscope ships it; shop-made entries come later. Shops also say catalog or database.
 
 **Machine**:
-The shop's CNC router that cuts the parts, set up from a machine profile in the Library or by answering a few setup questions. Shops also say the CNC or the router.
+A CNC router that cuts the parts. Most shops have one, some have several. Each is set up from a machine profile in the Library or by answering a few setup questions. Shops also say the CNC or the router.
 
 **Endmill**:
 A rotating cutter held in one of the machine's tool slots, with its own feeds and speeds. Shops also say bit, router bit, cutter or tool.
