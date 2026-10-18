@@ -1,0 +1,6 @@
+Kaleidoscope
+Copyright 2026 the Kaleidoscope contributors.
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Kaleidoscope generates machine instructions (G-code). Always verify output in a simulator and with a dry run before cutting. The software is provided "AS IS" without warranty of any kind (see LICENSE §7–8).
