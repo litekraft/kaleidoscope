@@ -1,0 +1,12 @@
+--- src/store/schema.rs
++++ src/store/schema.rs
+@@ -5,7 +5,7 @@
+         id -> Text,
+         name -> Text,
+         status -> Text,
+-        created_at -> Integer,
+-        updated_at -> Integer,
++        created_at -> BigInt,
++        updated_at -> BigInt,
+     }
+ }

@@ -10,6 +10,11 @@ rust-version.workspace = true
 [dependencies]
 eframe = { workspace = true }
 kaleidoscope-library = { workspace = true }
+kaleidoscope-model = { workspace = true }
+diesel = { workspace = true }
+diesel_migrations = { workspace = true }
+libsqlite3-sys = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [lints]
 workspace = true
