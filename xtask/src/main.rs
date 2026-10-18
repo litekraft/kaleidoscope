@@ -1,5 +1,6 @@
-//! Workspace tooling: `cargo xtask <command>`. Uses only std and serde_json; Cargo is run as a subprocess.
+//! Workspace tooling: `cargo xtask <command>`. Cargo is run as a subprocess.
 
+mod ids;
 mod layers;
 
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ const USAGE: &str = "\
 usage: cargo xtask <command>
 
 commands:
+  ids      give every Library entry without an `id` a new UUIDv7, printing each file changed
   layers   check crate dependencies against the layers in docs/architecture.md
   package  build the desktop installers for this OS into target/packages (needs cargo-packager)
   ci       fmt --check, clippy -D warnings, test, layers (stops at the first failure)
@@ -16,6 +18,7 @@ commands:
 
 fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
+        Some("ids") => ids_cmd(),
         Some("layers") => layers_cmd(),
         Some("package") => package_cmd(),
         Some("ci") => ci_cmd(),
@@ -72,6 +75,14 @@ fn workspace_crates() -> Result<Vec<layers::Crate>, String> {
     let meta = serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("cargo metadata: bad JSON: {e}"))?;
     layers::from_metadata(&meta)
+}
+
+fn ids_cmd() -> Result<(), String> {
+    let root = root();
+    for path in ids::mint(&root.join("library"))? {
+        println!("{}", path.strip_prefix(&root).unwrap_or(&path).display());
+    }
+    Ok(())
 }
 
 fn layers_cmd() -> Result<(), String> {

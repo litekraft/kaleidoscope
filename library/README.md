@@ -17,7 +17,7 @@ library/
 - One directory per entry type, matching one Rust type in `kaleidoscope-library`.
 - One TOML file per entry. Its stem is lowercase kebab-case and unique across the whole Library.
 - An entry has at most one image: a `.webp` with the same stem, beside it.
-- Every entry has a fixed `id` (a UUIDv7). Jobs reference the `id`, so files can be renamed or moved freely.
+- Every entry has a fixed `id` (a UUIDv7). Jobs reference the `id`, so files can be renamed or moved freely. Leave it out of a new entry: the pre-commit hook runs `cargo xtask ids`, which adds one.
 - Every entry has a `source`. Images also have a `license`, which may be `"unknown"`.
 - Lengths are integer micrometres, like everywhere else in Kaleidoscope.
 - Each file is listed in its type's module in `kaleidoscope-library`, which embeds it.

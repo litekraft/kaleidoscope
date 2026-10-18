@@ -1,0 +1,6 @@
+#!/bin/sh
+# Mints a UUIDv7 `id` into new Library entries and stages it (see library/README.md).
+set -e
+cargo xtask ids | while read -r path; do
+    git add -- "$path"
+done
