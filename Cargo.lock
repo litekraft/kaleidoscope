@@ -1795,9 +1795,12 @@ dependencies = [
  "diesel",
  "diesel_migrations",
  "eframe",
+ "kaleidoscope-commands",
+ "kaleidoscope-doc",
  "kaleidoscope-library",
  "kaleidoscope-model",
  "libsqlite3-sys",
+ "serde_json",
  "uuid",
 ]
 

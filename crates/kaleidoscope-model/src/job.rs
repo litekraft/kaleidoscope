@@ -1,3 +1,68 @@
+use std::collections::BTreeMap;
+
+use kaleidoscope_doc::{DocError, Document, Entity, EntityId, Op, Value};
+
+pub const JOB: &str = "job";
+const NAME: &str = "name";
+const STATUS: &str = "status";
+
+/// A job's own fields. In its document they live on the single top-level entity of kind [`JOB`] (see `docs/decisions.md`, a job is one document).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+    pub name: String,
+    pub status: Status,
+}
+
+impl Job {
+    /// A document holding only this job's entity, under `id`.
+    pub fn document(&self, id: EntityId) -> Result<Document, DocError> {
+        let mut doc = Document::new();
+        let mut entity = Entity::new(JOB);
+        entity.props = self.props();
+        doc.apply(&Op::Insert { id, entity })?;
+        Ok(doc)
+    }
+
+    /// The document's job entity and its fields, or `None` if it has no readable job.
+    pub fn find(doc: &Document) -> Option<(EntityId, Job)> {
+        let (id, entity) = doc
+            .iter()
+            .find(|(_, e)| e.kind == JOB && e.parent.is_none())?;
+        let text = |key| match entity.props.get(key) {
+            Some(Value::Text(t)) => Some(t.as_str()),
+            _ => None,
+        };
+        let job = Job {
+            name: text(NAME)?.to_string(),
+            status: Status::from_key(text(STATUS)?)?,
+        };
+        Some((id, job))
+    }
+
+    /// The operations that turn the job entity `id` in `doc` into `self`. Empty when nothing differs.
+    pub fn ops_from(&self, doc: &Document, id: EntityId) -> Result<Vec<Op>, DocError> {
+        let entity = doc.get(id).ok_or(DocError::NotFound(id))?;
+        Ok(self
+            .props()
+            .into_iter()
+            .filter(|(key, new)| entity.props.get(key) != Some(new))
+            .map(|(key, new)| Op::Set {
+                id,
+                old: entity.props.get(&key).cloned(),
+                key,
+                new: Some(new),
+            })
+            .collect())
+    }
+
+    fn props(&self) -> BTreeMap<String, Value> {
+        BTreeMap::from([
+            (NAME.into(), Value::Text(self.name.clone())),
+            (STATUS.into(), Value::Text(self.status.key().into())),
+        ])
+    }
+}
+
 /// Where a job stands. A fixed list, unlike choice properties (see `docs/decisions.md`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Status {

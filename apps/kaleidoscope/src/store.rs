@@ -12,7 +12,7 @@ use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
-use kaleidoscope_model::Status;
+use kaleidoscope_model::{Job, Status};
 use uuid::Uuid;
 
 use self::columns::{DbStatus, DbUuid};
@@ -141,6 +141,32 @@ impl Store {
         Ok(())
     }
 
+    pub fn job(&mut self, id: Uuid) -> Result<Job, StoreError> {
+        let (name, status) = job::table
+            .find(DbUuid::from(id))
+            .select((job::name, job::status))
+            .first::<(String, DbStatus)>(&mut self.conn)?;
+        Ok(Job {
+            name,
+            status: status.into(),
+        })
+    }
+
+    /// Saves a job's fields as changed at `now`, which moves it to the top of the job list.
+    pub fn update_job(&mut self, id: Uuid, fields: &Job, now: i64) -> Result<(), StoreError> {
+        let updated = diesel::update(job::table.find(DbUuid::from(id)))
+            .set((
+                job::name.eq(&fields.name),
+                job::status.eq(DbStatus::from(fields.status)),
+                job::updated_at.eq(now),
+            ))
+            .execute(&mut self.conn)?;
+        if updated == 0 {
+            return Err(StoreError::Query(diesel::result::Error::NotFound));
+        }
+        Ok(())
+    }
+
     /// Most recently changed first.
     pub fn jobs(&mut self) -> Result<Vec<JobSummary>, StoreError> {
         Ok(job::table
@@ -223,6 +249,41 @@ mod tests {
                 summary(kitchen, "Smith kitchen", Status::Quoting, 1_000),
             ]
         );
+    }
+
+    #[test]
+    fn an_edited_job_saves_and_moves_to_the_top() {
+        let mut store = in_memory();
+        let (kitchen, vanity) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
+        store.create_job(vanity, "Lee vanity", 2_000).unwrap();
+        let edited = Job {
+            name: "Smith kitchen and bath".into(),
+            status: Status::Build,
+        };
+        store.update_job(kitchen, &edited, 3_000).unwrap();
+
+        assert_eq!(store.job(kitchen).unwrap(), edited);
+        assert_eq!(
+            store.jobs().unwrap(),
+            [
+                summary(kitchen, "Smith kitchen and bath", Status::Build, 3_000),
+                summary(vanity, "Lee vanity", Status::Quoting, 2_000),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_job_is_not_found() {
+        let mut store = in_memory();
+        let missing = Uuid::from_u128(1);
+        let not_found = |r| matches!(r, Err(StoreError::Query(diesel::result::Error::NotFound)));
+        assert!(not_found(store.job(missing).map(drop)));
+        let fields = Job {
+            name: "Smith kitchen".into(),
+            status: Status::Quoting,
+        };
+        assert!(not_found(store.update_job(missing, &fields, 0)));
     }
 
     #[test]
