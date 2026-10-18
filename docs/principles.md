@@ -24,7 +24,7 @@ Pure Rust, with a native egui/eframe UI on wgpu. No Electron, Tauri or webviews.
 Lengths are `kaleidoscope_core::Length`, stored as integer micrometres. Never store dimensions as `f64`. Inches and millimetres exist only at the edges (UI, I/O).
 
 ## 8. Open data
-- The native job format is open, documented and versioned. Other tools' formats are import/export adapters, never the source of truth.
+- The native format is the app's SQLite schema: open, documented and versioned. Other tools' formats are import/export adapters, never the source of truth.
 - Every bundled asset is listed in `ATTRIBUTION.md`.
 - Test fixtures are synthetic.
 
