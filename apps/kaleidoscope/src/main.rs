@@ -8,17 +8,20 @@ use std::sync::Arc;
 use eframe::egui;
 
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 const LOGO_SIZE: f32 = 320.0;
 
 fn main() -> eframe::Result {
-    let logo = eframe::icon_data::from_png_bytes(LOGO_PNG)
-        .map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    let decode = |png| {
+        eframe::icon_data::from_png_bytes(png).map_err(|e| eframe::Error::AppCreation(Box::new(e)))
+    };
+    let logo = decode(LOGO_PNG)?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Kaleidoscope")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
-            .with_icon(Arc::new(logo.clone())),
+            .with_icon(Arc::new(decode(ICON_PNG)?)),
         ..Default::default()
     };
     eframe::run_native(

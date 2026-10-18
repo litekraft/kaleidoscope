@@ -12,3 +12,11 @@ eframe = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.packager]
+product-name = "Kaleidoscope"
+identifier = "org.litekraft.kaleidoscope"
+category = "GraphicsAndDesign"
+icons = ["assets/icon.png", "assets/icon@2x.png"]
+before-packaging-command = "cargo build --release -p kaleidoscope"
+out-dir = "../../target/packages"

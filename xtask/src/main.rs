@@ -11,6 +11,7 @@ usage: cargo xtask <command>
 commands:
   layers   check crate dependencies against the layers in docs/architecture.md
   wasm     build every layered crate for wasm32-unknown-unknown
+  package  build the desktop installers for this OS into target/packages (needs cargo-packager)
   ci       fmt --check, clippy -D warnings, test, layers, wasm (stops at the first failure)
 ";
 
@@ -18,6 +19,7 @@ fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         Some("layers") => layers_cmd(),
         Some("wasm") => wasm_cmd(),
+        Some("package") => package_cmd(),
         Some("ci") => ci_cmd(),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
@@ -119,6 +121,16 @@ fn wasm_cmd() -> Result<(), String> {
         args.extend(["-p", c.as_str()]);
     }
     run(&args)
+}
+
+fn package_cmd() -> Result<(), String> {
+    let formats = match std::env::consts::OS {
+        "macos" => "dmg",
+        "windows" => "nsis",
+        "linux" => "deb,appimage",
+        os => return Err(format!("no installer formats for `{os}`")),
+    };
+    run(&["packager", "--release", "-p", "kaleidoscope", "-f", formats])
 }
 
 fn ci_cmd() -> Result<(), String> {
