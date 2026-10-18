@@ -9,3 +9,13 @@ Each fact lives in exactly one file. Link to it rather than repeating it.
 ## Before you finish
 - `cargo fmt --all`, then `cargo xtask ci` (fmt check, clippy, tests, layering, wasm build).
 - Keep commits small and focused, with a clear subject line.
+
+## Agent skills
+### Issue tracker
+GitHub Issues on litekraft/kaleidoscope, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+Single-context: `GLOSSARY.md` at the root, decisions in `docs/decisions.md`. See `docs/agents/domain.md`.

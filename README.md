@@ -35,6 +35,7 @@ crates/                 engine crates, layered from core upward
 docs/principles.md      engineering rules
 docs/architecture.md    crate layers and data flow
 docs/decisions.md       architecture decision log
+docs/agents/            config for agent engineering skills
 xtask/                  workspace tooling (cargo xtask ci)
 ```
 
