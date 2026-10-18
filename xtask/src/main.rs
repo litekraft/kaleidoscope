@@ -12,14 +12,16 @@ usage: cargo xtask <command>
 commands:
   ids      give every Library entry without an `id` a new UUIDv7, printing each file changed
   layers   check crate dependencies against the layers in docs/architecture.md
+  schema   check that the app's Diesel schema file matches its migrations (needs diesel_cli)
   package  build the desktop installers for this OS into target/packages (needs cargo-packager)
-  ci       fmt --check, clippy -D warnings, test, layers (stops at the first failure)
+  ci       fmt --check, clippy -D warnings, test, layers, schema (stops at the first failure)
 ";
 
 fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         Some("ids") => ids_cmd(),
         Some("layers") => layers_cmd(),
+        Some("schema") => schema_cmd(),
         Some("package") => package_cmd(),
         Some("ci") => ci_cmd(),
         Some("-h" | "--help" | "help") | None => {
@@ -114,6 +116,32 @@ fn layers_cmd() -> Result<(), String> {
     Err(format!("{} layering violation(s)", violations.len()))
 }
 
+const DIESEL_INSTALL: &str =
+    "cargo install diesel_cli --locked --no-default-features --features sqlite-bundled";
+
+/// Runs the migrations into a scratch database; `--locked-schema` fails if that would change `schema.rs`.
+fn schema_cmd() -> Result<(), String> {
+    let root = root();
+    let db = root.join("target").join("xtask-schema.db");
+    let _ = std::fs::remove_file(&db);
+    let url = db.to_str().ok_or("target path is not valid UTF-8")?;
+    let status = Command::new("diesel")
+        .current_dir(root.join("apps").join("kaleidoscope"))
+        .args(["migration", "run", "--locked-schema", "--database-url", url])
+        .status()
+        .map_err(|e| {
+            format!("diesel: failed to start ({e}); install it with `{DIESEL_INSTALL}`")
+        })?;
+    let _ = std::fs::remove_file(&db);
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "apps/kaleidoscope/src/store/schema.rs is out of date with the migrations: {status}; run `diesel migration run` in apps/kaleidoscope to regenerate it"
+        ))
+    }
+}
+
 fn package_cmd() -> Result<(), String> {
     let formats = match std::env::consts::OS {
         "macos" => "dmg",
@@ -126,7 +154,7 @@ fn package_cmd() -> Result<(), String> {
 
 fn ci_cmd() -> Result<(), String> {
     type Step = (&'static str, fn() -> Result<(), String>);
-    let steps: [Step; 4] = [
+    let steps: [Step; 5] = [
         ("fmt", || run(&["fmt", "--all", "--", "--check"])),
         ("clippy", || {
             run(&[
@@ -142,6 +170,7 @@ fn ci_cmd() -> Result<(), String> {
         }),
         ("test", || run(&["test", "--workspace", "--profile", "ci"])),
         ("layers", layers_cmd),
+        ("schema", schema_cmd),
     ];
     for (name, step) in steps {
         eprintln!("\n=== ci: {name} ===");
