@@ -22,7 +22,11 @@ pub fn top_bar(ui: &mut Ui, view: &mut View) {
                 *view = View::Jobs;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (target, label) in [(View::Library, "Library"), (View::Machine, "Machine")] {
+                for (target, label) in [
+                    (View::Library, "Library"),
+                    (View::Machine, "Machine"),
+                    (View::Jobs, "Jobs"),
+                ] {
                     let button = theme::select(ui, Button::new(label), *view == target);
                     if ui.add(button).clicked() {
                         *view = target;
