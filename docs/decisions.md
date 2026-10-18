@@ -19,3 +19,15 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Local undo, history, action recording, crash recovery and future sync all come from one operation log.
   - Networking, a server, presence and conflict policy are deferred. A central server ordering operations, with last-writer-wins per property, is the expected first model. A CRDT library (e.g., Automerge, Loro) stays an option if offline editing becomes important.
   - Child ordering (e.g., cabinets along a wall) will use fractional indexing when it is needed.
+
+## 2026-10-18: Installers with cargo-packager, unsigned for now
+- **Context:** Shops install desktop apps the way their OS expects: a `.dmg` on macOS, a setup `.exe` on Windows, an `.AppImage` or `.deb` on Linux. We want that from day one without per-OS build scripts.
+- **Decision:**
+  - `cargo-packager` builds every installer from one `[package.metadata.packager]` block in `apps/kaleidoscope/Cargo.toml`. `cargo xtask package` picks the formats for the host OS.
+  - Windows uses an NSIS setup `.exe` rather than an MSI, since it needs no WiX toolchain and installs per user without admin rights.
+  - The release workflow builds natively on each OS on a `v*` tag and attaches the installers to a draft GitHub release. No cross-compiling.
+  - Builds are not code-signed or notarized yet.
+- **Consequences:**
+  - macOS Gatekeeper and Windows SmartScreen warn on first launch until signing lands, which needs an Apple Developer account and a Windows certificate.
+  - The macOS build is Apple Silicon only until an Intel or universal target is added.
+  - The macOS app icon must follow Apple's grid (rounded tile with transparent margin); macOS does not mask icons itself.

@@ -5,6 +5,7 @@ A milestone is done when its end-to-end test passes.
 ## M0: Foundations (now)
 - [x] Project docs and engineering principles
 - [x] Cargo workspace, lints, CI on macOS, Windows and Linux
+- [ ] App opens on macOS, Windows and Linux, with installers built by CI
 - [ ] Box nomenclature, parts list, cabinetry foundation.
 - [ ] Command registry skeleton
 

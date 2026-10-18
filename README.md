@@ -16,6 +16,10 @@ Kaleidoscope is a shop partner for cabinet and furniture makers of every size, f
 
 See the [roadmap](ROADMAP.md) for the path from a single cabinet to a full shop workflow.
 
+## Install
+
+Download the installer for your OS from [Releases](https://github.com/litekraft/kaleidoscope/releases): `.dmg` for macOS (Apple Silicon), setup `.exe` for Windows, `.AppImage` or `.deb` for Linux. Builds are not code-signed yet, so macOS asks you to right-click → Open the first time and Windows SmartScreen asks you to choose "Run anyway".
+
 ## Dev getting started
 
 You need [Rust](https://rustup.rs) installed via rustup, which picks up the toolchain pinned in `rust-toolchain.toml`.
@@ -26,6 +30,8 @@ cd kaleidoscope
 cargo run -p kaleidoscope      # run the app
 cargo test --workspace         # run the tests
 ```
+
+To build the installers for your OS into `target/packages/`, install the packager once with `cargo install cargo-packager --locked`, then run `cargo xtask package`.
 
 ## Repository layout
 
