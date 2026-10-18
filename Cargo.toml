@@ -36,6 +36,14 @@ dbg_macro = "warn"
 [profile.dev.package."*"]
 opt-level = 2
 
+# Checks and tests only need to compile: no dependency optimisation or debug info, so cold CI builds stay fast.
+[profile.ci]
+inherits = "dev"
+debug = false
+
+[profile.ci.package."*"]
+opt-level = 0
+
 [profile.release]
 panic = "unwind"
 lto = "thin"

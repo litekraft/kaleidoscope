@@ -142,12 +142,14 @@ fn ci_cmd() -> Result<(), String> {
                 "clippy",
                 "--workspace",
                 "--all-targets",
+                "--profile",
+                "ci",
                 "--",
                 "-D",
                 "warnings",
             ])
         }),
-        ("test", || run(&["test", "--workspace"])),
+        ("test", || run(&["test", "--workspace", "--profile", "ci"])),
         ("layers", layers_cmd),
         ("wasm", wasm_cmd),
     ];
