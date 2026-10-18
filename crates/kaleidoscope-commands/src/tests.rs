@@ -32,22 +32,22 @@ const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
 fn create_set_undo_redo() {
     let mut s = Session::new(1);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet", "parent": room}))
+    let wall = id_of(
+        &s.execute("entity.create", json!({"kind": "wall", "parent": room}))
             .unwrap(),
     );
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
-    assert_eq!(width(&s, cab), Some(mm(600)));
+    assert_eq!(width(&s, wall), Some(mm(600)));
 
     assert_eq!(s.undo_label(), Some("Set width"));
     s.execute("edit.undo", json!({})).unwrap();
-    assert_eq!(width(&s, cab), None);
+    assert_eq!(width(&s, wall), None);
     s.execute("edit.redo", json!({})).unwrap();
-    assert_eq!(width(&s, cab), Some(mm(600)));
+    assert_eq!(width(&s, wall), Some(mm(600)));
     assert_eq!(s.journal.len(), 3);
 }
 
@@ -63,7 +63,7 @@ fn delete_removes_subtree_and_undo_restores_it() {
     let mut s = Session::new(1);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     for _ in 0..3 {
-        s.execute("entity.create", json!({"kind": "cabinet", "parent": room}))
+        s.execute("entity.create", json!({"kind": "wall", "parent": room}))
             .unwrap();
     }
     let before = s.document().clone();
@@ -77,13 +77,10 @@ fn delete_removes_subtree_and_undo_restores_it() {
 #[test]
 fn undo_reverts_only_this_users_changes() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
 
@@ -96,7 +93,7 @@ fn undo_reverts_only_this_users_changes() {
     .unwrap();
 
     s.undo().unwrap();
-    assert_eq!(width(&s, cab), None);
+    assert_eq!(width(&s, wall), None);
     assert!(
         s.document().get(theirs).is_some(),
         "remote edit must survive a local undo"
@@ -106,19 +103,16 @@ fn undo_reverts_only_this_users_changes() {
 #[test]
 fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
     )
     .unwrap();
 
     // Another user changes the same property.
     s.apply_remote(&[Op::Set {
-        id: cab,
+        id: wall,
         key: "width".into(),
         old: Some(mm(600)),
         new: Some(mm(450)),
@@ -165,22 +159,19 @@ fn unknown_command_is_an_error() {
 #[test]
 fn setting_the_same_value_adds_no_undo_step() {
     let mut s = Session::new(1);
-    let cab = id_of(
-        &s.execute("entity.create", json!({"kind": "cabinet"}))
-            .unwrap(),
-    );
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "doors", "value": {"int": 2}}),
+        json!({"id": wall, "key": "windows", "value": {"int": 2}}),
     )
     .unwrap();
     s.execute(
         "entity.set",
-        json!({"id": cab, "key": "doors", "value": {"int": 2}}),
+        json!({"id": wall, "key": "windows", "value": {"int": 2}}),
     )
     .unwrap();
     s.undo().unwrap();
-    assert!(s.document().get(cab).unwrap().props.is_empty());
+    assert!(s.document().get(wall).unwrap().props.is_empty());
 }
 
 #[test]
@@ -390,5 +381,31 @@ fn cabinet_needs_a_template_from_the_library() {
         let r = s.execute("cabinet.create", json!({ "template": template }));
         assert!(r.is_err(), "{template} should fail");
         assert!(s.document().is_empty() && !s.can_undo());
+    }
+}
+
+#[test]
+fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
+    let mut s = Session::new(1);
+    let cab = base_cabinet(&mut s);
+    let before = s.document().clone();
+    let cases = [
+        ("entity.create", json!({"kind": "cabinet"})),
+        (
+            "entity.set",
+            json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
+        ),
+        (
+            "entity.set",
+            json!({"id": cab, "key": "template_ref", "value": null}),
+        ),
+    ];
+    for (id, p) in cases {
+        assert!(s.execute(id, p.clone()).is_err(), "{id} {p} should fail");
+        assert_eq!(
+            s.document(),
+            &before,
+            "{id} {p} must not change the document"
+        );
     }
 }
