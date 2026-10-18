@@ -6,6 +6,8 @@ Kaleidoscope is a shop partner for cabinet and furniture makers of every size, f
 
 > **Status: pre-alpha.** We are laying foundations. Nothing is usable yet, and generated G-code must not be run on a real machine.
 
+![Kaleidoscope start screen, showing the Jobs view with Machine and Library navigation](docs/images/start-screen.webp)
+
 ## What we are building
 
 - **Design.** Lay out rooms and walls, place parametric cabinets, and see everything in 3D.
