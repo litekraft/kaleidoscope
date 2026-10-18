@@ -1,40 +1,28 @@
-//! The Library view: materials, hardware, edge banding and tools shared by every job.
+//! The Library view: cabinet templates, materials and hardware shared by every job.
 
-use eframe::egui::{Align, Button, Layout, Ui};
+use eframe::egui::{Align, Button, Layout, RichText, Ui};
+use kaleidoscope_library::cabinet_templates;
 
 use crate::{shell, theme};
 
+/// Every part is cut from this stock until the Library gains material entries.
+const STOCK: &str = "3/4\" plywood";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Category {
+    Cabinets,
     Materials,
     Hardware,
-    EdgeBanding,
-    Tools,
 }
 
 impl Category {
-    const ALL: [Self; 4] = [
-        Self::Materials,
-        Self::Hardware,
-        Self::EdgeBanding,
-        Self::Tools,
-    ];
+    const ALL: [Self; 3] = [Self::Cabinets, Self::Materials, Self::Hardware];
 
     fn name(self) -> &'static str {
         match self {
+            Self::Cabinets => "Cabinets",
             Self::Materials => "Materials",
             Self::Hardware => "Hardware",
-            Self::EdgeBanding => "Edge banding",
-            Self::Tools => "Tools",
-        }
-    }
-
-    fn empty(self) -> &'static str {
-        match self {
-            Self::Materials => "No materials yet",
-            Self::Hardware => "No hardware yet",
-            Self::EdgeBanding => "No edge banding yet",
-            Self::Tools => "No tools yet",
         }
     }
 }
@@ -53,6 +41,29 @@ pub fn ui(ui: &mut Ui, category: &mut Category) {
     });
     shell::work_area(ui, |ui| {
         ui.heading(category.name());
-        shell::empty_state(ui, None, category.empty());
+        match category {
+            Category::Cabinets => cabinets(ui),
+            Category::Materials => {
+                ui.label(STOCK);
+            }
+            Category::Hardware => shell::empty_state(ui, None, "No hardware yet"),
+        }
     });
+}
+
+fn cabinets(ui: &mut Ui) {
+    match cabinet_templates() {
+        Ok(templates) => {
+            for t in templates {
+                let [w, h, d] = [t.width, t.height, t.depth].map(|l| l.as_inches_f64());
+                ui.horizontal(|ui| {
+                    ui.label(&t.name);
+                    ui.weak(format!("{w}\" × {h}\" × {d}\""));
+                });
+            }
+        }
+        Err(e) => {
+            ui.label(RichText::new(e.to_string()).color(ui.visuals().error_fg_color));
+        }
+    }
 }

@@ -55,7 +55,7 @@ impl Kaleidoscope {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
             fonts_loaded: false,
             view: View::Jobs,
-            category: Category::Materials,
+            category: Category::Cabinets,
         }
     }
 }
