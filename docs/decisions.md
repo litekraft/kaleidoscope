@@ -33,9 +33,9 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The macOS app icon must follow Apple's grid (rounded tile with transparent margin); macOS does not mask icons itself.
 
 ## 2026-10-18: One SQLite database for jobs and settings
-- **Context:** Kaleidoscope needs to keep jobs, settings and the shop's machine setup between sessions with as little code as possible.
+- **Context:** Kaleidoscope needs to keep jobs, settings and the shop's machine setups between sessions with as little code as possible.
 - **Decision:**
-  - One SQLite database per installation holds settings, the shop's machine and every job.
+  - One SQLite database per installation holds settings, the shop's machines and every job.
   - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
   - Each entity is stored as its current state, keyed by its UUIDv7 as `TEXT`. Undo history lasts for the session.
   - Every committed transaction is written immediately. There is no Save button.
@@ -56,16 +56,17 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - CI and the app print Library load time and startup time on every run, so builds can be compared.
   - Shop-made entries come later as an overlay in the user's data directory.
 
-## 2026-10-18: One machine per shop, concrete types per machine family
-- **Context:** Shops using Kaleidoscope typically own one CNC router. An endmill in a router slot and a drill in a boring machine have little in common beyond being called "tools".
+## 2026-10-18: Built for one machine, ready for several; concrete types per machine family
+- **Context:** Most shops using Kaleidoscope own one CNC router, and some own several. An endmill in a router slot and a drill in a boring machine have little in common beyond being called "tools".
 - **Decision:**
-  - The shop has one machine, a CNC router, and all G-code targets it. Jobs do not reference a machine.
-  - The machine is set up the first time machine output is needed, from a machine profile in the Library or a generic set of questions. Its tool slots hold Library endmills.
+  - The app is shaped around a single CNC router. A shop with one machine never sees a machine list or picker; they appear once a second machine is set up.
+  - With one machine, all G-code targets it and jobs do not reference a machine.
+  - A machine is set up the first time machine output is needed, from a machine profile in the Library or a generic set of questions. Its tool slots hold Library endmills.
   - Endmills carry their feeds and speeds, with an optional per-material override in the model.
   - Each machine family gets concrete types. There is no generic `Tool` or `Machine` abstraction until three families share a shape.
   - UI tools such as the handle editor are `Editor`s. They live in the app and change a job only through commands.
 - **Consequences:**
-  - Choosing a machine per job comes with multi-machine shops.
+  - A shop's second machine brings a machine list to the Machine view and a machine choice wherever G-code is made.
   - Panel saws, boring machines and edge banders arrive as new machine families.
 
 ## 2026-10-18: Cabinets copy their template

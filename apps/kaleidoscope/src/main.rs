@@ -3,15 +3,21 @@
 // Release builds on Windows would otherwise open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod jobs;
+mod library;
+mod machine;
+mod shell;
 mod theme;
 
 use std::sync::Arc;
 
 use eframe::egui;
 
+use crate::library::Category;
+use crate::shell::View;
+
 const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
-const LOGO_SIZE: f32 = 320.0;
 
 fn main() -> eframe::Result {
     let decode = |png| {
@@ -39,6 +45,8 @@ fn main() -> eframe::Result {
 struct Kaleidoscope {
     logo: egui::TextureHandle,
     fonts_loaded: bool,
+    view: View,
+    category: Category,
 }
 
 impl Kaleidoscope {
@@ -46,18 +54,20 @@ impl Kaleidoscope {
         Self {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
             fonts_loaded: false,
+            view: View::Jobs,
+            category: Category::Cabinets,
         }
     }
 }
 
 impl eframe::App for Kaleidoscope {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            let logo = egui::Image::new(&self.logo)
-                .max_size(egui::Vec2::splat(LOGO_SIZE))
-                .tint(ui.visuals().strong_text_color());
-            ui.centered_and_justified(|ui| ui.add(logo));
-        });
+        shell::top_bar(ui, &mut self.view);
+        match self.view {
+            View::Jobs => jobs::ui(ui, &self.logo),
+            View::Machine => machine::ui(ui),
+            View::Library => library::ui(ui, &mut self.category),
+        }
         if !self.fonts_loaded {
             theme::load_fonts(ui.ctx());
             self.fonts_loaded = true;
