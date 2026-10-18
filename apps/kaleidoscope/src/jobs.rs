@@ -1,4 +1,4 @@
-//! The Jobs view, where the app opens.
+//! The Jobs view, where the app opens: the job list, or the job opened from it.
 
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui::{self, Button, Key, TextEdit, Ui};
 use uuid::Uuid;
 
+use crate::job::OpenJob;
 use crate::shell;
 use crate::store::{JobSummary, Store};
 use crate::theme::{SPACE_2, SPACE_3};
@@ -17,6 +18,7 @@ const NAME_WIDTH: f32 = 240.0;
 pub struct Jobs {
     store: Option<Store>,
     list: Vec<JobSummary>,
+    open: Option<OpenJob>,
     new_name: String,
     error: Option<String>,
 }
@@ -43,6 +45,13 @@ impl Jobs {
     }
 
     pub fn ui(&mut self, ui: &mut Ui, logo: &egui::TextureHandle) {
+        if let (Some(job), Some(store)) = (&mut self.open, &mut self.store) {
+            if !job.ui(ui, store) {
+                self.open = None;
+                self.refresh();
+            }
+            return;
+        }
         shell::work_area(ui, |ui| {
             ui.heading("Jobs");
             ui.add_space(SPACE_3);
@@ -79,7 +88,8 @@ impl Jobs {
         });
     }
 
-    fn job_list(&self, ui: &mut Ui) {
+    fn job_list(&mut self, ui: &mut Ui) {
+        let mut clicked = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Grid::new("jobs")
                 .striped(true)
@@ -89,12 +99,30 @@ impl Jobs {
                     ui.strong("Status");
                     ui.end_row();
                     for job in &self.list {
-                        ui.label(&job.name);
+                        if ui.link(&job.name).clicked() {
+                            clicked = Some(job.id);
+                        }
                         ui.label(job.status.label());
                         ui.end_row();
                     }
                 });
         });
+        if let Some(id) = clicked {
+            self.open_job(id);
+        }
+    }
+
+    fn open_job(&mut self, id: Uuid) {
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        match OpenJob::open(store, id) {
+            Ok(job) => {
+                self.open = Some(job);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
     }
 
     fn create(&mut self) {
@@ -125,7 +153,7 @@ impl Jobs {
 }
 
 /// Unix time in milliseconds, or 0 if the clock is before 1970.
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
