@@ -30,3 +30,28 @@ Lengths are `kaleidoscope_core::Length`, stored as integer micrometres. Never st
 
 ## 9. Naming
 The user-facing name is "Kaleidoscope". Crates and binaries are named `kaleidoscope-*`.
+
+## 10. Fast to start, fast to test
+- Startup does only what the first frame needs. Libraries, fonts and recent jobs load lazily or in the background, and nothing blocks the window from opening.
+- Heavy work (nesting, toolpaths, simulation) runs off the UI thread.
+- Pick sound data structures up front. Beyond that, optimise only with a benchmark showing the gain.
+- Tests are performant. A slow unit test is a bug.
+- Every dependency costs compile time, binary size and startup. Add one only when it clearly earns its place.
+
+## 11. Works offline
+Kaleidoscope never needs a network to start or run. It touches the network only for features the user starts or turns on (e.g., backing up to a shared drive), never silently at startup.
+
+## 12. Tests that can fail
+- Test behaviour through the public interface (a crate's API, the command registry), not private helpers.
+- Every test must go red when the behaviour it covers breaks. Prove it once: break the code, watch the test fail, restore.
+- Use the real engine. Engine crates are pure, so tests build real documents in memory. Never mock our own code; fake only true OS boundaries (clock, filesystem, network) in the app.
+- Assert exact results. Lengths are exact, so compare values rather than `is_ok()` or "something changed".
+- Don't test what the compiler already proves: types, field assignment, derived traits. No tautologies such as `assert!(true)`, asserting a constant, or reading back a value with no code in between.
+- Tests are never flaky. Code under test may search heuristically (nesting, toolpath ordering); its tests then assert what must hold on every run, such as no overlaps or every part placed. No sleeps, wall-clock time or dependence on test order.
+
+## 13. No shortcuts, little code
+- Fix the root cause. No special cases to make a test pass, no hardcoded demo paths, and no silenced lints or ignored tests without a written reason.
+- Rule of three: a third copy is a hard stop, so abstract before adding it. Abstracting at the second copy is fine when the shared shape is already clear. No traits, generics or config for a single caller.
+- Prefer deep modules: a small interface hiding real work. Delete dead and commented-out code, and don't leave scaffolding "for later".
+- New code looks like the code next to it. The next contributor, human or agent, will copy whatever is there.
+- Code reads on its own, so comments are rare. A comment says only what the code can't: a reason, a constraint, a non-obvious consequence.
