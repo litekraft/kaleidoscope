@@ -5,7 +5,7 @@
 
 mod jobs;
 mod library;
-mod machines;
+mod machine;
 mod shell;
 mod theme;
 
@@ -65,7 +65,7 @@ impl eframe::App for Kaleidoscope {
         shell::top_bar(ui, &mut self.view);
         match self.view {
             View::Jobs => jobs::ui(ui, &self.logo),
-            View::Machines => machines::ui(ui),
+            View::Machine => machine::ui(ui),
             View::Library => library::ui(ui, &mut self.category),
         }
         if !self.fonts_loaded {

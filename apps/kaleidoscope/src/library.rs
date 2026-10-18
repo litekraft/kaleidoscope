@@ -40,19 +40,19 @@ impl Category {
 }
 
 pub fn ui(ui: &mut Ui, category: &mut Category) {
-    shell::side_panel(ui, "library_categories", 200.0, |ui| {
+    shell::side_panel(ui, "library_categories", |ui| {
         ui.heading("Library");
         ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
             for c in Category::ALL {
-                let button = Button::selectable(*category == c, c.name());
+                let button = Button::new(c.name()).frame_when_inactive(false);
                 if ui.add(theme::select(ui, button, *category == c)).clicked() {
                     *category = c;
                 }
             }
         });
     });
-    shell::side_panel(ui, "library_entries", 320.0, |ui| {
+    shell::work_area(ui, |ui| {
         ui.heading(category.name());
+        shell::empty_state(ui, None, category.empty());
     });
-    shell::work_area(ui, |ui| shell::empty_state(ui, None, category.empty()));
 }

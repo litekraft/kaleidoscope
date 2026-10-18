@@ -1,14 +1,14 @@
-//! The frame every view shares: a top bar that switches views, side panels on chrome and the work
+//! The frame every view shares: a top bar that switches views, a side panel on chrome and the work
 //! area on the work ground.
 
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Ui};
 
-use crate::theme::{self, SPACE_2, SPACE_3, SPACE_4};
+use crate::theme::{self, SIDE_PANEL_WIDTH, SPACE_2, SPACE_3, SPACE_4};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Jobs,
-    Machines,
+    Machine,
     Library,
 }
 
@@ -22,7 +22,7 @@ pub fn top_bar(ui: &mut Ui, view: &mut View) {
                 *view = View::Jobs;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (target, label) in [(View::Library, "Library"), (View::Machines, "Machines")] {
+                for (target, label) in [(View::Library, "Library"), (View::Machine, "Machine")] {
                     let button = theme::select(ui, Button::new(label), *view == target);
                     if ui.add(button).clicked() {
                         *view = target;
@@ -33,12 +33,12 @@ pub fn top_bar(ui: &mut Ui, view: &mut View) {
     });
 }
 
-pub fn side_panel(ui: &mut Ui, id: &str, width: f32, add_contents: impl FnOnce(&mut Ui)) {
+pub fn side_panel(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
     let frame = Frame::side_top_panel(ui.style()).inner_margin(SPACE_3 as i8);
     egui::Panel::left(id)
         .frame(frame)
         .resizable(false)
-        .exact_size(width)
+        .exact_size(SIDE_PANEL_WIDTH)
         .show(ui, add_contents);
 }
 

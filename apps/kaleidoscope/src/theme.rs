@@ -59,6 +59,9 @@ const SPACE_1: f32 = 4.0;
 pub const SPACE_2: f32 = 8.0;
 pub const SPACE_3: f32 = 16.0;
 pub const SPACE_4: f32 = 24.0;
+pub const SIDE_PANEL_WIDTH: f32 = 200.0;
+const TITLE_SIZE: f32 = 24.0;
+const HEADING_SIZE: f32 = 18.0;
 const CONTROL_HEIGHT: f32 = 24.0;
 const STROKE: f32 = 1.0;
 const FOCUS_RING: f32 = 2.0;
@@ -101,12 +104,13 @@ pub fn load_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
     // The medium family exists only from the next pass on, the same pass the fonts arrive in.
     ctx.all_styles_mut(|style| {
+        style.text_styles.insert(
+            TextStyle::Heading,
+            FontId::new(HEADING_SIZE, medium.clone()),
+        );
         style
             .text_styles
-            .insert(TextStyle::Heading, FontId::new(18.0, medium.clone()));
-        style
-            .text_styles
-            .insert(title(), FontId::new(24.0, medium.clone()));
+            .insert(title(), FontId::new(TITLE_SIZE, medium.clone()));
     });
     ctx.request_repaint();
 }
@@ -128,8 +132,8 @@ pub fn select<'a>(ui: &Ui, button: Button<'a>, selected: bool) -> Button<'a> {
 
 fn apply_to(style: &mut Style, p: &Palette) {
     style.text_styles = [
-        (title(), FontId::proportional(24.0)),
-        (TextStyle::Heading, FontId::proportional(18.0)),
+        (title(), FontId::proportional(TITLE_SIZE)),
+        (TextStyle::Heading, FontId::proportional(HEADING_SIZE)),
         (TextStyle::Body, FontId::proportional(13.0)),
         (TextStyle::Button, FontId::proportional(13.0)),
         (TextStyle::Small, FontId::proportional(11.0)),
