@@ -1,7 +1,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use crate::{CommandError, Session, edit, entity, meta};
+use crate::{CommandError, Session, cabinet, edit, entity, meta};
 
 pub type Run = fn(&mut Session, &Json) -> Result<Json, CommandError>;
 /// `Err` carries a human-readable reason, shown in disabled menu items and returned to agents.
@@ -25,9 +25,14 @@ pub struct CommandSpec {
 }
 
 pub fn commands() -> impl Iterator<Item = &'static CommandSpec> {
-    [meta::COMMANDS, edit::COMMANDS, entity::COMMANDS]
-        .into_iter()
-        .flatten()
+    [
+        meta::COMMANDS,
+        edit::COMMANDS,
+        entity::COMMANDS,
+        cabinet::COMMANDS,
+    ]
+    .into_iter()
+    .flatten()
 }
 
 pub fn find(id: &str) -> Option<&'static CommandSpec> {

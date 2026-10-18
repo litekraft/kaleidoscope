@@ -1,0 +1,17 @@
+[package]
+name = "kaleidoscope-library"
+description = "Library entry types and their validation for Kaleidoscope (layer L1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kaleidoscope-core = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

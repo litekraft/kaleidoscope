@@ -19,6 +19,8 @@ library/
 - An entry has at most one image: a `.webp` with the same stem, beside it.
 - Every entry has a fixed `id` (a UUIDv7). Jobs reference the `id`, so files can be renamed or moved freely.
 - Every entry has a `source`. Images also have a `license`, which may be `"unknown"`.
+- Lengths are integer micrometres, like everywhere else in Kaleidoscope.
+- Each file is listed in its type's module in `kaleidoscope-library`, which embeds it.
 
 ## Images
 Add the full-resolution original under `originals/<type>/` and the shipped `.webp` beside its entry, in the same PR. Encode the `.webp` once, by hand. CI checks its pixel size and file size. Code never reads `originals/`.

@@ -1,0 +1,8 @@
+id = "01a14f98-58c1-7020-9ffd-980675023a7d"
+name = "Tall cabinet"
+source = "Kaleidoscope defaults"
+type = "tall"
+# Lengths are integer micrometres.
+width = 609_600 # 24"
+height = 2_133_600 # 84"
+depth = 609_600 # 24"
