@@ -55,6 +55,13 @@ pub fn work_area(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
         .show(ui, add_contents);
 }
 
+/// The logo at `size`, tinted `color` so it follows the theme.
+pub fn logo(texture: &egui::TextureHandle, size: f32, color: egui::Color32) -> egui::Image<'_> {
+    egui::Image::new(texture)
+        .max_size(egui::Vec2::splat(size))
+        .tint(color)
+}
+
 /// Centres `text` in the remaining space, under `image` when there is one.
 pub fn empty_state(ui: &mut Ui, image: Option<egui::Image<'_>>, text: &str) {
     let text = RichText::new(text).text_style(theme::title());
