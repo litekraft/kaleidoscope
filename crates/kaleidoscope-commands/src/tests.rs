@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{Entity, EntityId, Op, Value};
-use kaleidoscope_model::{Job, Status};
+use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Status};
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
@@ -31,7 +31,10 @@ fn job_session() -> Session {
         name: "Smith kitchen".into(),
         status: Status::Quoting,
     };
-    Session::open(job.document(JOB_ID).unwrap(), counting_ids())
+    Session::open(
+        job.document(JOB_ID, &BTreeMap::new()).unwrap(),
+        counting_ids(),
+    )
 }
 
 fn job(s: &Session) -> Job {
@@ -70,7 +73,7 @@ fn create_set_undo_redo() {
     );
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
     assert_eq!(width(&s, wall), Some(mm(600)));
@@ -116,7 +119,7 @@ fn undo_reverts_only_this_users_changes() {
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
 
@@ -142,7 +145,7 @@ fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
 
@@ -302,12 +305,61 @@ fn cabinet_from_template_copies_its_values() {
             ("template_ref".into(), text(BASE_TEMPLATE)),
             ("name".into(), text("Base cabinet")),
             ("type".into(), text("base")),
-            ("width".into(), inches(24.0)),
-            ("height".into(), inches(34.5)),
-            ("depth".into(), inches(24.0)),
+            ("size.width".into(), inches(24.0)),
+            ("size.height".into(), inches(34.5)),
+            ("size.depth".into(), inches(24.0)),
         ])
     );
     assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+/// A key added to `PROPERTIES` but not to `Cabinet` would be accepted by `cabinet.set` and lost on save.
+#[test]
+fn every_cabinet_property_reads_back_from_the_document() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    for (n, property) in (1..).zip(PROPERTIES) {
+        let value = match property.kind {
+            PropertyKind::Length => mm(100 + n),
+            PropertyKind::Text | PropertyKind::Choice(_) => text(property.key),
+        };
+        s.execute(
+            "cabinet.set",
+            json!({"id": cab, "key": property.key, "value": value}),
+        )
+        .unwrap();
+        let cabinets = Cabinet::all(s.document()).unwrap();
+        assert_eq!(
+            cabinets[&cab].props().get(property.key),
+            Some(&value),
+            "`{}` must read back",
+            property.key
+        );
+    }
+}
+
+#[test]
+fn a_job_reopens_with_its_cabinets() {
+    let mut s = job_session();
+    base_cabinet(&mut s);
+    base_cabinet(&mut s);
+    let (id, job) = Job::find(s.document()).unwrap();
+    let cabinets = Cabinet::all(s.document()).unwrap();
+    assert_eq!(&job.document(id, &cabinets).unwrap(), s.document());
+}
+
+#[test]
+fn a_cabinet_broken_by_a_remote_edit_is_reported() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    s.apply_remote(&[Op::Set {
+        id: cab,
+        key: "size.width".into(),
+        old: Some(inches(24.0)),
+        new: Some(text("wide")),
+    }])
+    .unwrap();
+    assert_eq!(Cabinet::all(s.document()), Err(cab));
 }
 
 #[test]
@@ -324,15 +376,18 @@ fn templates_list_the_library_and_property_suggestions() {
         ["Base cabinet", "Wall cabinet", "Tall cabinet", "Vanity"]
     );
     assert_eq!(templates[0]["id"], BASE_TEMPLATE);
-    assert_eq!(templates[1]["props"]["width"], json!({"length": 762_000}));
+    assert_eq!(
+        templates[1]["props"]["size.width"],
+        json!({"length": 762_000_000})
+    );
     assert_eq!(
         listed["properties"],
         json!({
             "name": {"kind": "text"},
             "type": {"kind": "choice", "suggestions": ["base", "wall", "tall", "vanity"]},
-            "width": {"kind": "length"},
-            "height": {"kind": "length"},
-            "depth": {"kind": "length"},
+            "size.width": {"kind": "length"},
+            "size.height": {"kind": "length"},
+            "size.depth": {"kind": "length"},
         })
     );
 }
@@ -364,7 +419,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
     let cab = base_cabinet(&mut s);
     s.execute(
         "cabinet.set",
-        json!({"id": cab, "key": "width", "value": {"length": 457_200}}),
+        json!({"id": cab, "key": "size.width", "value": {"length": 457_200_000}}),
     )
     .unwrap();
     s.execute(
@@ -373,7 +428,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
     )
     .unwrap();
     let props = &s.document().get(cab).unwrap().props;
-    assert_eq!(props["width"], inches(18.0));
+    assert_eq!(props["size.width"], inches(18.0));
     assert_eq!(props["type"], text("sink base"));
 
     assert_eq!(s.undo_label(), Some("Set type"));
@@ -387,17 +442,17 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
     let cab = base_cabinet(&mut s);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let cases = [
-        json!({"id": cab, "key": "width", "value": {"length": 0}}),
-        json!({"id": cab, "key": "width", "value": {"length": -25_400}}),
-        json!({"id": cab, "key": "height", "value": {"length": 5_000_001}}),
-        json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
+        json!({"id": cab, "key": "size.width", "value": {"length": 0}}),
+        json!({"id": cab, "key": "size.width", "value": {"length": -25_400_000}}),
+        json!({"id": cab, "key": "size.height", "value": {"length": 5_000_000_001_i64}}),
+        json!({"id": cab, "key": "size.width", "value": {"text": "wide"}}),
         json!({"id": cab, "key": "name", "value": {"length": 1}}),
         json!({"id": cab, "key": "type", "value": {"int": 2}}),
-        json!({"id": cab, "key": "width", "value": null}),
+        json!({"id": cab, "key": "size.width", "value": null}),
         json!({"id": cab, "key": "template_ref", "value": {"text": "wall"}}),
         json!({"id": cab, "key": "colour", "value": {"text": "red"}}),
-        json!({"id": room, "key": "width", "value": {"length": 1}}),
-        json!({"id": MISSING, "key": "width", "value": {"length": 1}}),
+        json!({"id": room, "key": "size.width", "value": {"length": 1}}),
+        json!({"id": MISSING, "key": "size.width", "value": {"length": 1}}),
     ];
     let before = s.document().clone();
     for p in cases {
@@ -429,7 +484,7 @@ fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
         ("entity.create", json!({"kind": "cabinet"})),
         (
             "entity.set",
-            json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
+            json!({"id": cab, "key": "size.width", "value": {"text": "wide"}}),
         ),
         (
             "entity.set",

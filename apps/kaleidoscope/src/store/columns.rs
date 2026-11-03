@@ -6,7 +6,7 @@ use diesel::expression::AsExpression;
 use diesel::serialize::{self, IsNull, Output, ToSql};
 use diesel::sql_types::Text;
 use diesel::sqlite::Sqlite;
-use kaleidoscope_model::Status;
+use kaleidoscope_model::{Spec, Status};
 use uuid::Uuid;
 
 /// Stored as a hyphenated UUID.
@@ -72,5 +72,38 @@ impl FromSql<Text, Sqlite> for DbStatus {
         Status::from_key(&key)
             .map(DbStatus)
             .ok_or_else(|| format!("unknown job status `{key}`").into())
+    }
+}
+
+/// Stored as a JSON object.
+#[derive(Debug, Clone, AsExpression, FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub struct DbSpec(Spec);
+
+impl From<Spec> for DbSpec {
+    fn from(spec: Spec) -> Self {
+        DbSpec(spec)
+    }
+}
+
+impl From<DbSpec> for Spec {
+    fn from(spec: DbSpec) -> Self {
+        spec.0
+    }
+}
+
+impl ToSql<Text, Sqlite> for DbSpec {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(serde_json::to_string(&self.0)?);
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<Text, Sqlite> for DbSpec {
+    fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
+        let text = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        serde_json::from_str(&text)
+            .map(DbSpec)
+            .map_err(|e| format!("bad cabinet spec: {e}").into())
     }
 }

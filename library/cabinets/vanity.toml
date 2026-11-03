@@ -2,7 +2,7 @@ id = "01a14f98-58c2-71bc-bc5f-10d23979ee95"
 name = "Vanity"
 source = "Kaleidoscope defaults"
 type = "vanity"
-# Lengths are integer micrometres.
-width = 762_000 # 30"
-height = 800_100 # 31 1/2"
-depth = 533_400 # 21"
+# Lengths are integer nanometres.
+width = 762_000_000 # 30"
+height = 800_100_000 # 31 1/2"
+depth = 533_400_000 # 21"

@@ -1,12 +1,15 @@
 //! One open job, edited through its session's commands and saved after every change.
 
+use std::collections::BTreeMap;
+
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    Button, ComboBox, Key, KeyboardShortcut, Modifiers, TextEdit, TextureHandle, Ui,
+    Button, ComboBox, Key, KeyboardShortcut, Modifiers, RichText, TextEdit, TextureHandle, Ui,
 };
 use kaleidoscope_commands::Session;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Job, Status};
+use kaleidoscope_library::cabinet_templates;
+use kaleidoscope_model::{Cabinet, Job, Spec, Status};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -26,6 +29,7 @@ pub struct OpenJob {
     session: Session,
     /// What the store holds, so only real changes are written.
     saved: Job,
+    saved_cabinets: BTreeMap<EntityId, Cabinet>,
     /// The name field's text, committed as one edit when the field loses focus.
     name: String,
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
@@ -36,8 +40,9 @@ pub struct OpenJob {
 impl OpenJob {
     pub fn open(store: &mut Store, id: Uuid) -> Result<Self, String> {
         let saved = store.job(id).map_err(|e| e.to_string())?;
+        let cabinets = store.cabinets(id).map_err(|e| e.to_string())?;
         let doc = saved
-            .document(EntityId::from_uuid(id))
+            .document(EntityId::from_uuid(id), &cabinets)
             .map_err(|e| e.to_string())?;
         let session = Session::open(doc, Box::new(|| EntityId::from_uuid(Uuid::now_v7())));
         Ok(OpenJob {
@@ -45,6 +50,7 @@ impl OpenJob {
             session,
             name: saved.name.clone(),
             saved,
+            saved_cabinets: cabinets,
             rename: false,
             error: None,
         })
@@ -76,14 +82,21 @@ impl OpenJob {
             self.name(ui, store);
             ui.add_space(SPACE_2);
             self.status(ui, store);
+            ui.add_space(SPACE_3);
+            self.add_cabinet(ui, store);
             if let Some(error) = &self.error {
                 ui.add_space(SPACE_2);
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
         });
+        let cabinets = self.cabinets();
         shell::work_area(ui, |ui| {
-            let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
-            shell::empty_state(ui, Some(logo), "No cabinets yet");
+            if cabinets.is_empty() {
+                let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
+                shell::empty_state(ui, Some(logo), "No cabinets yet");
+            } else {
+                cabinet_list(ui, &cabinets);
+            }
         });
         self.shortcuts(ui, store);
         open
@@ -125,6 +138,31 @@ impl OpenJob {
         }
     }
 
+    fn add_cabinet(&mut self, ui: &mut Ui, store: &mut Store) {
+        let templates = match cabinet_templates() {
+            Ok(templates) => templates,
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e.to_string());
+                return;
+            }
+        };
+        let picked = ui
+            .menu_button("Add cabinet", |ui| {
+                let mut picked = None;
+                for template in templates {
+                    if ui.button(&template.name).clicked() {
+                        picked = Some(template.id);
+                    }
+                }
+                picked
+            })
+            .inner
+            .flatten();
+        if let Some(template) = picked {
+            self.run(store, "cabinet.create", json!({ "template": template }));
+        }
+    }
+
     /// A focused text field keeps Cmd+Z for its own text.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
         if ui.memory(|m| m.focused().is_some()) {
@@ -143,6 +181,10 @@ impl OpenJob {
         Job::find(self.session.document()).map_or_else(|| self.saved.clone(), |(_, job)| job)
     }
 
+    fn cabinets(&self) -> BTreeMap<EntityId, Cabinet> {
+        Cabinet::all(self.session.document()).unwrap_or_else(|_| self.saved_cabinets.clone())
+    }
+
     /// Runs a command, saves the job if it changed and shows its fields as they now are.
     fn run(&mut self, store: &mut Store, command: &str, params: Json) {
         self.error = self
@@ -151,12 +193,105 @@ impl OpenJob {
             .err()
             .map(|e| e.to_string());
         let job = self.job();
-        if job != self.saved {
-            match store.update_job(self.id, &job, now_ms()) {
-                Ok(()) => self.saved = job.clone(),
-                Err(e) => self.error = Some(e.to_string()),
+        match Cabinet::all(self.session.document()) {
+            Ok(cabinets) if job != self.saved || cabinets != self.saved_cabinets => {
+                match store.save_job(self.id, &job, &cabinets, now_ms()) {
+                    Ok(()) => {
+                        self.saved = job.clone();
+                        self.saved_cabinets = cabinets;
+                    }
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            }
+            Ok(_) => {}
+            Err(id) => {
+                self.error = Some(format!(
+                    "cabinet {id} cannot be read, so the job is not saved"
+                ))
             }
         }
         self.name = job.name;
+    }
+}
+
+fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
+    for cabinet in cabinets.values() {
+        let Spec {
+            name,
+            cabinet_type,
+            size,
+        } = &cabinet.spec;
+        ui.horizontal(|ui| {
+            ui.strong(name);
+            ui.weak(cabinet_type);
+            ui.weak(
+                RichText::new(format!("{} × {} × {}", size.width, size.height, size.depth))
+                    .monospace(),
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use kaleidoscope_core::Length;
+
+    use super::*;
+
+    /// Runs `command` as the UI does, then reads back what the store holds.
+    fn run(
+        job: &mut OpenJob,
+        store: &mut Store,
+        command: &str,
+        params: Json,
+    ) -> BTreeMap<EntityId, Cabinet> {
+        job.run(store, command, params);
+        assert_eq!(job.error, None, "{command}");
+        store.cabinets(job.id).unwrap()
+    }
+
+    #[test]
+    fn every_cabinet_change_is_saved_and_the_job_reopens_with_it() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut job = OpenJob::create(&mut store).unwrap();
+        let template = cabinet_templates().unwrap().first().unwrap();
+        let base = Cabinet::from_template(template);
+        let mut wide = base.clone();
+        wide.spec.size.width = Length::from_mm(900).unwrap();
+
+        let created = run(
+            &mut job,
+            &mut store,
+            "cabinet.create",
+            json!({ "template": template.id }),
+        );
+        let (&id, _) = created.first_key_value().unwrap();
+        assert_eq!(created, BTreeMap::from([(id, base.clone())]));
+        let width = json!({ "id": id, "key": "size.width", "value": { "length": 900_000_000 } });
+        assert_eq!(
+            run(&mut job, &mut store, "cabinet.set", width),
+            BTreeMap::from([(id, wide.clone())])
+        );
+        assert_eq!(
+            run(&mut job, &mut store, "edit.undo", Json::Null),
+            BTreeMap::from([(id, base.clone())])
+        );
+        assert_eq!(
+            run(&mut job, &mut store, "edit.undo", Json::Null),
+            BTreeMap::new()
+        );
+        assert_eq!(
+            run(&mut job, &mut store, "edit.redo", Json::Null),
+            BTreeMap::from([(id, base)])
+        );
+        assert_eq!(
+            run(&mut job, &mut store, "edit.redo", Json::Null),
+            BTreeMap::from([(id, wide.clone())])
+        );
+
+        let reopened = OpenJob::open(&mut store, job.id).unwrap();
+        assert_eq!(reopened.cabinets(), BTreeMap::from([(id, wide)]));
     }
 }

@@ -1,6 +1,15 @@
 // @generated automatically by Diesel CLI.
 
 diesel::table! {
+    cabinet (id) {
+        id -> Text,
+        job_id -> Text,
+        template_ref -> Text,
+        spec -> Text,
+    }
+}
+
+diesel::table! {
     job (id) {
         id -> Text,
         name -> Text,
@@ -9,3 +18,7 @@ diesel::table! {
         updated_at -> BigInt,
     }
 }
+
+diesel::joinable!(cabinet -> job (job_id));
+
+diesel::allow_tables_to_appear_in_same_query!(cabinet, job,);

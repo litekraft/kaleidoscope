@@ -1,17 +1,17 @@
-//! Exact lengths stored as integer micrometres.
+//! Exact lengths stored as integer nanometres.
 //!
-//! Cut lists must add up exactly, so stored dimensions never use floats. Conversion to/from inches and millimetres happens at the edges (UI, I/O).
+//! Every metric length to the nanometre and every inch fraction down to 1/64" is a whole number of nanometres, so the lengths a shop types add up and compare exactly. Stored dimensions never use floats. Conversion to/from inches and millimetres happens at the edges (UI, I/O).
 
 use std::fmt;
 use std::ops::{Add, Neg, Sub};
 
 use serde::{Deserialize, Serialize};
 
-const UM_PER_MM: i64 = 1_000;
+const NM_PER_MM: i64 = 1_000_000;
 /// 1 inch = 25.4 mm exactly.
-const UM_PER_INCH: i64 = 25_400;
+const NM_PER_INCH: i64 = 25_400_000;
 
-/// Serialized as a plain integer number of micrometres.
+/// Serialized as a plain integer number of nanometres.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
@@ -21,35 +21,35 @@ pub struct Length(i64);
 impl Length {
     pub const ZERO: Length = Length(0);
 
-    pub const fn from_um(um: i64) -> Self {
-        Length(um)
+    pub const fn from_nm(nm: i64) -> Self {
+        Length(nm)
     }
 
-    pub const fn um(self) -> i64 {
+    pub const fn nm(self) -> i64 {
         self.0
     }
 
     /// Returns `None` on overflow.
     pub fn from_mm(mm: i64) -> Option<Self> {
-        mm.checked_mul(UM_PER_MM).map(Length)
+        mm.checked_mul(NM_PER_MM).map(Length)
     }
 
-    /// Rounds to the nearest micrometre. Returns `None` for non-finite or out-of-range input.
+    /// Rounds to the nearest nanometre. Returns `None` for non-finite or out-of-range input.
     pub fn from_mm_f64(mm: f64) -> Option<Self> {
-        f64_to_um(mm * UM_PER_MM as f64)
+        f64_to_nm(mm * NM_PER_MM as f64)
     }
 
-    /// Rounds to the nearest micrometre. Returns `None` for non-finite or out-of-range input.
+    /// Rounds to the nearest nanometre. Returns `None` for non-finite or out-of-range input.
     pub fn from_inches_f64(inches: f64) -> Option<Self> {
-        f64_to_um(inches * UM_PER_INCH as f64)
+        f64_to_nm(inches * NM_PER_INCH as f64)
     }
 
     pub fn as_mm_f64(self) -> f64 {
-        self.0 as f64 / UM_PER_MM as f64
+        self.0 as f64 / NM_PER_MM as f64
     }
 
     pub fn as_inches_f64(self) -> f64 {
-        self.0 as f64 / UM_PER_INCH as f64
+        self.0 as f64 / NM_PER_INCH as f64
     }
 
     pub fn checked_add(self, rhs: Length) -> Option<Length> {
@@ -61,11 +61,11 @@ impl Length {
     }
 }
 
-fn f64_to_um(um: f64) -> Option<Length> {
-    if !um.is_finite() || um.abs() > i64::MAX as f64 / 2.0 {
+fn f64_to_nm(nm: f64) -> Option<Length> {
+    if !nm.is_finite() || nm.abs() > i64::MAX as f64 / 2.0 {
         return None;
     }
-    Some(Length(um.round() as i64))
+    Some(Length(nm.round() as i64))
 }
 
 impl Add for Length {
@@ -101,7 +101,10 @@ mod tests {
 
     #[test]
     fn inch_is_exactly_25_4_mm() {
-        assert_eq!(Length::from_inches_f64(1.0), Some(Length::from_um(25_400)));
+        assert_eq!(
+            Length::from_inches_f64(1.0),
+            Some(Length::from_nm(25_400_000))
+        );
     }
 
     #[test]
@@ -112,15 +115,25 @@ mod tests {
 
     #[test]
     fn sums_are_exact() {
-        let hundredth_inch = Length::from_um(254);
+        let hundredth_inch = Length::from_nm(254_000);
         let total = (0..100).fold(Length::ZERO, |acc, _| acc + hundredth_inch);
         assert_eq!(total, Length::from_inches_f64(1.0).unwrap_or_default());
     }
 
     #[test]
+    fn inch_fractions_down_to_a_64th_add_up_exactly() {
+        let inches = |v| Length::from_inches_f64(v).unwrap_or_default();
+        assert_eq!(inches(1.0 / 64.0), Length::from_nm(396_875));
+        assert_eq!(
+            inches(10.0625) + inches(10.0625) + inches(9.875),
+            inches(30.0)
+        );
+    }
+
+    #[test]
     fn checked_ops_detect_overflow() {
         assert_eq!(
-            Length::from_um(i64::MAX).checked_add(Length::from_um(1)),
+            Length::from_nm(i64::MAX).checked_add(Length::from_nm(1)),
             None
         );
         assert_eq!(Length::from_mm(i64::MAX), None);

@@ -5,5 +5,7 @@
 mod cabinet;
 mod job;
 
-pub use cabinet::{CABINET, MAX_LENGTH, PROPERTIES, Property, PropertyKind, property, props_from};
+pub use cabinet::{
+    CABINET, Cabinet, MAX_LENGTH, PROPERTIES, Property, PropertyKind, Size, Spec, property,
+};
 pub use job::{JOB, Job, Status};
