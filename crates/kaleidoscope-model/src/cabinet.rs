@@ -87,7 +87,7 @@ pub struct Cabinet {
     pub spec: Spec,
 }
 
-/// Everything about a cabinet besides its links, nested by topic. Stored as JSON (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
+/// Everything about a cabinet besides its links, nested by topic. Stored as JSON; changing its shape needs a migration that rewrites every saved spec (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
