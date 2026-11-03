@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow,
-    Stroke, Style, TextStyle, Theme, Ui, vec2,
+    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText,
+    Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
@@ -21,6 +21,7 @@ struct Palette {
     border_strong: Color32,
     ink: Color32,
     muted: Color32,
+    accent: Color32,
     accent_strong: Color32,
     accent_weak: Color32,
     caution: Color32,
@@ -35,6 +36,7 @@ const LIGHT: Palette = Palette {
     border_strong: Color32::from_rgb(0x8c, 0x8c, 0x8c),
     ink: Color32::from_rgb(0x1c, 0x1c, 0x1c),
     muted: Color32::from_rgb(0x5c, 0x5c, 0x5c),
+    accent: Color32::from_rgb(0xc4, 0xbe, 0xe6),
     accent_strong: Color32::from_rgb(0x5c, 0x51, 0x89),
     accent_weak: Color32::from_rgb(0xee, 0xec, 0xfb),
     caution: Color32::from_rgb(0x8a, 0x53, 0x00),
@@ -49,13 +51,17 @@ const DARK: Palette = Palette {
     border_strong: Color32::from_rgb(0x72, 0x72, 0x72),
     ink: Color32::from_rgb(0xec, 0xec, 0xec),
     muted: Color32::from_rgb(0xa3, 0xa3, 0xa3),
+    accent: Color32::from_rgb(0xbe, 0xb7, 0xe2),
     accent_strong: Color32::from_rgb(0xbe, 0xb7, 0xe2),
     accent_weak: Color32::from_rgb(0x2e, 0x2a, 0x40),
     caution: Color32::from_rgb(0xef, 0xa5, 0x3f),
     danger: Color32::from_rgb(0xff, 0x7b, 0x70),
 };
 
-const SPACE_1: f32 = 4.0;
+/// Text on an accent fill, dark in both themes.
+const ON_ACCENT: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
+
+pub const SPACE_1: f32 = 4.0;
 pub const SPACE_2: f32 = 8.0;
 pub const SPACE_3: f32 = 16.0;
 pub const SPACE_4: f32 = 24.0;
@@ -128,6 +134,19 @@ pub fn select<'a>(ui: &Ui, button: Button<'a>, selected: bool) -> Button<'a> {
     } else {
         button
     }
+}
+
+/// The one primary action on a screen, filled with accent. Its text is set explicitly, since
+/// `override_text_color` wins otherwise.
+pub fn primary(ui: &Ui, label: &str) -> Button<'static> {
+    let p = if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    };
+    Button::new(RichText::new(label).color(ON_ACCENT))
+        .fill(p.accent)
+        .stroke(Stroke::new(STROKE, p.accent_strong))
 }
 
 fn apply_to(style: &mut Style, p: &Palette) {

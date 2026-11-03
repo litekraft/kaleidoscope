@@ -1,6 +1,9 @@
 //! One open job, edited through its session's commands and saved after every change.
 
-use eframe::egui::{ComboBox, Key, KeyboardShortcut, Modifiers, TextEdit, Ui};
+use eframe::egui::text_selection::CCursorRange;
+use eframe::egui::{
+    Button, ComboBox, Key, KeyboardShortcut, Modifiers, TextEdit, TextureHandle, Ui,
+};
 use kaleidoscope_commands::Session;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Job, Status};
@@ -10,9 +13,10 @@ use uuid::Uuid;
 use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
-use crate::theme::{self, SPACE_2, SPACE_3};
+use crate::theme::{SPACE_2, SPACE_3};
 
-const NAME_WIDTH: f32 = 480.0;
+const NEW_NAME: &str = "Untitled job";
+const LOGO_SIZE: f32 = 240.0;
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -24,6 +28,8 @@ pub struct OpenJob {
     saved: Job,
     /// The name field's text, committed as one edit when the field loses focus.
     name: String,
+    /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
+    rename: bool,
     error: Option<String>,
 }
 
@@ -39,27 +45,35 @@ impl OpenJob {
             session,
             name: saved.name.clone(),
             saved,
+            rename: false,
             error: None,
         })
     }
 
+    /// Creates a job and opens it, ready to be named.
+    pub fn create(store: &mut Store) -> Result<Self, String> {
+        let id = Uuid::now_v7();
+        store
+            .create_job(id, NEW_NAME, now_ms())
+            .map_err(|e| e.to_string())?;
+        Ok(OpenJob {
+            rename: true,
+            ..OpenJob::open(store, id)?
+        })
+    }
+
     /// `false` once the user goes back to the job list.
-    pub fn ui(&mut self, ui: &mut Ui, store: &mut Store) -> bool {
+    pub fn ui(&mut self, ui: &mut Ui, store: &mut Store, logo: &TextureHandle) -> bool {
         let mut open = true;
-        shell::work_area(ui, |ui| {
-            if ui.button("‹ Jobs").clicked() {
+        shell::side_panel(ui, "job_fields", |ui| {
+            if ui
+                .add(Button::new("‹ Jobs").frame_when_inactive(false))
+                .clicked()
+            {
                 open = false;
             }
             ui.add_space(SPACE_3);
-            let name = ui.add(
-                TextEdit::singleline(&mut self.name)
-                    .font(theme::title())
-                    .desired_width(NAME_WIDTH),
-            );
-            if name.lost_focus() {
-                let name = self.name.clone();
-                self.run(store, "job.set", json!({ "name": name }));
-            }
+            self.name(ui, store);
             ui.add_space(SPACE_2);
             self.status(ui, store);
             if let Some(error) = &self.error {
@@ -67,23 +81,45 @@ impl OpenJob {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
         });
+        shell::work_area(ui, |ui| {
+            let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
+            shell::empty_state(ui, Some(logo), "No cabinets yet");
+        });
         self.shortcuts(ui, store);
         open
+    }
+
+    fn name(&mut self, ui: &mut Ui, store: &mut Store) {
+        ui.weak("Name");
+        let mut field = TextEdit::singleline(&mut self.name)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        if std::mem::take(&mut self.rename) {
+            field.response.request_focus();
+            field
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::select_all_str(&self.name)));
+            field.state.store(ui.ctx(), field.response.id);
+        }
+        if field.response.lost_focus() {
+            let name = self.name.clone();
+            self.run(store, "job.set", json!({ "name": name }));
+        }
     }
 
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
         let current = self.job().status;
         let mut picked = current;
-        ui.horizontal(|ui| {
-            ui.label("Status");
-            ComboBox::from_id_salt("job_status")
-                .selected_text(current.label())
-                .show_ui(ui, |ui| {
-                    for status in Status::ALL {
-                        ui.selectable_value(&mut picked, status, status.label());
-                    }
-                });
-        });
+        ui.weak("Status");
+        ComboBox::from_id_salt("job_status")
+            .width(ui.available_width())
+            .selected_text(current.label())
+            .show_ui(ui, |ui| {
+                for status in Status::ALL {
+                    ui.selectable_value(&mut picked, status, status.label());
+                }
+            });
         if picked != current {
             self.run(store, "job.set", json!({ "status": picked.key() }));
         }
