@@ -435,6 +435,7 @@ mod tests {
         );
     }
 
+    /// Changing this JSON needs a migration that rewrites every saved spec (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
     #[test]
     fn a_cabinet_spec_is_stored_as_readable_json() {
         let mut store = in_memory();

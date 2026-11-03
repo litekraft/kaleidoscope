@@ -159,13 +159,16 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Stored numbers are long: 1 mm is `1000000`. Readable units belong in the UI and exports.
 
 ## 2026-11-02: A cabinet's parameters are a JSON spec
-- **Context:** A cabinet's parameters grow with every feature (construction, toe kick, finished ends, the legs of a corner cabinet), and many apply to only some cabinets. A column per parameter costs a migration and several code changes each, and leaves most columns empty.
+- **Context:** A cabinet's parameters grow with every feature (construction, toe kick, finished ends, the legs of a corner cabinet), and many apply to only some cabinets. A column per parameter costs a schema change and several code changes each, and leaves most columns empty.
 - **Decision:**
   - The `cabinet` table has columns for its links (`id`, `job_id`, `template_ref`) and one `spec` column: a JSON object holding everything else about the cabinet, nested by topic (`{"name": …, "type": …, "size": {"width": …, "height": …, "depth": …}}`).
   - Lengths in the spec are integer nanometres. SQLite checks that the spec is valid JSON, and the model checks its values on load and on every edit.
   - In the document, each leaf of the spec is its own property, keyed by its path (`size.width`), so every edit is still one small operation.
   - Openings and inserts are rows and entities of their own, never lists inside the spec.
+  - The code knows only the spec's current shape, and a spec carries no version of its own. Every change to the shape ships with a migration that rewrites every saved spec in SQL: a new field gets its value written into each spec, a renamed or moved field is moved, and a field whose meaning changes keeps its name while its stored values are converted.
 - **Consequences:**
-  - A new parameter is a model change with no migration.
-  - Renaming or moving a spec field needs a versioning scheme, designed before the first such change.
+  - A new parameter needs no new column, only a migration that writes its value into every spec. A default in code never stands in for that migration, so saved cabinets change only through migrations.
+  - `cargo xtask schema` cannot see inside the spec. The store test `a_cabinet_spec_is_stored_as_readable_json` pins the stored JSON and fails on any shape change, which is the cue to write the migration.
+  - Tools reading the database follow its migrations, since a field can change meaning under the same name.
+  - Per-job exports and sharing jobs between installations need a version carried with each exported spec, designed when they arrive.
   - SQL reads a parameter with `json_extract`. A column that lists or sorts by one, such as the name, can be added later as a generated column without rebuilding the table.
