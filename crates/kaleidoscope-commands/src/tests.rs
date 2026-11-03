@@ -70,7 +70,7 @@ fn create_set_undo_redo() {
     );
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
     assert_eq!(width(&s, wall), Some(mm(600)));
@@ -116,7 +116,7 @@ fn undo_reverts_only_this_users_changes() {
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
 
@@ -142,7 +142,7 @@ fn undo_that_conflicts_with_a_remote_edit_fails_cleanly() {
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     s.execute(
         "entity.set",
-        json!({"id": wall, "key": "width", "value": {"length": 600_000}}),
+        json!({"id": wall, "key": "width", "value": {"length": 600_000_000}}),
     )
     .unwrap();
 
@@ -324,7 +324,10 @@ fn templates_list_the_library_and_property_suggestions() {
         ["Base cabinet", "Wall cabinet", "Tall cabinet", "Vanity"]
     );
     assert_eq!(templates[0]["id"], BASE_TEMPLATE);
-    assert_eq!(templates[1]["props"]["width"], json!({"length": 762_000}));
+    assert_eq!(
+        templates[1]["props"]["width"],
+        json!({"length": 762_000_000})
+    );
     assert_eq!(
         listed["properties"],
         json!({
@@ -364,7 +367,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
     let cab = base_cabinet(&mut s);
     s.execute(
         "cabinet.set",
-        json!({"id": cab, "key": "width", "value": {"length": 457_200}}),
+        json!({"id": cab, "key": "width", "value": {"length": 457_200_000}}),
     )
     .unwrap();
     s.execute(
@@ -388,8 +391,8 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let cases = [
         json!({"id": cab, "key": "width", "value": {"length": 0}}),
-        json!({"id": cab, "key": "width", "value": {"length": -25_400}}),
-        json!({"id": cab, "key": "height", "value": {"length": 5_000_001}}),
+        json!({"id": cab, "key": "width", "value": {"length": -25_400_000}}),
+        json!({"id": cab, "key": "height", "value": {"length": 5_000_000_001_i64}}),
         json!({"id": cab, "key": "width", "value": {"text": "wide"}}),
         json!({"id": cab, "key": "name", "value": {"length": 1}}),
         json!({"id": cab, "key": "type", "value": {"int": 2}}),

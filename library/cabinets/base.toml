@@ -2,7 +2,7 @@ id = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603"
 name = "Base cabinet"
 source = "Kaleidoscope defaults"
 type = "base"
-# Lengths are integer micrometres.
-width = 609_600 # 24"
-height = 876_300 # 34 1/2"
-depth = 609_600 # 24"
+# Lengths are integer nanometres.
+width = 609_600_000 # 24"
+height = 876_300_000 # 34 1/2"
+depth = 609_600_000 # 24"

@@ -21,7 +21,7 @@ Crates belong to the layers listed in `docs/architecture.md`. A crate depends on
 Pure Rust, with a native egui/eframe UI on wgpu. No Electron, Tauri or webviews. Runs on macOS, Windows and Linux. Engine crates make no OS or filesystem calls.
 
 ## 7. Exact numbers
-Lengths are `kaleidoscope_core::Length`, stored as integer micrometres. Never store dimensions as `f64`. Inches and millimetres exist only at the edges (UI, I/O).
+Lengths are `kaleidoscope_core::Length`, stored as integer nanometres, which is exact for metric lengths and for inch fractions down to 1/64". Never store dimensions as `f64`. Inches and millimetres exist only at the edges (UI, I/O).
 
 ## 8. Open data
 - The native format is the app's SQLite schema: open, documented and versioned. Other tools' formats are import/export adapters, never the source of truth.

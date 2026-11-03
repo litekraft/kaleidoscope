@@ -16,7 +16,7 @@ pub enum PropertyKind {
 }
 
 /// Longest length a cabinet property accepts. Anything larger is a typo, not a cabinet.
-pub const MAX_LENGTH: Length = Length::from_um(5_000_000);
+pub const MAX_LENGTH: Length = Length::from_nm(5_000_000_000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Property {

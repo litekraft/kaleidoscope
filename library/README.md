@@ -19,7 +19,7 @@ library/
 - An entry has at most one image: a `.webp` with the same stem, beside it.
 - Every entry has a fixed `id` (a UUIDv7). Jobs reference the `id`, so files can be renamed or moved freely. Leave it out of a new entry: the pre-commit hook runs `cargo xtask ids`, which adds one.
 - Every entry has a `source`. Images also have a `license`, which may be `"unknown"`.
-- Lengths are integer micrometres, like everywhere else in Kaleidoscope.
+- Lengths are integer nanometres, like everywhere else in Kaleidoscope.
 - Each file is listed in its type's module in `kaleidoscope-library`, which embeds it.
 
 ## Images

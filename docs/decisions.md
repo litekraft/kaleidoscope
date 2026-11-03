@@ -37,7 +37,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - One SQLite database per installation holds settings, the shop's machines and every job.
   - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
-  - Each kind of thing the shop works with has its own table with typed columns (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Lengths are integer micrometres. Undo history lasts for the session.
+  - Each kind of thing the shop works with has its own table with typed columns (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Lengths are integer nanometres. Undo history lasts for the session.
   - Every committed transaction is written immediately. There is no Save button.
   - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets) load through its associations. It is synchronous, so the egui app needs no async runtime.
   - The database schema is the native format: the migrations in `apps/kaleidoscope/migrations/`, embedded in the app, run at startup and recorded in Diesel's `__diesel_schema_migrations` table. A released migration never changes.
@@ -132,7 +132,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Context:** A cabinet's front divides top to bottom into drawers, pairs of doors and false fronts. Each needs its own size and, later, its own part edits, and the stack must still add up when the cabinet is resized.
 - **Decision:**
   - Each drawer, pair of doors or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
-  - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left in exact micrometres, with any remainder going to the last share. Shop fractions appear only on display.
+  - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left in exact nanometres, with any remainder going to the last share. Shop fractions appear only on display.
   - Openings are ordered top to bottom by fractional indexing (see the operation log decision).
 - **Consequences:**
   - Resizing a cabinet re-splits its shares without rewriting any opening.
@@ -148,3 +148,11 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A cabinet builds from its own values alone, as the template copy decision requires.
   - A cabinet added later takes its template's value, not the kitchen's.
   - Job-wide defaults stay open if shops need new cabinets to follow the kitchen.
+
+## 2026-11-02: Lengths are integer nanometres
+- **Context:** Shops type lengths in millimetres and in inch fractions: sixteenths for edge banding and offsets, thirty-seconds and sixty-fourths now and then. A sixteenth is 1,587.5 µm, so micrometres would round it, and lengths that should add up or match would miss by a micrometre, forcing a tolerance into every fit check.
+- **Decision:** `Length` stores integer nanometres. Every metric length to the nanometre and every inch fraction down to 1/64" (396,875 nm) is a whole number.
+- **Consequences:**
+  - Lengths a shop types add up and compare exactly, with no tolerance.
+  - A 64-bit length still reaches about 9 million km, and stays an exact integer in JSON up to about 9,000 km.
+  - Stored numbers are long: 1 mm is `1000000`. Readable units belong in the UI and exports.
