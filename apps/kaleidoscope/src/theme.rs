@@ -24,6 +24,8 @@ struct Palette {
     accent: Color32,
     accent_strong: Color32,
     accent_weak: Color32,
+    /// Large accent areas drawn over in ink, such as the accent piece of a drawing.
+    accent_fill: Color32,
     caution: Color32,
     danger: Color32,
 }
@@ -39,6 +41,7 @@ const LIGHT: Palette = Palette {
     accent: Color32::from_rgb(0xc4, 0xbe, 0xe6),
     accent_strong: Color32::from_rgb(0x5c, 0x51, 0x89),
     accent_weak: Color32::from_rgb(0xee, 0xec, 0xfb),
+    accent_fill: Color32::from_rgb(0xc4, 0xbe, 0xe6),
     caution: Color32::from_rgb(0x8a, 0x53, 0x00),
     danger: Color32::from_rgb(0xc0, 0x26, 0x1d),
 };
@@ -54,6 +57,7 @@ const DARK: Palette = Palette {
     accent: Color32::from_rgb(0xbe, 0xb7, 0xe2),
     accent_strong: Color32::from_rgb(0xbe, 0xb7, 0xe2),
     accent_weak: Color32::from_rgb(0x2e, 0x2a, 0x40),
+    accent_fill: Color32::from_rgb(0x5c, 0x51, 0x89),
     caution: Color32::from_rgb(0xef, 0xa5, 0x3f),
     danger: Color32::from_rgb(0xff, 0x7b, 0x70),
 };
@@ -139,14 +143,36 @@ pub fn select<'a>(ui: &Ui, button: Button<'a>, selected: bool) -> Button<'a> {
 /// The one primary action on a screen, filled with accent. Its text is set explicitly, since
 /// `override_text_color` wins otherwise.
 pub fn primary(ui: &Ui, label: &str) -> Button<'static> {
-    let p = if ui.visuals().dark_mode {
-        &DARK
-    } else {
-        &LIGHT
-    };
+    let p = palette(ui);
     Button::new(RichText::new(label).color(ON_ACCENT))
         .fill(p.accent)
         .stroke(Stroke::new(STROKE, p.accent_strong))
+}
+
+/// The colours of a line drawing, such as a job thumbnail: ink lines on paper, with one accent piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawing {
+    pub ink: Color32,
+    pub paper: Color32,
+    pub accent: Color32,
+}
+
+/// Paper is the panel fill, so a drawing sits on panels like part of them.
+pub fn drawing(ui: &Ui) -> Drawing {
+    let p = palette(ui);
+    Drawing {
+        ink: p.ink,
+        paper: p.surface_1,
+        accent: p.accent_fill,
+    }
+}
+
+fn palette(ui: &Ui) -> &'static Palette {
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
 }
 
 fn apply_to(style: &mut Style, p: &Palette) {

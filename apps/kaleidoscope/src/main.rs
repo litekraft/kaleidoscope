@@ -10,6 +10,7 @@ mod machine;
 mod shell;
 mod store;
 mod theme;
+mod thumbnail;
 
 use std::sync::Arc;
 

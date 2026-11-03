@@ -172,3 +172,14 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Tools reading the database follow its migrations, since a field can change meaning under the same name.
   - Per-job exports and sharing jobs between installations need a version carried with each exported spec, designed when they arrive.
   - SQL reads a parameter with `json_extract`. A column that lists or sorts by one, such as the name, can be added later as a generated column without rebuilding the table.
+
+## 2026-11-02: Job thumbnails are drawings picked by cabinet count
+- **Context:** The job list shows a picture of each job. Drawing a job's own cabinets needs positions, openings and a 2D renderer the app does not have yet, and a picture that changes as cabinets are added already tells jobs apart.
+- **Decision:**
+  - Thumbnails are line drawings rendered ahead of time by `tools/thumbnails` and embedded in the app, each tagged with how many base, wall, tall and vanity cabinets it shows. The generator is a browser page run headless with bun, outside the app and its build.
+  - A job shows a thumbnail closest to its own counts, read in the job list query. Its ID picks among the closest by rendezvous hashing, so jobs with the same cabinets look different and a job keeps its thumbnail while it remains among the closest. The pick is computed on display and never stored.
+  - Images are lossless WebP, the smallest lossless format for flat line art, decoded by the pure-Rust `image-webp`. They are drawn in black ink, white paper and one accent colour, and the app recolours those three to the theme.
+- **Consequences:**
+  - The thumbnails add about 0.4 MB to the app. Regenerating them can change the thumbnail of existing jobs.
+  - A cabinet type the drawings don't count shows as a base cabinet.
+  - A drawing of the job's own cabinets in the same style can take their place once cabinets have positions and openings, reusing the generator's projections and face painters.

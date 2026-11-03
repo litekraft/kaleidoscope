@@ -45,6 +45,7 @@ docs/architecture.md    crate layers and data flow
 docs/decisions.md       architecture decision log
 docs/agents/            config for agent engineering skills
 library/                bundled Library data (see library/README.md)
+tools/thumbnails/       job thumbnail generator (see its README.md)
 xtask/                  workspace tooling (cargo xtask ci)
 ```
 

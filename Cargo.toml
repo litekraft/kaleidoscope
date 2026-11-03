@@ -23,6 +23,7 @@ serde_json = "1"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 uuid = { version = "1", features = ["serde"] }
 eframe = "0.37"
+image-webp = "0.2"
 diesel = { version = "2.3", default-features = false, features = ["sqlite"] }
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
 # Diesel links SQLite through this crate; `bundled` compiles SQLite into the app.
