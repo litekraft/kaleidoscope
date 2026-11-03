@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use kaleidoscope_doc::EntityId;
@@ -83,15 +84,25 @@ impl From<Box<dyn Error + Send + Sync>> for StoreError {
 }
 
 /// What the job list shows, read without loading the job itself.
-#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable)]
-#[diesel(table_name = job, check_for_backend(Sqlite))]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobSummary {
-    #[diesel(deserialize_as = DbUuid)]
     pub id: Uuid,
     pub name: String,
-    #[diesel(deserialize_as = DbStatus)]
     pub status: Status,
     pub updated_at: i64,
+    /// How many cabinets the job has of each type.
+    pub cabinets: BTreeMap<String, u32>,
+}
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = job, check_for_backend(Sqlite))]
+struct JobRow {
+    #[diesel(deserialize_as = DbUuid)]
+    id: Uuid,
+    name: String,
+    #[diesel(deserialize_as = DbStatus)]
+    status: Status,
+    updated_at: i64,
 }
 
 #[derive(Insertable)]
@@ -104,6 +115,17 @@ struct NewJob<'a> {
     status: Status,
     created_at: i64,
     updated_at: i64,
+}
+
+/// How many cabinets of one type one job has. A spec without a readable type counts under the empty type.
+#[derive(QueryableByName)]
+struct CabinetCount {
+    #[diesel(sql_type = Text, deserialize_as = DbUuid)]
+    job_id: Uuid,
+    #[diesel(sql_type = Nullable<Text>)]
+    cabinet_type: Option<String>,
+    #[diesel(sql_type = BigInt)]
+    count: i64,
 }
 
 /// One cabinet of one job, as the `cabinet` table holds it.
@@ -242,10 +264,33 @@ impl Store {
 
     /// Most recently changed first.
     pub fn jobs(&mut self) -> Result<Vec<JobSummary>, StoreError> {
+        let mut cabinets: BTreeMap<Uuid, BTreeMap<String, u32>> = BTreeMap::new();
+        for row in diesel::sql_query(
+            "SELECT job_id, json_extract(spec, '$.type') AS cabinet_type, COUNT(*) AS count
+             FROM cabinet GROUP BY job_id, cabinet_type",
+        )
+        .load::<CabinetCount>(&mut self.conn)?
+        {
+            let count = cabinets
+                .entry(row.job_id)
+                .or_default()
+                .entry(row.cabinet_type.unwrap_or_default())
+                .or_default();
+            *count = count.saturating_add(u32::try_from(row.count).unwrap_or(u32::MAX));
+        }
         Ok(job::table
-            .select(JobSummary::as_select())
+            .select(JobRow::as_select())
             .order((job::updated_at.desc(), job::id.desc()))
-            .load(&mut self.conn)?)
+            .load(&mut self.conn)?
+            .into_iter()
+            .map(|row| JobSummary {
+                cabinets: cabinets.remove(&row.id).unwrap_or_default(),
+                id: row.id,
+                name: row.name,
+                status: row.status,
+                updated_at: row.updated_at,
+            })
+            .collect())
     }
 }
 
@@ -299,12 +344,19 @@ mod tests {
             .execute(&mut store.conn)
     }
 
-    fn summary(id: Uuid, name: &str, status: Status, updated_at: i64) -> JobSummary {
+    fn summary(
+        id: Uuid,
+        name: &str,
+        status: Status,
+        updated_at: i64,
+        cabinets: &[(&str, u32)],
+    ) -> JobSummary {
         JobSummary {
             id,
             name: name.into(),
             status,
             updated_at,
+            cabinets: cabinets.iter().map(|&(t, n)| (t.into(), n)).collect(),
         }
     }
 
@@ -320,8 +372,8 @@ mod tests {
         assert_eq!(
             Store::open(&db.0).unwrap().jobs().unwrap(),
             [
-                summary(vanity, "Lee vanity", Status::Quoting, 2_000),
-                summary(kitchen, "Smith kitchen", Status::Quoting, 1_000),
+                summary(vanity, "Lee vanity", Status::Quoting, 2_000, &[]),
+                summary(kitchen, "Smith kitchen", Status::Quoting, 1_000, &[]),
             ]
         );
     }
@@ -378,8 +430,8 @@ mod tests {
         assert_eq!(
             store.jobs().unwrap(),
             [
-                summary(kitchen, "Smith kitchen and bath", Status::Build, 3_000),
-                summary(vanity, "Lee vanity", Status::Quoting, 2_000),
+                summary(kitchen, "Smith kitchen and bath", Status::Build, 3_000, &[]),
+                summary(vanity, "Lee vanity", Status::Quoting, 2_000, &[]),
             ]
         );
     }
@@ -429,8 +481,63 @@ mod tests {
         assert_eq!(
             store.jobs().unwrap(),
             [
-                summary(kitchen, "Smith kitchen", Status::Quoting, 5_000),
-                summary(vanity, "Lee vanity", Status::Quoting, 3_000),
+                summary(
+                    kitchen,
+                    "Smith kitchen",
+                    Status::Quoting,
+                    5_000,
+                    &[("base", 1)]
+                ),
+                summary(vanity, "Lee vanity", Status::Quoting, 3_000, &[("base", 1)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_job_list_counts_each_jobs_cabinets_by_type() {
+        let mut store = in_memory();
+        let (kitchen, vanity, closet) =
+            (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
+        store.create_job(vanity, "Lee vanity", 2_000).unwrap();
+        store.create_job(closet, "Park closet", 3_000).unwrap();
+        let typed = |name, cabinet_type: &str| {
+            let mut c = cabinet(name, 610);
+            c.spec.cabinet_type = cabinet_type.into();
+            c
+        };
+        let kitchen_cabinets = BTreeMap::from([
+            (EntityId::from_u128(10), typed("Sink base", "base")),
+            (EntityId::from_u128(11), typed("Drawer base", "base")),
+            (EntityId::from_u128(12), typed("Upper", "wall")),
+        ]);
+        let vanity_cabinets =
+            BTreeMap::from([(EntityId::from_u128(20), typed("Vanity", "vanity"))]);
+        store
+            .save_job(kitchen, &quoting("Smith kitchen"), &kitchen_cabinets, 4_000)
+            .unwrap();
+        store
+            .save_job(vanity, &quoting("Lee vanity"), &vanity_cabinets, 5_000)
+            .unwrap();
+
+        assert_eq!(
+            store.jobs().unwrap(),
+            [
+                summary(
+                    vanity,
+                    "Lee vanity",
+                    Status::Quoting,
+                    5_000,
+                    &[("vanity", 1)]
+                ),
+                summary(
+                    kitchen,
+                    "Smith kitchen",
+                    Status::Quoting,
+                    4_000,
+                    &[("base", 2), ("wall", 1)]
+                ),
+                summary(closet, "Park closet", Status::Quoting, 3_000, &[]),
             ]
         );
     }

@@ -4,19 +4,18 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
-    self, Align, CornerRadius, CursorIcon, Label, Layout, Response, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Label, Layout, Rect, Response, RichText, Sense,
+    Stroke, StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::job::OpenJob;
 use crate::shell;
 use crate::store::{JobSummary, Store};
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
+use crate::thumbnail::{self, Thumbnails};
 
 const LOGO_SIZE: f32 = 240.0;
 const SEARCH_WIDTH: f32 = 200.0;
-const TILE_WIDTH: f32 = 228.0;
-const PREVIEW_HEIGHT: f32 = 140.0;
 const MS_PER_DAY: i64 = 86_400_000;
 
 #[derive(Default)]
@@ -26,6 +25,7 @@ pub struct Jobs {
     open: Option<OpenJob>,
     search: String,
     error: Option<String>,
+    thumbnails: Thumbnails,
 }
 
 impl Jobs {
@@ -104,7 +104,7 @@ impl Jobs {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(SPACE_3, SPACE_4);
                 for job in found {
-                    if tile(ui, job, logo).clicked() {
+                    if tile(ui, job, logo, &mut self.thumbnails).clicked() {
                         clicked = Some(job.id);
                     }
                 }
@@ -147,20 +147,34 @@ impl Jobs {
     }
 }
 
-/// A job's preview with its name and status under it; outlined in accent-strong under the pointer.
-fn tile(ui: &mut Ui, job: &JobSummary, logo: &TextureHandle) -> Response {
+/// A job's thumbnail with its name and status under it; outlined in accent-strong under the pointer.
+fn tile(
+    ui: &mut Ui,
+    job: &JobSummary,
+    logo: &TextureHandle,
+    thumbnails: &mut Thumbnails,
+) -> Response {
     let builder = UiBuilder::new()
         .layout(Layout::top_down(Align::Min))
         .sense(Sense::click());
     let scope = ui.scope_builder(builder, |ui| {
-        ui.set_width(TILE_WIDTH);
+        ui.set_width(thumbnail::SIZE.x);
         ui.spacing_mut().item_spacing = vec2(SPACE_2, SPACE_1);
         ui.style_mut().interaction.selectable_labels = false;
-        let (rect, _) = ui.allocate_exact_size(vec2(TILE_WIDTH, PREVIEW_HEIGHT), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, CornerRadius::ZERO, ui.visuals().panel_fill);
-        let color = ui.visuals().weak_text_color();
-        ui.put(rect, shell::logo(logo, PREVIEW_HEIGHT / 2.0, color));
+        let (rect, _) = ui.allocate_exact_size(thumbnail::SIZE, Sense::hover());
+        let drawing = theme::drawing(ui);
+        match thumbnails.texture(ui.ctx(), drawing, job.id, &job.cabinets) {
+            Some(texture) => {
+                let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ui.painter().image(texture, rect, uv, Color32::WHITE);
+            }
+            None => {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::ZERO, ui.visuals().panel_fill);
+                let color = ui.visuals().weak_text_color();
+                ui.put(rect, shell::logo(logo, thumbnail::SIZE.y / 2.0, color));
+            }
+        }
         ui.add(Label::new(&job.name).truncate());
         ui.horizontal(|ui| {
             ui.weak(job.status.label());
