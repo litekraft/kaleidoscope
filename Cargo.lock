@@ -1796,6 +1796,7 @@ dependencies = [
  "diesel_migrations",
  "eframe",
  "kaleidoscope-commands",
+ "kaleidoscope-core",
  "kaleidoscope-doc",
  "kaleidoscope-library",
  "kaleidoscope-model",
@@ -1850,6 +1851,7 @@ dependencies = [
  "kaleidoscope-core",
  "kaleidoscope-doc",
  "kaleidoscope-library",
+ "serde",
 ]
 
 [[package]]

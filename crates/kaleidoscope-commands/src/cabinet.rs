@@ -1,8 +1,8 @@
 //! Cabinets and the Library templates they start from.
 
-use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
+use kaleidoscope_doc::{DocError, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
-use kaleidoscope_model::{CABINET, PROPERTIES, PropertyKind, property, props_from};
+use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, property};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -45,7 +45,7 @@ pub const COMMANDS: &[CommandSpec] = &[
 fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
     let templates: Vec<Json> = cabinet_templates()?
         .iter()
-        .map(|t| json!({ "id": t.id, "name": t.name, "props": props_from(t) }))
+        .map(|t| json!({ "id": t.id, "name": t.name, "props": Cabinet::from_template(t).props() }))
         .collect();
     let properties: serde_json::Map<String, Json> = PROPERTIES
         .iter()
@@ -79,11 +79,12 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             msg: format!("no cabinet template {} in the Library", p.template),
         })?;
     let id = s.new_id();
-    let mut entity = Entity::new(CABINET);
-    entity.props = props_from(template);
     s.commit(
         format!("Create {}", template.name),
-        vec![Op::Insert { id, entity }],
+        vec![Op::Insert {
+            id,
+            entity: Cabinet::from_template(template).entity(),
+        }],
     )?;
     Ok(json!({ "id": id }))
 }
