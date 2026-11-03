@@ -19,13 +19,16 @@ A space within a job where things get built and installed: a kitchen, a bathroom
 Anything the shop designs as one unit and builds from parts: base, wall and tall cabinets, vanities, closet units, built-ins, storage boxes. Shops also say unit, box or piece.
 
 **Carcass**:
-The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different inserts. Shops also say case or box.
+The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different openings and inserts. Shops also say case or box.
+
+**Opening**:
+One division of a cabinet's front, filled by a drawer, a pair of doors or a false front. A stack of three drawers is three openings. Shops also say section.
 
 **Insert**:
-Something fitted into a carcass to make it useful, such as a stack of drawers. Shops also say guts or interior.
+Something fitted inside a carcass, behind its fronts, such as shelves or roll-out trays. Shops also say guts or interior.
 
 **Template**:
-A Library entry describing one kind of cabinet with its default sizes, construction and inserts. A cabinet keeps a reference to its template and carries its own full copy of everything it took from it. Shops also say cabinet type, standard or spec.
+A Library entry describing one kind of cabinet with its default sizes, construction, openings and inserts. A cabinet keeps a reference to its template and carries its own full copy of everything it took from it. Shops also say cabinet type, standard or spec.
 
 **Part**:
 One physical piece cut from sheet or solid stock, with its material, size, edge banding and machining. Sides, tops, backs, shelves and fronts are all parts.

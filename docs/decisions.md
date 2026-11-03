@@ -80,7 +80,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - Creating a cabinet copies every value from its template and records the template's UUID as `template_ref`. This is the one exception to live Library references.
   - Parts and everything after them are calculated from the cabinet, never stored (see the operation log decision).
-  - Inserts are their own entities under the cabinet, so one carcass can take different drawers and other inserts.
+  - Openings and inserts are their own entities under the cabinet, so one carcass can take different fronts and interiors.
 - **Consequences:**
   - A cabinet builds the same way after a Library update, or with its template gone.
   - `template_ref` traces a cabinet back to its template, for comparing with it or re-applying it later.
@@ -127,3 +127,24 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - A label can be reworded without a migration. A new status is a new key in `Status` plus a migration that widens the `CHECK`.
   - Code that reads a status from the database treats an unknown key as an error, never a crash.
+
+## 2026-11-02: A cabinet's front is a stack of openings
+- **Context:** A cabinet's front divides top to bottom into drawers, pairs of doors and false fronts. Each needs its own size and, later, its own part edits, and the stack must still add up when the cabinet is resized.
+- **Decision:**
+  - Each drawer, pair of doors or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
+  - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left in exact micrometres, with any remainder going to the last share. Shop fractions appear only on display.
+  - Openings are ordered top to bottom by fractional indexing (see the operation log decision).
+- **Consequences:**
+  - Resizing a cabinet re-splits its shares without rewriting any opening.
+  - A drawer or door keeps its identity when openings are reordered, so part edits can key on it.
+  - Part calculation reports a stack that no longer fits (a cabinet shrunk below its fixed heights) as a warning, never refusing the edit or crashing.
+  - Templates list their openings, and creating a cabinet copies them with it.
+  - Openings side by side (two drawers over a pair of doors, closet columns) arrive as an opening that holds its own stack, without reshaping stored openings.
+
+## 2026-11-02: Changes across a job are one command over many cabinets
+- **Context:** Shops change a door style or toe kick height across a whole kitchen at once.
+- **Decision:** One command sets a property on every chosen cabinet as a single undo step. Each cabinet keeps its own value, with no job-wide defaults for cabinets to inherit.
+- **Consequences:**
+  - A cabinet builds from its own values alone, as the template copy decision requires.
+  - A cabinet added later takes its template's value, not the kitchen's.
+  - Job-wide defaults stay open if shops need new cabinets to follow the kitchen.
