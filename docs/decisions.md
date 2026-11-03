@@ -37,17 +37,18 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - One SQLite database per installation holds settings, the shop's machines and every job.
   - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
-  - Each kind of thing the shop works with has its own table with typed columns (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Lengths are integer nanometres. Undo history lasts for the session.
+  - Each kind of thing the shop works with has its own table (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Its columns hold its links and what lists read without opening a job (a job's name and status); a cabinet's parameters live in a JSON spec (see the cabinet spec decision). Lengths are integer nanometres. Undo history lasts for the session.
   - Every committed transaction is written immediately. There is no Save button.
-  - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets) load through its associations. It is synchronous, so the egui app needs no async runtime.
+  - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets) load by their parent's ID. It is synchronous, so the egui app needs no async runtime.
   - The database schema is the native format: the migrations in `apps/kaleidoscope/migrations/`, embedded in the app, run at startup and recorded in Diesel's `__diesel_schema_migrations` table. A released migration never changes.
-  - Tables are `STRICT`. Diesel reads their `INTEGER` columns as `i32`, so `src/store/schema.patch` maps the 64-bit ones (timestamps, lengths) to `BigInt`.
-  - Domain types (`Uuid`, `Status`, later `Length`) cross into SQL through wrappers in the store, so engine crates stay free of database code.
+  - Tables are `STRICT`. Diesel reads their `INTEGER` columns as `i32`, so `src/store/schema.patch` maps the 64-bit ones (timestamps) to `BigInt`.
+  - Domain types (`Uuid`, `Status`, a cabinet's `Spec`) cross into SQL through wrappers in the store, so engine crates stay free of database code.
   - SQLite is bundled through `libsqlite3-sys`, compiled from SQLite's C source.
 - **Consequences:**
   - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
   - Contributors and CI need the Diesel CLI. `cargo xtask schema` fails when `schema.rs` no longer matches the migrations.
   - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
+  - Saving a job writes its fields and replaces its cabinets in one transaction. The first table that references cabinets needs saves that write only what changed, since replacing a cabinet row would cascade to it.
   - Sharing a job between installations needs a per-job export, planned when shops ask for it.
 
 ## 2026-10-18: The Library is embedded data, one file per entry
@@ -156,3 +157,15 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Lengths a shop types add up and compare exactly, with no tolerance.
   - A 64-bit length still reaches about 9 million km, and stays an exact integer in JSON up to about 9,000 km.
   - Stored numbers are long: 1 mm is `1000000`. Readable units belong in the UI and exports.
+
+## 2026-11-02: A cabinet's parameters are a JSON spec
+- **Context:** A cabinet's parameters grow with every feature (construction, toe kick, finished ends, the legs of a corner cabinet), and many apply to only some cabinets. A column per parameter costs a migration and several code changes each, and leaves most columns empty.
+- **Decision:**
+  - The `cabinet` table has columns for its links (`id`, `job_id`, `template_ref`) and one `spec` column: a JSON object holding everything else about the cabinet, nested by topic (`{"name": …, "type": …, "size": {"width": …, "height": …, "depth": …}}`).
+  - Lengths in the spec are integer nanometres. SQLite checks that the spec is valid JSON, and the model checks its values on load and on every edit.
+  - In the document, each leaf of the spec is its own property, keyed by its path (`size.width`), so every edit is still one small operation.
+  - Openings and inserts are rows and entities of their own, never lists inside the spec.
+- **Consequences:**
+  - A new parameter is a model change with no migration.
+  - Renaming or moving a spec field needs a versioning scheme, designed before the first such change.
+  - SQL reads a parameter with `json_extract`. A column that lists or sorts by one, such as the name, can be added later as a generated column without rebuilding the table.
