@@ -183,3 +183,18 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The thumbnails add about 0.4 MB to the app. Regenerating them can change the thumbnail of existing jobs.
   - A cabinet type the drawings don't count shows as a base cabinet.
   - A drawing of the job's own cabinets in the same style can take their place once cabinets have positions and openings, reusing the generator's projections and face painters.
+
+## 2026-11-04: A room lays its cabinets out along one wall
+- **Context:** The MVP kitchen is one straight wall. Shops add cabinets from templates and edit them, and need to see the kitchen in 3D without placing each cabinet by hand.
+- **Decision:**
+  - A job has one room, created with it and named "Kitchen". The `room` table links each room to its job and each cabinet to its room.
+  - Each cabinet stores its `elevation`, the height of its bottom off the floor, copied from its template: 0 for base, tall and vanity cabinets, 54" for wall cabinets. The UI labels it "Off floor".
+  - Cabinets at elevation 0 form the base run and the rest form the wall run. Both start at the left end of the wall and fill left to right in creation order, which UUIDv7 IDs give. Every cabinet's back is against the wall.
+  - A cabinet's place along the wall is calculated, never stored. The base run packs its cabinets side by side. The wall run does the same, moving each wall cabinet past any base-run cabinet that reaches above its bottom, such as a tall cabinet.
+  - The 3D view draws a floor and the back wall, sized to fit the cabinets. A room stores no dimensions.
+  - A migration gives every job a Kitchen, moves its cabinets into it, and writes each cabinet's elevation: 54" for type `wall`, 0 otherwise.
+- **Consequences:**
+  - Removing a cabinet closes its gap, and resizing one shifts the rest of its run, so edits never leave overlaps.
+  - Free placement arrives as an optional stored position on a cabinet. A placed cabinet keeps it, and the runs pack around it the way the wall run passes a tall cabinet. Elevation stays the default height.
+  - Reordering arrives with a fractional index, filled from ID order by a migration (see the operation log decision).
+  - Several rooms per job need only UI, since rooms already have their own table.
