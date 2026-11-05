@@ -133,7 +133,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Context:** A cabinet's front divides top to bottom into drawers, pairs of doors and false fronts. Each needs its own size and, later, its own part edits, and the stack must still add up when the cabinet is resized.
 - **Decision:**
   - Each drawer, pair of doors or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
-  - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left in exact nanometres, with any remainder going to the last share. Shop fractions appear only on display.
+  - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left on the 1/32" grid (see the lengths decision).
   - Openings are ordered top to bottom by fractional indexing (see the operation log decision).
 - **Consequences:**
   - Resizing a cabinet re-splits its shares without rewriting any opening.
@@ -198,3 +198,22 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Free placement arrives as an optional stored position on a cabinet. A placed cabinet keeps it, and the runs pack around it the way the wall run passes a tall cabinet. Elevation stays the default height.
   - Reordering arrives with a fractional index, filled from ID order by a migration (see the operation log decision).
   - Several rooms per job need only UI, since rooms already have their own table.
+
+## 2026-11-04: Lengths are typed as napkin math and shown to 1/32"
+- **Context:** MVP shops work in inches: the templates, the 3/4" plywood, tapes and fences marked in sixteenths and thirty-seconds. They also read metric hardware specs and do quick sums while fitting cabinets to a wall. Lengths are stored exactly (see the nanometres decision), so a field can show a rounder number than it holds.
+- **Decision:**
+  - Lengths show as inches and a reduced fraction, rounded to the nearest 1/32": `34 1/2"`, `3/4"`, `96"`. Hovering one shows its exact value in decimal inches and millimetres. There is no unit setting.
+  - A length field takes a forgiving expression, worked out once when the field commits. The exact result is stored, never the expression.
+  - It reads whole and decimal numbers (`.` or `,`), fractions, mixed numbers (`34 1/2`, `34-1/2`, `½`) and feet and inches (`4'6"`, `4' 6 1/2"`, `4'-6"`), with `"`, `in`, `'`, `ft`, `mm`, `cm`, `m` and their usual spellings.
+  - Operators are `+`, `-`, `*`, `/`, `x`, `×` and `÷`. × and ÷ come before + and −, with no parentheses. A dash between a whole number and a fraction with no spaces makes a mixed number; with spaces it subtracts.
+  - A bare number is a count in × and ÷. In + and − it is a length, in the expression's unit when it uses exactly one, inches otherwise: `20mm + 20` is 40 mm, `3/4" / 3` is 1/4".
+  - An expression that starts with an operator applies to the field's exact value: `+1/16"`, `/3`. Lengths are positive, so a leading `-` subtracts.
+  - Text that does not read as a positive length keeps the field red with a short hint and commits nothing. Esc puts the stored value back. A valid entry commits as one undo step and shows in display form.
+  - Parsing and display live beside `Length` in `kaleidoscope-core`, shared by the app and the panels list. Commands take nanometres.
+  - When the model divides a length into pieces (opening shares, a pair of doors, shelf spacing), each piece rounds down to 1/32". The leftover 1/32"s go one each to the last pieces, working back, and anything under 1/32" left over goes to the last piece.
+- **Consequences:**
+  - Typed lengths add up exactly: five cabinets entered as `36"/5` fill exactly 36".
+  - Each calculated piece sits within 1/32" of its exact share, and the shown sizes add up to the total.
+  - Shown sizes carry no rounding mark. Hovering is how a shop sees a value off the grid.
+  - The 1/32" split grid belongs to the model, so parts never depend on a display preference. Millimetre display, its setting and a metric split grid are decided together when metric shops need them.
+  - Parentheses and further math can join the parser without touching anything else.
