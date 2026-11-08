@@ -81,7 +81,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - Creating a cabinet copies every value from its template and records the template's UUID as `template_ref`. This is the one exception to live Library references.
   - Parts and everything after them are calculated from the cabinet, never stored (see the operation log decision).
-  - Openings and inserts are their own entities under the cabinet, so one carcass can take different fronts and interiors.
+  - Openings and inserts beyond a shelf count are their own entities under the cabinet, so one carcass can take different fronts and interiors.
 - **Consequences:**
   - A cabinet builds the same way after a Library update, or with its template gone.
   - `template_ref` traces a cabinet back to its template, for comparing with it or re-applying it later.
@@ -132,7 +132,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-11-02: A cabinet's front is a stack of openings
 - **Context:** A cabinet's front divides top to bottom into drawers, pairs of doors and false fronts. Each needs its own size and, later, its own part edits, and the stack must still add up when the cabinet is resized.
 - **Decision:**
-  - Each drawer, pair of doors or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
+  - Each drawer, set of one or two doors, or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
   - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left on the 1/32" grid (see the lengths decision).
   - Openings are ordered top to bottom by fractional indexing (see the operation log decision).
 - **Consequences:**
@@ -164,7 +164,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The `cabinet` table has columns for its links (`id`, `job_id`, `template_ref`) and one `spec` column: a JSON object holding everything else about the cabinet, nested by topic (`{"name": …, "type": …, "size": {"width": …, "height": …, "depth": …}}`).
   - Lengths in the spec are integer nanometres. SQLite checks that the spec is valid JSON, and the model checks its values on load and on every edit.
   - In the document, each leaf of the spec is its own property, keyed by its path (`size.width`), so every edit is still one small operation.
-  - Openings and inserts are rows and entities of their own, never lists inside the spec.
+  - Openings and inserts beyond a shelf count are rows and entities of their own, never lists inside the spec.
   - The code knows only the spec's current shape, and a spec carries no version of its own. Every change to the shape ships with a migration that rewrites every saved spec in SQL: a new field gets its value written into each spec, a renamed or moved field is moved, and a field whose meaning changes keeps its name while its stored values are converted.
 - **Consequences:**
   - A new parameter needs no new column, only a migration that writes its value into every spec. A default in code never stands in for that migration, so saved cabinets change only through migrations.
@@ -207,8 +207,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - It reads whole and decimal numbers (`.` or `,`), fractions, mixed numbers (`34 1/2`, `34-1/2`, `½`) and feet and inches (`4'6"`, `4' 6 1/2"`, `4'-6"`), with `"`, `in`, `'`, `ft`, `mm`, `cm`, `m` and their usual spellings.
   - Operators are `+`, `-`, `*`, `/`, `x`, `×` and `÷`. × and ÷ come before + and −, with no parentheses. A dash between a whole number and a fraction with no spaces makes a mixed number; with spaces it subtracts.
   - A bare number is a count in × and ÷. In + and − it is a length, in the expression's unit when it uses exactly one, inches otherwise: `20mm + 20` is 40 mm, `3/4" / 3` is 1/4".
-  - An expression that starts with an operator applies to the field's exact value: `+1/16"`, `/3`. Lengths are positive, so a leading `-` subtracts.
-  - Text that does not read as a positive length keeps the field red with a short hint and commits nothing. Esc puts the stored value back. A valid entry commits as one undo step and shows in display form.
+  - An expression that starts with an operator applies to the field's exact value: `+1/16"`, `/3`. Lengths are never negative, so a leading `-` subtracts.
+  - Text that does not read as a positive length, or 0 where a field allows it, keeps the field red with a short hint and commits nothing. Esc puts the stored value back. A valid entry commits as one undo step and shows in display form.
   - Parsing and display live beside `Length` in `kaleidoscope-core`, shared by the app and the panels list. Commands take nanometres.
   - When the model divides a length into pieces (opening shares, a pair of doors, shelf spacing), each piece rounds down to 1/32". The leftover 1/32"s go one each to the last pieces, working back, and anything under 1/32" left over goes to the last piece.
 - **Consequences:**
@@ -250,3 +250,32 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - All construction types are planned. Ladder bases, levelling legs, captured backs, dados and blind dados each arrive as a construction option with its own formulas, and thin grooved backs arrive with stock other than 3/4" plywood.
   - The edge of the back shows on the exposed end of a run until end panels arrive.
   - Cut sizes that deduct band thickness build on these finished sizes.
+
+## 2026-11-08: What a shop sets on an MVP cabinet
+- **Context:** The MVP keeps options few: doors, drawers and shelves with a handful of choices. A new cabinet lands at the end of its run and placed cabinets stay where they are, so a cabinet's front has to change without replacing the cabinet.
+- **Decision:**
+  - Beyond its name, type, size and `elevation`, a cabinet's spec holds `toe.height`, `toe.setback`, `top` and `shelves`, each editable. `top` is a choice property (stretchers, full top). `shelves` is a whole number from 0 to 20 for the whole cabinet.
+  - Everything else in how the MVP cabinet is built stays fixed.
+  - `elevation`, `toe.height` and `toe.setback` accept 0. Every other length is above zero.
+  - The inspector lists a cabinet's openings top to bottom, and each row's kind (drawer or doors) and height can be edited. Add puts a row at the bottom and any row can be deleted. Rows don't reorder, since editing kinds and heights reaches any stack.
+  - A typed height is a fixed front height. A blank height takes an equal share of what is left, so `share` is 1 on every MVP opening.
+  - A doors opening holds one or two doors, copied from its template. Resizing a cabinet leaves the count alone. A door wider than 24" shows the cabinet warning, since hinge guidance stops near there.
+  - Nine templates ship, one size each. Toe and top follow how the MVP cabinet is built, and `elevation` follows the room layout decision. Sizes are width × height × depth:
+    - **Base, 1 door:** 24" × 34 1/2" × 24", one door, 1 shelf.
+    - **Base, 2 doors:** 36" × 34 1/2" × 24", two doors, 1 shelf.
+    - **Base, drawer and door:** 21" × 34 1/2" × 24", a 6" drawer over one door, 1 shelf.
+    - **Base, 3 drawers:** 18" × 34 1/2" × 24", a 6" drawer over two equal drawers, no shelves.
+    - **Sink base:** 36" × 34 1/2" × 24", two doors, no shelves.
+    - **Wall, 1 door:** 18" × 30" × 12", one door, 2 shelves.
+    - **Wall, 2 doors:** 30" × 30" × 12", two doors, 2 shelves.
+    - **Tall pantry:** 24" × 84" × 24", two doors, 4 shelves.
+    - **Vanity:** 30" × 31 1/2" × 21", two doors, no shelves.
+  - Base 1 door, Wall 2 doors, Tall pantry and Vanity hold the IDs saved cabinets reference.
+  - A migration writes each saved cabinet's toe and top by its type, 0 shelves and no openings.
+- **Consequences:**
+  - A cabinet keeps its ID through every front edit, and so its place in the run. Swapping it to another template can keep both.
+  - The opening table references cabinets, so saves that write only what changed come first (see the SQLite decision).
+  - Hinge side arrives with hinge boring. Until then it would change no part, no hardware count and nothing on a closed door in 3D.
+  - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
+  - Insert entities arrive by migration with the second kind of insert.
+  - A shelf can land behind a drawer on paper. Shelves sit on pins, so the shop sets them at the bench.

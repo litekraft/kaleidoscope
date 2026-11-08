@@ -22,7 +22,7 @@ Anything the shop designs as one unit and builds from parts: base, wall and tall
 The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different openings and inserts. Shops also say case or box.
 
 **Opening**:
-One division of a cabinet's front, filled by a drawer, a pair of doors or a false front. A stack of three drawers is three openings. Shops also say section.
+One division of a cabinet's front, filled by a drawer, one or two doors or a false front. A stack of three drawers is three openings. Shops also say section.
 
 **Insert**:
 Something fitted inside a carcass, behind its fronts, such as shelves or roll-out trays. Shops also say guts or interior.
