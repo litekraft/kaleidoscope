@@ -33,6 +33,12 @@ A Library entry describing one kind of cabinet with its default sizes, construct
 **Part**:
 One physical piece cut from sheet or solid stock, with its material, size, edge banding and machining. Sides, tops, backs, shelves and fronts are all parts.
 
+**Stretcher**:
+A narrow strip tying a carcass's sides together across the top, used instead of a full top where a countertop covers the cabinet. Shops also say rail or nailer.
+
+**Toe kick**:
+The recess at the bottom of a cabinet where feet go, and the board that closes it. Shops also say toe space, kick or plinth.
+
 **Library**:
 The ready-made catalog shops pick from: materials, endmills, hinges, slides, cabinet types and machine profiles. Kaleidoscope ships it; shop-made entries come later. Shops also say catalog or database.
 
