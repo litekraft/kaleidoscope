@@ -217,3 +217,36 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Shown sizes carry no rounding mark. Hovering is how a shop sees a value off the grid.
   - The 1/32" split grid belongs to the model, so parts never depend on a display preference. Millimetre display, its setting and a metric split grid are decided together when metric shops need them.
   - Parentheses and further math can join the parser without touching anything else.
+
+## 2026-11-08: How the MVP cabinet is built
+- **Context:** The panels list, the 3D view and the hardware counts all start from one set of part formulas. All MVP stock is 3/4" plywood. Stock and ready-to-assemble makers list a cabinet's depth as the box, with the door on top of it.
+- **Decision:**
+  - Cabinets are frameless and full overlay, with butt joints that leave part sizes unchanged.
+  - The back is 3/4" plywood applied over the rear of the box, and the sides stop in front of it.
+  - Base and vanity cabinets get two flat 4" stretchers. Wall and tall cabinets get a full top.
+  - Sides run to the floor with a notch at the front for the toe. Wall cabinets have no toe.
+  - `W`, `H` and `D` are the cabinet's width, height and depth. `D` is the box including its back and excluding its fronts, so a 24" base measures about 24 3/4" with doors.
+  - `T` is 3/4". `K` is the toe height and `S` the toe setback: 4" and 3" on base, tall and vanity cabinets, 0 on wall cabinets. `R` is the 1/16" reveal at the outer edges and `G` the 1/8" gap between fronts. `Wi` is `W − 2T` and `Di` is `D − T`.
+  - The parts:
+    - **Side**, two: `Di × H`, notched `K` high and `S` deep at the front bottom.
+    - **Bottom**: `Wi × Di`, between the sides with its underside at `K`.
+    - **Stretcher**, front and rear: `Wi × 4"`, flat between the sides, level with the top of the box. The front one is flush with the sides' front edges and the rear one sits against the back.
+    - **Top**: `Wi × Di`, between the sides, level with the top of the box.
+    - **Back**: `W × (H − K)`, behind the sides with its bottom edge at `K`.
+    - **Toe kick**: `Wi × K`, between the sides with its face at the back of the notch. Cabinets with no toe have none.
+    - **Shelf**: `(Wi − 1/16") × (Di − 1/2")`, centred, against the back, spaced evenly between the bottom and the top of the interior.
+    - **Door**: `(W − 2R) × (H − K − 2R)`. Each door of a pair is `(W − 2R − G) / 2` wide.
+    - **Drawer front**: `W − 2R` wide. In a stack of `n` fronts, the heights add up to `H − K − 2R − (n − 1)G`.
+    - Fronts are `T` thick, on the face of the box, starting `R` above `K`.
+  - Edge banding goes on the front edges of sides, bottoms, tops, front stretchers and shelves, and all four edges of doors and drawer fronts. Backs, rear stretchers and toe kicks have none. Listed sizes are finished sizes, with no deduction for band thickness.
+  - Grain runs up the cabinet on sides, backs and doors, and left to right on every other part.
+  - Drawer boxes are bought in, never cut from plywood.
+  - Formulas read each cabinet's own toe and top values and never its type, so a shop's own type name builds the same way.
+  - A part that works out to zero or less stays off the list and the cabinet shows a warning. The edit still goes through.
+  - A 24" × 34 1/2" × 24" base with one door and one shelf has sides 23 1/4" × 34 1/2", bottom 22 1/2" × 23 1/4", two stretchers 22 1/2" × 4", back 24" × 30 1/2", toe kick 22 1/2" × 4", shelf 22 7/16" × 22 3/4" and door 23 7/8" × 30 3/8".
+- **Consequences:**
+  - The notch is the one non-rectangular cut, and the 3D view draws a side as two boxes.
+  - Wall cabinets hang by screws through the back. Whether those screws alone meet the rule that hanging loads go to the case members is unconfirmed, and a hanging rail is the answer if they do not.
+  - All construction types are planned. Ladder bases, levelling legs, captured backs, dados and blind dados each arrive as a construction option with its own formulas, and thin grooved backs arrive with stock other than 3/4" plywood.
+  - The edge of the back shows on the exposed end of a run until end panels arrive.
+  - Cut sizes that deduct band thickness build on these finished sizes.
