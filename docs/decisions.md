@@ -306,3 +306,29 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Door height alone sets the hinge count, since a plywood door up to 24" wide and 36" tall stays under the 15 lb band. Wider doors and heavier materials bring weight into the count.
   - Knobs, other drill patterns and pull offsets arrive with the handle editor and its drilling.
   - Part numbers for each length and finish join the entries when ordering or pricing needs them.
+
+## 2026-11-08: The job view is an object tree and inspector beside the 3D view
+- **Context:** A shop adds cabinets from templates, edits one cabinet or many, watches the kitchen in 3D and reads the panels and hardware for a cabinet or the whole job. The 3D view deserves most of the window. Some changes belong on one cabinet and some across a run or the kitchen.
+- **Decision:**
+  - The job view has two panels and a ribbon along the bottom. The 3D view fills the right panel. The left panel holds a link back to Jobs, the object tree on top and the inspector under it.
+  - The tree reads Kitchen, then Base run and Wall run, then each cabinet numbered in creation order, then its Front, Box and Hardware down to each opening, part and hardware item. Selecting a cabinet opens it and closes the others, and an arrow folds a node without selecting it. A cabinet with a warning is marked in the tree.
+  - The selection is one tree node, and the inspector follows it:
+    - **Nothing:** the job's name and status and the template tiles. A job opens this way, and clicking empty space in the 3D view or pressing Esc returns to it. A tile adds a cabinet to the end of its run and keeps nothing selected, so several can go in one after another.
+    - **Kitchen:** every cabinet, with the properties that reach across cabinets.
+    - **A run:** that run's cabinets, with the same properties.
+    - **A cabinet:** everything in what a shop sets on an MVP cabinet. A cabinet is selected from the tree, the 3D view or the ribbon. Toe fields hide only on a cabinet that is off the floor with no toe.
+    - **An opening:** its kind and height, and the fronts they give.
+    - **A part or hardware item:** its values, read only.
+  - The properties that reach across cabinets, each with the cabinets it fits:
+    - **Toe height and setback:** cabinets with a toe.
+    - **Top drawer height:** cabinets whose top opening is a drawer with a fixed height.
+    - **Off floor:** cabinets off the floor.
+  - A property shows only while a selected cabinet fits it, along with how many it reaches. Values that differ show as Mixed. An edit reaches only the cabinets it fits, as one undo step (see the decision on changes across a job), and must be above zero, so it never empties its own section.
+  - The ribbon sums up the selection: which cabinet or how many, panel and hardware totals, and any warning. Its arrows step through cabinets one at a time. It opens upward over the 3D view into the selection's panels and hardware, and with nothing selected it lists the whole job.
+  - An empty kitchen shows the floor and wall with a prompt to pick a template, and the tree shows only Kitchen.
+- **Consequences:**
+  - Which properties reach across cabinets is a judgement kept by hand. Each new property decides whether it belongs on the kitchen, a run or only a cabinet.
+  - Picking several cabinets by hand builds on the same selection.
+  - Part edits arrive as an inspector for a part, on nodes the tree already has.
+  - Plan, elevation and split views can share the right panel.
+  - Undo and redo stay on the keyboard until buttons earn a place.
