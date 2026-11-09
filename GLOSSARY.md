@@ -18,6 +18,9 @@ A space within a job where things get built and installed: a kitchen, a bathroom
 **Cabinet**:
 Anything the shop designs as one unit and builds from parts: base, wall and tall cabinets, vanities, closet units, built-ins, storage boxes. Shops also say unit, box or piece.
 
+**Run**:
+A row of cabinets side by side along a wall. A kitchen usually has a base run on the floor and a wall run above it. Shops also say a bank or a line of cabinets.
+
 **Carcass**:
 The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different openings and inserts. Shops also say case or box.
 
