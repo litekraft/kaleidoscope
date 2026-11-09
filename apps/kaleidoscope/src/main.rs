@@ -33,6 +33,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
             .with_icon(Arc::new(decode(ICON_PNG)?)),
+        depth_buffer: job::prototype::view3d::DEPTH_BITS,
+        multisampling: job::prototype::view3d::SAMPLES,
         ..Default::default()
     };
     eframe::run_native(
@@ -40,6 +42,9 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
+            if let Some(render_state) = cc.wgpu_render_state.clone() {
+                job::prototype::view3d::RENDER_STATE.set(render_state).ok();
+            }
             Ok(Box::new(Kaleidoscope::new(&cc.egui_ctx, &logo)))
         }),
     )

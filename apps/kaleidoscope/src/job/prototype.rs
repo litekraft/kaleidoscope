@@ -27,6 +27,8 @@ use super::OpenJob;
 use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 
+pub mod view3d;
+
 // ---- The stubbed kitchen ----------------------------------------------------------------------
 
 const T: f32 = 0.75;
@@ -510,21 +512,6 @@ fn quad(p: &Painter, pts: [Pos2; 4], fill: Color32, stroke: Stroke) {
     p.add(Shape::convex_polygon(pts.to_vec(), fill, stroke));
 }
 
-fn inside(pts: &[Pos2; 4], q: Pos2) -> bool {
-    let mut sign = 0.0_f32;
-    for k in 0..4 {
-        let (a, b) = (pts[k], pts[(k + 1) % 4]);
-        let cross = (b - a).x * (q - a).y - (b - a).y * (q - a).x;
-        if sign * cross < 0.0 {
-            return false;
-        }
-        if cross != 0.0 {
-            sign = cross;
-        }
-    }
-    true
-}
-
 fn grey(ui: &Ui) -> Color32 {
     ui.visuals().widgets.inactive.weak_bg_fill
 }
@@ -860,161 +847,6 @@ fn read_only(ui: &mut Ui, salt: (&'static str, usize, usize), rows: &[(&str, Str
     ui.weak("Worked out from the cabinet. Change the cabinet to change this.");
 }
 
-/// `focus` picks one opening of the selected cabinet to fill, leaving the rest of its front plain.
-fn scene(ui: &mut Ui, cabs: &[Cab], selected: &[usize], focus: Option<usize>, prompt: &str) -> Hit {
-    const KX: f32 = 0.32;
-    const KY: f32 = 0.26;
-    const ZF: f32 = 40.0;
-    const M: f32 = 14.0;
-    const PAD: f32 = 28.0;
-
-    let rect = ui.available_rect_before_wrap();
-    let resp = ui.allocate_rect(rect, Sense::click());
-    let p = ui.painter_at(rect);
-    let v = ui.visuals().clone();
-    let (ink, muted) = (v.text_color(), v.weak_text_color());
-    let border = v.widgets.noninteractive.bg_stroke.color;
-    let (paper, chrome, shade) = (v.extreme_bg_color, v.panel_fill, grey(ui));
-    let (accent, accent_strong) = (v.selection.bg_fill, v.selection.stroke.color);
-
-    let pos = positions(cabs);
-    let one = cabs.len() == 1;
-    let len = if one { cabs[0].w } else { extent(cabs, &pos) };
-    let shortest_wall = if one { 0.0 } else { 96.0 };
-    let height = cabs
-        .iter()
-        .map(|c| c.off_floor + c.h)
-        .fold(shortest_wall, f32::max)
-        + 6.0;
-    let (min_x, max_x) = (-M, len + M + ZF * KX);
-    let max_y = height + ZF * KY;
-    let s = ((rect.width() - 2.0 * PAD) / (max_x - min_x))
-        .min((rect.height() - 2.0 * PAD) / max_y)
-        .min(7.0);
-    let o = pos2(
-        rect.center().x - s * (min_x + max_x) / 2.0,
-        rect.center().y + s * max_y / 2.0,
-    );
-    let at = |x: f32, y: f32, z: f32| {
-        let r = ZF - z;
-        pos2(o.x + (x + r * KX) * s, o.y - (y + r * KY) * s)
-    };
-
-    let line = Stroke::new(1.0, border);
-    quad(
-        &p,
-        [
-            at(-M, 0.0, 0.0),
-            at(len + M, 0.0, 0.0),
-            at(len + M, height, 0.0),
-            at(-M, height, 0.0),
-        ],
-        chrome,
-        line,
-    );
-    quad(
-        &p,
-        [
-            at(-M, 0.0, ZF),
-            at(len + M, 0.0, ZF),
-            at(len + M, 0.0, 0.0),
-            at(-M, 0.0, 0.0),
-        ],
-        shade,
-        line,
-    );
-
-    let mut order: Vec<usize> = (0..cabs.len()).collect();
-    order.sort_by(|a, b| pos[*a].total_cmp(&pos[*b]));
-    let mut faces = Vec::new();
-    for &i in &order {
-        let c = &cabs[i];
-        let (x, y, w, h, d) = (pos[i], c.off_floor, c.w, c.h, c.d);
-        let on = selected.contains(&i);
-        let stroke = if on {
-            Stroke::new(1.5, accent_strong)
-        } else {
-            Stroke::new(1.0, ink)
-        };
-        let top = [
-            at(x, y + h, d),
-            at(x + w, y + h, d),
-            at(x + w, y + h, 0.0),
-            at(x, y + h, 0.0),
-        ];
-        let side = [
-            at(x + w, y, d),
-            at(x + w, y, 0.0),
-            at(x + w, y + h, 0.0),
-            at(x + w, y + h, d),
-        ];
-        let front = [
-            at(x, y, d),
-            at(x + w, y, d),
-            at(x + w, y + h, d),
-            at(x, y + h, d),
-        ];
-        quad(&p, top, if on { accent } else { chrome }, stroke);
-        quad(&p, side, if on { accent } else { shade }, stroke);
-        let face = if on && focus.is_none() { accent } else { paper };
-        quad(&p, front, face, stroke);
-        paint_fronts(
-            &p,
-            c,
-            |cx, cy| at(x + cx, y + cy, d),
-            face,
-            stroke,
-            shade,
-            focus.filter(|_| on).map(|row| (row, accent)),
-        );
-        if !one {
-            p.text(
-                at(x + 1.0, y + h - 1.0, d),
-                Align2::LEFT_TOP,
-                (i + 1).to_string(),
-                FontId::monospace(11.0),
-                ink,
-            );
-        }
-        faces.push((i, front, top, side));
-    }
-
-    let at_point = |q: Pos2| {
-        faces
-            .iter()
-            .rev()
-            .find(|(_, a, b, c)| inside(a, q) || inside(b, q) || inside(c, q))
-            .map(|f| f.0)
-    };
-    if cabs.is_empty() {
-        p.text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            prompt,
-            FontId::proportional(18.0),
-            ink,
-        );
-    }
-    p.text(
-        rect.left_bottom() + vec2(12.0, -10.0),
-        Align2::LEFT_BOTTOM,
-        "Stand-in drawing for the 3D view",
-        FontId::proportional(11.0),
-        muted,
-    );
-
-    let mut hit = Hit::default();
-    if let Some(i) = resp.hover_pos().and_then(at_point) {
-        let text = format!("{}  {}", cabs[i].name, size_text(&cabs[i]));
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        resp.clone().on_hover_text(text);
-    }
-    if resp.clicked() {
-        hit.click = Some(resp.interact_pointer_pos().and_then(at_point));
-    }
-    hit
-}
-
 // ---- The selection ----------------------------------------------------------------------------
 
 /// What the tree has picked inside a cabinet.
@@ -1050,6 +882,7 @@ pub struct Prototype {
     /// The panels and hardware drawer, opened from the ribbon.
     drawer: bool,
     shots: Option<Shots>,
+    view: view3d::View3d,
 }
 
 fn is_wall(c: &Cab) -> bool {
@@ -1075,6 +908,7 @@ impl Default for Prototype {
                 step: 0,
                 frame: 0,
             }),
+            view: view3d::View3d::default(),
         }
     }
 }
@@ -1116,6 +950,7 @@ impl Prototype {
 
     fn delete(&mut self, i: usize) {
         self.cabs.remove(i);
+        self.view.removed(i);
         self.toggled_groups.clear();
         self.open_cabinets.clear();
         self.sel = Selection::Nothing;
@@ -1165,7 +1000,7 @@ impl Prototype {
     /// Captures each step with `PROTOTYPE_SHOTS`, leaving frames for fonts and layout to settle.
     fn drive_shots(&mut self, ui: &Ui) {
         const APPLY: u32 = 3;
-        const CAPTURE: u32 = 30;
+        const CAPTURE: u32 = 60;
         let Some(mut shots) = self.shots.take() else {
             return;
         };
@@ -1180,6 +1015,16 @@ impl Prototype {
             self.sel = s.sel;
             self.pending = None;
             self.drawer = s.drawer;
+            self.view.apply_variant(s.variant);
+            if let Some(pulls) = s.pulls {
+                self.view.pulls = pulls;
+            }
+            self.view.request = s.view;
+            ctx.set_theme(if s.dark {
+                egui::ThemePreference::Dark
+            } else {
+                egui::ThemePreference::Light
+            });
             self.toggled_groups.clear();
             self.open_cabinets = match s.sel {
                 Selection::Cabinet(i, _) => BTreeSet::from([i]),
@@ -1227,6 +1072,9 @@ struct Shots {
 #[derive(Clone, Copy)]
 enum Act {
     Click(f32, f32),
+    Drag(f32, f32, f32, f32),
+    Wheel(f32, f32, f32),
+    Scroll(f32, f32, f32, f32),
     SelectAll,
     Type(&'static str),
     Enter,
@@ -1239,6 +1087,10 @@ struct Step {
     sel: Selection,
     drawer: bool,
     script: &'static [Act],
+    variant: usize,
+    pulls: Option<bool>,
+    view: Option<view3d::View>,
+    dark: bool,
 }
 
 /// Events the capture script sends, one a frame, so each press lands on a settled layout.
@@ -1267,6 +1119,41 @@ fn events(script: &[Act]) -> Vec<egui::Event> {
             Act::Enter => out.extend(key(Key::Enter, Modifiers::NONE)),
             Act::Escape => out.extend(key(Key::Escape, Modifiers::NONE)),
             Act::Type(text) => out.push(egui::Event::Text(text.to_owned())),
+            Act::Drag(x0, y0, x1, y1) => {
+                let (from, to) = (pos2(x0, y0), pos2(x1, y1));
+                let button = |pos, pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                };
+                out.push(egui::Event::PointerMoved(from));
+                out.push(button(from, true));
+                for step in 1..=12 {
+                    out.push(egui::Event::PointerMoved(from.lerp(to, step as f32 / 12.0)));
+                }
+                out.push(button(to, false));
+            }
+            Act::Wheel(x, y, notches) => {
+                out.push(egui::Event::PointerMoved(pos2(x, y)));
+                out.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0.0, notches),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            Act::Scroll(x, y, dx, dy) => {
+                out.push(egui::Event::PointerMoved(pos2(x, y)));
+                out.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(dx, dy),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Trackpad,
+                    modifiers: Modifiers::NONE,
+                });
+            }
             Act::Click(x, y) => {
                 let pos = pos2(x, y);
                 out.push(egui::Event::PointerMoved(pos));
@@ -1292,165 +1179,205 @@ const BASE: Step = Step {
     sel: Selection::Nothing,
     drawer: false,
     script: &[],
+    variant: 0,
+    pulls: None,
+    view: None,
+    dark: false,
 };
 
-const STEPS: [Step; 26] = [
+const SHELF: Node = Node::Part(6);
+
+const STEPS: &[Step] = &[
     Step {
-        name: "nothing-selected",
+        name: "a-overview",
         ..BASE
     },
     Step {
-        name: "kitchen-selected",
+        name: "a-cabinet",
+        sel: Selection::Cabinet(1, Node::Cabinet),
+        ..BASE
+    },
+    Step {
+        name: "a-run",
+        sel: Selection::Run { wall: false },
+        ..BASE
+    },
+    Step {
+        name: "a-kitchen",
         sel: Selection::Kitchen,
         ..BASE
     },
     Step {
-        name: "base-run",
-        sel: Selection::Run { wall: false },
+        name: "a-opening",
+        sel: Selection::Cabinet(0, Node::Opening(1)),
         ..BASE
     },
     Step {
-        name: "wall-run",
-        sel: Selection::Run { wall: true },
+        name: "a-shelf",
+        sel: Selection::Cabinet(2, SHELF),
         ..BASE
     },
     Step {
-        name: "cabinet",
+        name: "a-pulls",
+        pulls: Some(true),
+        ..BASE
+    },
+    Step {
+        name: "a-front",
+        view: Some(view3d::View::Front),
+        ..BASE
+    },
+    Step {
+        name: "a-top",
+        view: Some(view3d::View::Top),
+        ..BASE
+    },
+    Step {
+        name: "a-right",
+        view: Some(view3d::View::Right),
+        ..BASE
+    },
+    Step {
+        name: "a-drag-orbit",
+        script: &[Act::Drag(800.0, 400.0, 620.0, 460.0)],
+        ..BASE
+    },
+    Step {
+        name: "a-wheel-zoom",
+        script: &[Act::Wheel(800.0, 400.0, 6.0)],
+        ..BASE
+    },
+    Step {
+        name: "a-click-picks",
+        script: &[Act::Click(800.0, 470.0)],
+        ..BASE
+    },
+    Step {
+        name: "a-add-stays",
+        script: &[Act::Click(62.0, 528.0)],
+        ..BASE
+    },
+    Step {
+        name: "a-scroll-zooms",
+        script: &[Act::Scroll(800.0, 400.0, 0.0, -80.0)],
+        ..BASE
+    },
+    Step {
+        name: "a-dark",
+        dark: true,
         sel: Selection::Cabinet(1, Node::Cabinet),
         ..BASE
     },
     Step {
-        name: "wall-cabinet",
-        sel: Selection::Cabinet(6, Node::Cabinet),
+        name: "b-overview",
+        variant: 1,
         ..BASE
     },
     Step {
-        name: "opening",
-        sel: Selection::Cabinet(0, Node::Opening(0)),
-        ..BASE
-    },
-    Step {
-        name: "part",
-        sel: Selection::Cabinet(1, Node::Part(0)),
-        ..BASE
-    },
-    Step {
-        name: "cabinet-lists",
+        name: "b-cabinet",
+        variant: 1,
         sel: Selection::Cabinet(1, Node::Cabinet),
-        drawer: true,
         ..BASE
     },
     Step {
-        name: "run-lists",
+        name: "b-run",
+        variant: 1,
         sel: Selection::Run { wall: false },
-        drawer: true,
         ..BASE
     },
     Step {
-        name: "empty-kitchen",
+        name: "b-kitchen",
+        variant: 1,
+        sel: Selection::Kitchen,
+        ..BASE
+    },
+    Step {
+        name: "b-opening",
+        variant: 1,
+        sel: Selection::Cabinet(0, Node::Opening(1)),
+        ..BASE
+    },
+    Step {
+        name: "b-no-pulls",
+        variant: 1,
+        pulls: Some(false),
+        ..BASE
+    },
+    Step {
+        name: "b-add-reframes",
+        variant: 1,
+        script: &[Act::Click(62.0, 528.0)],
+        ..BASE
+    },
+    Step {
+        name: "b-drag-clamps",
+        variant: 1,
+        script: &[Act::Drag(800.0, 400.0, 100.0, 700.0)],
+        ..BASE
+    },
+    Step {
+        name: "b-scroll-pans",
+        variant: 1,
+        script: &[Act::Scroll(800.0, 400.0, 120.0, 0.0)],
+        ..BASE
+    },
+    Step {
+        name: "b-dark",
+        variant: 1,
+        dark: true,
+        ..BASE
+    },
+    Step {
+        name: "c-overview",
+        variant: 2,
+        ..BASE
+    },
+    Step {
+        name: "c-cabinet",
+        variant: 2,
+        sel: Selection::Cabinet(1, Node::Cabinet),
+        ..BASE
+    },
+    Step {
+        name: "c-run",
+        variant: 2,
+        sel: Selection::Run { wall: false },
+        ..BASE
+    },
+    Step {
+        name: "c-kitchen",
+        variant: 2,
+        sel: Selection::Kitchen,
+        ..BASE
+    },
+    Step {
+        name: "c-opening",
+        variant: 2,
+        sel: Selection::Cabinet(0, Node::Opening(1)),
+        ..BASE
+    },
+    Step {
+        name: "c-shelf",
+        variant: 2,
+        sel: Selection::Cabinet(2, SHELF),
+        ..BASE
+    },
+    Step {
+        name: "c-scroll-orbits",
+        variant: 2,
+        script: &[Act::Scroll(800.0, 400.0, -120.0, 40.0)],
+        ..BASE
+    },
+    Step {
+        name: "c-dark",
+        variant: 2,
+        dark: true,
+        sel: Selection::Cabinet(1, Node::Cabinet),
+        ..BASE
+    },
+    Step {
+        name: "empty",
         kitchen: empty_kitchen,
-        ..BASE
-    },
-    Step {
-        name: "t-kitchen-row-selects-all",
-        script: &[Act::Click(59.0, 100.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-base-run-row",
-        script: &[Act::Click(77.0, 122.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-wall-run-row",
-        script: &[Act::Click(75.0, 254.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-cabinet-row",
-        script: &[Act::Click(109.0, 188.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-arrow-opens-without-selecting",
-        script: &[Act::Click(54.0, 144.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-3d-selects-cabinet-3",
-        script: &[Act::Click(826.0, 576.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-empty-space-clears",
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        script: &[Act::Click(397.0, 192.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-escape-clears",
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        script: &[Act::Escape],
-        ..BASE
-    },
-    Step {
-        name: "t-ribbon-next",
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        script: &[Act::Click(110.0, 780.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-ribbon-opens-lists",
-        script: &[Act::Click(1191.0, 780.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-tile-adds-keeps-nothing-selected",
-        script: &[Act::Click(267.0, 704.0)],
-        ..BASE
-    },
-    Step {
-        name: "t-base-run-toe-5",
-        sel: Selection::Run { wall: false },
-        script: &[
-            Act::Click(122.0, 518.0),
-            Act::SelectAll,
-            Act::Type("5"),
-            Act::Enter,
-        ],
-        ..BASE
-    },
-    Step {
-        name: "t-kitchen-top-drawer-7",
-        sel: Selection::Kitchen,
-        script: &[
-            Act::Click(184.0, 610.0),
-            Act::SelectAll,
-            Act::Type("7"),
-            Act::Enter,
-        ],
-        ..BASE
-    },
-    Step {
-        name: "t-kitchen-off-floor-60",
-        sel: Selection::Kitchen,
-        script: &[
-            Act::Click(123.0, 674.0),
-            Act::SelectAll,
-            Act::Type("60"),
-            Act::Enter,
-        ],
-        ..BASE
-    },
-    Step {
-        name: "t-width-commits-on-tree-click",
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        script: &[
-            Act::Click(64.0, 511.0),
-            Act::SelectAll,
-            Act::Type("40"),
-            Act::Click(109.0, 276.0),
-        ],
         ..BASE
     },
 ];
@@ -2185,12 +2112,9 @@ impl OpenJob {
         }
         let frame = paper(ui);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            let focus = match p.sel {
-                Selection::Cabinet(_, Node::Opening(j)) => Some(j),
-                _ => None,
-            };
             let prompt = "Pick a template to add your first cabinet";
-            let hit = scene(ui, &p.cabs, &p.scope(), focus, prompt);
+            let scope = p.scope();
+            let hit = p.view.ui(ui, &p.cabs, &scope, p.sel, prompt);
             p.pick(&hit);
         });
         self.proto.apply_pending();
