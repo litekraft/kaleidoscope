@@ -1,5 +1,7 @@
 //! One open job, edited through its session's commands and saved after every change.
 
+pub mod prototype;
+
 use std::collections::BTreeMap;
 
 use eframe::egui::text_selection::CCursorRange;
@@ -35,6 +37,7 @@ pub struct OpenJob {
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
     error: Option<String>,
+    proto: prototype::Prototype,
 }
 
 impl OpenJob {
@@ -53,6 +56,7 @@ impl OpenJob {
             saved_cabinets: cabinets,
             rename: false,
             error: None,
+            proto: prototype::Prototype::default(),
         })
     }
 
@@ -70,6 +74,9 @@ impl OpenJob {
 
     /// `false` once the user goes back to the job list.
     pub fn ui(&mut self, ui: &mut Ui, store: &mut Store, logo: &TextureHandle) -> bool {
+        if cfg!(debug_assertions) {
+            return self.prototype_ui(ui, store);
+        }
         let mut open = true;
         shell::side_panel(ui, "job_fields", |ui| {
             if ui

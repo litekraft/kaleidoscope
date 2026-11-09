@@ -49,6 +49,27 @@ impl Jobs {
         }
     }
 
+    /// PROTOTYPE: debug builds open straight into a sample job in memory, away from the real database.
+    pub fn open_prototype(&mut self) {
+        let opened = Store::open(std::path::Path::new(":memory:"))
+            .map_err(|e| e.to_string())
+            .and_then(|mut store| {
+                let id = uuid::Uuid::now_v7();
+                store
+                    .create_job(id, "Henderson kitchen", now_ms())
+                    .map_err(|e| e.to_string())?;
+                let job = OpenJob::open(&mut store, id)?;
+                Ok((store, job))
+            });
+        match opened {
+            Ok((store, job)) => {
+                self.store = Some(store);
+                self.open = Some(job);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle) {
         if let (Some(job), Some(store)) = (&mut self.open, &mut self.store) {
             if !job.ui(ui, store, logo) {

@@ -66,6 +66,10 @@ impl Kaleidoscope {
 }
 
 impl eframe::App for Kaleidoscope {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        job::prototype::feed_scripted(raw_input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         shell::top_bar(ui, &mut self.view);
         match self.view {
@@ -76,7 +80,11 @@ impl eframe::App for Kaleidoscope {
         // Fonts and the job database load after the first frame, so the window opens without waiting on them.
         if !self.started {
             theme::load_fonts(ui.ctx());
-            self.jobs.open(store::default_path());
+            if cfg!(debug_assertions) {
+                self.jobs.open_prototype();
+            } else {
+                self.jobs.open(store::default_path());
+            }
             ui.ctx().request_repaint();
             self.started = true;
         }
