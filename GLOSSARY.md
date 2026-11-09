@@ -40,7 +40,7 @@ A narrow strip tying a carcass's sides together across the top, used instead of 
 The recess at the bottom of a cabinet where feet go, and the board that closes it. Shops also say toe space, kick or plinth.
 
 **Library**:
-The ready-made catalog shops pick from: materials, endmills, hinges, slides, cabinet types and machine profiles. Kaleidoscope ships it; shop-made entries come later. Shops also say catalog or database.
+The ready-made catalog shops pick from: materials, endmills, hinges, slides, shelf pins, pulls, cabinet types and machine profiles. Kaleidoscope ships it; shop-made entries come later. Shops also say catalog or database.
 
 **Machine**:
 A CNC router that cuts the parts. Most shops have one, some have several. Each is set up from a machine profile in the Library or by answering a few setup questions. Shops also say the CNC or the router.

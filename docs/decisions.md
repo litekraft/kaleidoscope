@@ -279,3 +279,30 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
   - Insert entities arrive by migration with the second kind of insert.
   - A shelf can land behind a drawer on paper. Shelves sit on pins, so the shop sets them at the bench.
+
+## 2026-11-08: What hardware an MVP cabinet lists
+- **Context:** The hardware list tells a shop what to order for each cabinet and the whole job. The Library will grow to cover the hardware shops buy, and it starts with one popular product of each kind. The MVP has no machining, so hardware changes no part.
+- **Decision:**
+  - The Library ships one product of each kind, and every cabinet uses it with nothing to choose: a 110° full-overlay concealed hinge on a 0 mm plate, an undermount slide for 5/8" drawer box sides, a 5 mm shelf pin and a stainless bar pull.
+  - Each kind is a typed Library entry named for the real product:
+    - **Hinge** (`hinges/`): name, plate name and door height bands.
+    - **Slide** (`slides/`): name, locking device name, lengths, depth clearance, and box width and height deductions.
+    - **Shelf pin** (`shelf-pins/`): name and pins per shelf.
+    - **Pull** (`pulls/`): name and hole spacings.
+  - A drawer box has no entry. Its size comes from its opening and the slide entry.
+  - The list, in the terms of how the MVP cabinet is built:
+    - **Hinge and plate:** each door counts on its own, by height: 2 up to 36", 3 up to 64", 4 up to 87", 5 up to 98". One plate per hinge.
+    - **Slide pair and locking device pair:** one of each per drawer. The slide is the longest of 9", 12", 15", 18" or 21" where `L + 3/4" ≤ Di`.
+    - **Drawer box:** one bought-in box per drawer. Width is `Wi − 13/32"`, length is the slide's, and height is the drawer's opening minus 21 mm, rounded down to a 1/2" step.
+    - **Shelf pin:** four per shelf.
+    - **Pull:** one per door and one per drawer. Doors take 128 mm hole spacing. A drawer takes the longest spacing no more than a third of its front's width, and never less than the smallest spacing.
+  - A drawer's opening is the interior height behind its front, from the top of the bottom (`K + T`) to the underside of the stretcher or top (`H − T`), split at the middle of each gap between fronts.
+  - A slide or box that does not fit stays off the list and the cabinet shows a warning, as parts do. A door over 98" lists 5 hinges and shows the warning.
+  - Legs and screws stay off the list.
+  - Base, 3 drawers lists 3 pairs of 21" slides, 3 pairs of locking devices, 3 boxes 16 3/32" wide and 21" long at 4 1/2", 11" and 10 1/2" tall, and 3 pulls at 128 mm. Base, 1 door lists 2 hinges, 2 plates, 4 shelf pins and 1 pull at 128 mm.
+- **Consequences:**
+  - The list reads the Library live (see the Library decision), so a new app version can change a saved job's hardware.
+  - A second product of a kind brings a reference in the cabinet spec, written into saved specs by a migration.
+  - Door height alone sets the hinge count, since a plywood door up to 24" wide and 36" tall stays under the 15 lb band. Wider doors and heavier materials bring weight into the count.
+  - Knobs, other drill patterns and pull offsets arrive with the handle editor and its drilling.
+  - Part numbers for each length and finish join the entries when ordering or pricing needs them.
