@@ -275,7 +275,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - A cabinet keeps its ID through every front edit, and so its place in the run. Swapping it to another template can keep both.
   - The opening table references cabinets, so saves that write only what changed come first (see the SQLite decision).
-  - Hinge side arrives with hinge boring. Until then it would change no part, no hardware count and nothing on a closed door in 3D.
+  - Hinge side arrives with hinge boring. Until then it would change no part and no hardware count, and a single door's pull stays at its right edge in 3D.
   - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
   - Insert entities arrive by migration with the second kind of insert.
   - A shelf can land behind a drawer on paper. Shelves sit on pins, so the shop sets them at the bench.
@@ -332,3 +332,30 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Part edits arrive as an inspector for a part, on nodes the tree already has.
   - Plan, elevation and split views can share the right panel.
   - Undo and redo stay on the keyboard until buttons earn a place.
+
+## 2026-11-08: How the MVP 3D view looks and moves
+- **Context:** The 3D view is where a shop watches a kitchen take shape and shows it to the customer. Every MVP part is a rectangular piece of 3/4" plywood, so the view can draw the real parts as boxes with nothing to model or texture.
+- **Decision:**
+  - The view draws each part as a box at its real size and place, from how the MVP cabinet is built. A notched side is two boxes.
+  - Carcass parts are birch and fronts are painted warm white, on every cabinet. Fronts and pulls darken a little in the dark theme. The floor and wall are plain warm tones that follow the theme.
+  - Shading is soft, from fixed lights that stay put as the camera moves. A soft shadow lies on the floor under each group of cabinets standing side by side, and on the wall under each group of wall cabinets.
+  - Each box has edge lines one physical pixel wide, in a darker shade of its own colour.
+  - Pulls are drawn as a bar on two posts, running 3/4" past each hole and standing 1 1/4" off the front. A fixed rule places them:
+    - **Door:** upright, 1 1/2" in from the right edge of a single door and from the meeting edges of a pair. Its middle is 6" below the top of the door on base and vanity cabinets, 6" above the bottom on wall cabinets, and 36" off the floor on cabinets taller than 60".
+    - **Drawer:** level, centred on its front.
+  - A selection takes the accent colour: strongly on its fronts, lightly on its carcass, with every part's edges in the strong accent. A cabinet, a run and the Kitchen all look this way.
+  - A selected opening takes nearly the full accent on its fronts while the rest of its cabinet keeps the light tint. A selected part does the same, and a part inside the box turns its cabinet's fronts and pulls see-through so it shows.
+  - Hovering a cabinet outlines it in the strong accent and shows its name and size.
+  - The view is in perspective through a 30° lens. It opens 28° to the right of straight on and 16° up, with the floor and wall in frame.
+  - Drag orbits around the middle of the view, up to 85° to either side and from level to 75° up, so the wall stays behind the cabinets and the floor below them.
+  - Right-drag, middle-drag, Shift-drag and two-finger scroll pan. The mouse wheel and pinch zoom on the middle of the view, with no zoom buttons.
+  - Reset view, at the top right of the view, and the Home key return to the opening view. `F` frames the selection, and double-clicking a cabinet frames it.
+  - The camera keeps the floor and wall in frame as the kitchen grows or shrinks, easing over about a third of a second. Dragging, panning or zooming hands the camera to the shop until Reset view. Selecting never moves it.
+  - Cabinets glide to a new size and place over about a quarter of a second, taking the rest of their run with them. A new cabinet opens out from its left edge. Only the picture glides: the model holds the new value at once, and adding or removing a front shows at once.
+  - The view draws in egui's own render pass through a paint callback, with a 32-bit depth buffer and 4× MSAA. Parts are instanced boxes, and a click picks with a ray against each cabinet's box.
+- **Consequences:**
+  - Birch and warm white stand for every cabinet until materials and finishes arrive, which bring each cabinet its own colours.
+  - A pull's place is only for the picture and changes no part. Stored offsets replace the rule with the handle editor and its drilling (see what hardware an MVP cabinet lists).
+  - Hinge side moves a single door's pull when it arrives (see what a shop sets on an MVP cabinet).
+  - The orbit limits suit one straight wall. Islands and L- and U-shaped layouts bring views from every side.
+  - 4× MSAA covers the whole window on every screen, at about 32 bytes per physical pixel. An offscreen texture keeps it to the 3D view if that proves too much for a shop's machine.
