@@ -10,7 +10,7 @@ A crate may only depend on crates in lower layers. Enforced by `cargo xtask laye
 | L0 | `kaleidoscope-core` | Units, 2D geometry primitives, IDs, errors |
 | L1 | `kaleidoscope-doc` | Document store: entities with stable IDs, invertible operations |
 | L1 | `kaleidoscope-dxf`, `kaleidoscope-gcode` | Open-standard formats, built from the public specs; may depend only on `core` |
-| L1 | `kaleidoscope-library` | Library types and their validation: materials, endmills, hinges, slides, cabinet types, machine profiles. Data lives in `library/` |
+| L1 | `kaleidoscope-library` | Library types and their validation: materials, endmills, hinges, slides, shelf pins, pulls, cabinet types, machine profiles. Data lives in `library/` |
 | L2 | `kaleidoscope-model` | Box nomenclature, rooms, parametric cabinets, turned into parts and operations |
 | L2 | `kaleidoscope-interop` | Import/export adapters for other tools' formats |
 | L3 | `kaleidoscope-nest` | Rectangular, then true-shape nesting; remnants |

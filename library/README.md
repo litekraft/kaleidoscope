@@ -9,7 +9,7 @@ library/
   materials/mdf-18mm.webp
   endmills/compression-10mm.toml
   hinges/clip-top-110.toml
-  slides/undermount-500.toml
+  slides/undermount.toml
   cabinets/base-1-door.toml
   machines/<profile>.toml
   originals/materials/mdf-18mm.jpg
