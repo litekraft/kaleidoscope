@@ -34,7 +34,7 @@ Something fitted inside a carcass, behind its fronts, such as shelves or roll-ou
 A Library entry describing one kind of cabinet with its default sizes, construction, openings and inserts. A cabinet keeps a reference to its template and carries its own full copy of everything it took from it. Shops also say cabinet type, standard or spec.
 
 **Part**:
-One physical piece cut from sheet or solid stock, with its material, size, edge banding and machining. Sides, tops, backs, shelves and fronts are all parts.
+One physical piece cut from sheet or solid stock, with its material, size, edge banding and machining. Sides, tops, backs, shelves and fronts are all parts. Shops also say panel.
 
 **Stretcher**:
 A narrow strip tying a carcass's sides together across the top, used instead of a full top where a countertop covers the cabinet. Shops also say rail or nailer.
