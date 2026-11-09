@@ -1,26 +1,20 @@
 //! PROTOTYPE, throwaway. A real wgpu 3D view in the job view, built to settle how it looks and moves.
-//!
-//! Each variant is a preset of look, camera and edit behaviour. ←/→ or the floating bar switches variants, and Mix swaps any one axis.
-//! `PROTOTYPE_3D=A|B|C` picks the variant at launch.
 
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Layout,
-    Modifiers, Order, PointerButton, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2,
-    vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Layout, Modifiers,
+    PointerButton, Pos2, Rect, Sense, Ui, UiBuilder, vec2,
 };
 use eframe::egui_wgpu;
 use eframe::wgpu;
 use eframe::wgpu::util::DeviceExt as _;
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 
 use super::{
     Cab, Front, Hit, MM, Node, Selection, T, Top, extent, fronts, parts, positions, size_text,
-    warning,
 };
-use crate::theme;
 
 pub const DEPTH_BITS: u8 = 32;
 pub const SAMPLES: u16 = 4;
@@ -29,111 +23,23 @@ pub const SAMPLES: u16 = 4;
 pub static RENDER_STATE: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
 
 const FOV: f32 = 30.0 * PI / 180.0;
-const LONG_LENS: f32 = 2.0 * PI / 180.0;
+const HOME_YAW: f32 = 28.0 * PI / 180.0;
+const HOME_PITCH: f32 = 16.0 * PI / 180.0;
+const MAX_YAW: f32 = 85.0 * PI / 180.0;
+const MAX_PITCH: f32 = 75.0 * PI / 180.0;
 const ROOM_MARGIN: f32 = 14.0;
 const FLOOR_DEPTH: f32 = 48.0;
-const INSTANCE_FLOATS: usize = 15;
-
-// ---- The axes the prototype compares ----------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Look {
-    Drawing,
-    Plywood,
-    Focus,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Scheme {
-    Cad,
-    Turntable,
-    Trackpad,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Follow {
-    Stay,
-    Kitchen,
-    Selection,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Edits {
-    Snap,
-    Glide,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum View {
-    Home,
-    Front,
-    Top,
-    Left,
-    Right,
-}
-
-struct Variant {
-    key: &'static str,
-    name: &'static str,
-    blurb: &'static str,
-    look: Look,
-    camera: Scheme,
-    follow: Follow,
-    edits: Edits,
-    pulls: bool,
-    numbers: bool,
-    line: f32,
-}
-
-const VARIANTS: [Variant; 3] = [
-    Variant {
-        key: "A",
-        name: "Shop drawing",
-        blurb: "Ink on paper. Orbits what's under the cursor. Preset views. The camera stays put.",
-        look: Look::Drawing,
-        camera: Scheme::Cad,
-        follow: Follow::Stay,
-        edits: Edits::Snap,
-        pulls: false,
-        numbers: true,
-        line: 1.0,
-    },
-    Variant {
-        key: "B",
-        name: "Plywood model",
-        blurb: "Birch boxes and painted fronts. Turntable that can't go behind the wall. Keeps the kitchen framed.",
-        look: Look::Plywood,
-        camera: Scheme::Turntable,
-        follow: Follow::Kitchen,
-        edits: Edits::Glide,
-        pulls: true,
-        numbers: false,
-        line: 0.5,
-    },
-    Variant {
-        key: "C",
-        name: "Focus",
-        blurb: "Selecting isolates. The camera goes to it and the fronts turn to glass.",
-        look: Look::Focus,
-        camera: Scheme::Trackpad,
-        follow: Follow::Selection,
-        edits: Edits::Glide,
-        pulls: false,
-        numbers: false,
-        line: 0.75,
-    },
-];
+const INSTANCE_FLOATS: usize = 14;
 
 // ---- The camera ------------------------------------------------------------------------------
 
-/// `size` is the height of world visible at the target. The lens can then change without the picture changing size.
+/// `size` is the height of world visible at the target.
 #[derive(Clone, Copy, Debug)]
 struct Cam {
     target: Vec3,
     yaw: f32,
     pitch: f32,
     size: f32,
-    fov: f32,
 }
 
 impl Cam {
@@ -152,7 +58,7 @@ impl Cam {
     }
 
     fn dist(&self) -> f32 {
-        self.size / (2.0 * (self.fov * 0.5).tan())
+        self.size / (2.0 * (FOV * 0.5).tan())
     }
 
     fn eye(&self) -> Vec3 {
@@ -160,23 +66,16 @@ impl Cam {
     }
 
     fn view_proj(&self, aspect: f32, near: f32, far: f32) -> Mat4 {
-        glam::camera::rh::proj::directx::perspective(self.fov, aspect, near, far)
+        glam::camera::rh::proj::directx::perspective(FOV, aspect, near, far)
             * glam::camera::rh::view::look_at_mat4(self.eye(), self.target, Vec3::Y)
     }
 
     fn lerp(a: &Cam, b: &Cam, t: f32) -> Cam {
-        let mut dyaw = (b.yaw - a.yaw) % (2.0 * PI);
-        if dyaw > PI {
-            dyaw -= 2.0 * PI;
-        } else if dyaw < -PI {
-            dyaw += 2.0 * PI;
-        }
         Cam {
             target: a.target.lerp(b.target, t),
-            yaw: a.yaw + dyaw * t,
+            yaw: a.yaw + (b.yaw - a.yaw) * t,
             pitch: a.pitch + (b.pitch - a.pitch) * t,
             size: (a.size.ln() + (b.size.ln() - a.size.ln()) * t).exp(),
-            fov: a.fov + (b.fov - a.fov) * t,
         }
     }
 }
@@ -206,7 +105,7 @@ fn fit(cam: Cam, bounds: Bounds, aspect: f32, pad: f32) -> Cam {
         let c = c - centre;
         (c.dot(cam.right()), c.dot(cam.up()), c.dot(cam.back()))
     });
-    let half_tan = (cam.fov * 0.5).tan();
+    let half_tan = (FOV * 0.5).tan();
     let mut size = (bounds.1 - bounds.0).length().max(1.0) * 2.0;
     for _ in 0..12 {
         let d = size / (2.0 * half_tan);
@@ -307,35 +206,62 @@ const CLEAR: Rgba = [0.0, 0.0, 0.0, 0.0];
 
 struct Pal {
     dark: bool,
-    ink: Rgba,
-    paper: Rgba,
-    ground: Rgba,
-    panel: Rgba,
-    shade: Rgba,
-    border: Rgba,
-    muted: Rgba,
     accent: Rgba,
     strong: Rgba,
-    weak: Rgba,
 }
 
 impl Pal {
     fn of(ui: &Ui) -> Self {
-        let v = ui.visuals();
-        let drawing = theme::drawing(ui);
         Self {
-            dark: v.dark_mode,
-            ink: rgba(drawing.ink),
-            paper: rgba(v.extreme_bg_color),
-            ground: rgba(v.extreme_bg_color),
-            panel: rgba(v.panel_fill),
-            shade: rgba(v.widgets.inactive.weak_bg_fill),
-            border: rgba(v.widgets.noninteractive.bg_stroke.color),
-            muted: rgba(v.weak_text_color()),
-            accent: rgba(drawing.accent),
-            strong: rgba(v.selection.stroke.color),
-            weak: rgba(v.selection.bg_fill),
+            dark: ui.visuals().dark_mode,
+            accent: rgba(crate::theme::drawing(ui).accent),
+            strong: rgba(ui.visuals().selection.stroke.color),
         }
+    }
+
+    fn background(&self) -> Rgba {
+        hex(if self.dark { 0x1d1b19 } else { 0xf4f1ec })
+    }
+
+    fn wall(&self) -> Rgba {
+        hex(if self.dark { 0x2b2825 } else { 0xebe6dd })
+    }
+
+    fn floor(&self) -> Rgba {
+        hex(if self.dark { 0x24211e } else { 0xc9bdac })
+    }
+
+    fn base(&self, piece: Piece) -> Rgba {
+        match (piece, self.dark) {
+            (Piece::Pull, true) => hex(0x8f959b),
+            (Piece::Pull, false) => hex(0x9aa1a8),
+            (Piece::Front(..), true) => hex(0xc9c4b6),
+            (Piece::Front(..), false) => hex(0xf2eee4),
+            (Piece::Carcass(_), _) => hex(0xdcc39a),
+        }
+    }
+
+    fn paint(&self, piece: Piece, m: &Mark) -> (Rgba, Rgba) {
+        let is_front = matches!(piece, Piece::Front(..));
+        let is_pull = matches!(piece, Piece::Pull);
+        let focused = m.focused(piece);
+        let amount = match (focused, m.selected, m.narrowed(), is_front) {
+            (true, ..) => 0.95,
+            (_, true, false, true) => 0.6,
+            (_, true, ..) => 0.3,
+            _ => 0.0,
+        };
+        let mut face = mix(self.base(piece), self.accent, amount);
+        let mut edge = if m.selected || m.hover {
+            self.strong
+        } else {
+            with_alpha(mix(face, BLACK, 0.5), 0.8)
+        };
+        if m.see_inside() && (is_front || is_pull) && !focused {
+            face = with_alpha(face, 0.14);
+            edge = with_alpha(edge, 0.5);
+        }
+        (face, edge)
     }
 }
 
@@ -348,11 +274,7 @@ enum Piece {
 
 struct Mark<'a> {
     selected: bool,
-    /// The selection is this one cabinet.
-    lone: bool,
     hover: bool,
-    /// Something else is selected.
-    dim: bool,
     row: Option<usize>,
     part: Option<&'a str>,
 }
@@ -377,113 +299,6 @@ impl Mark<'_> {
     }
 }
 
-impl Look {
-    fn shade(self) -> f32 {
-        match self {
-            Look::Drawing => 0.3,
-            Look::Plywood => 1.0,
-            Look::Focus => 0.75,
-        }
-    }
-
-    fn background(self, pal: &Pal) -> Rgba {
-        match self {
-            Look::Plywood if !pal.dark => hex(0xf4f1ec),
-            Look::Plywood => hex(0x1d1b19),
-            _ => pal.ground,
-        }
-    }
-
-    /// Wall face, floor face, the room's edge and how strong the floor's 12" grid is.
-    fn room(self, pal: &Pal) -> (Rgba, Rgba, Rgba, f32) {
-        match self {
-            Look::Drawing => (pal.panel, pal.shade, pal.border, 1.0),
-            Look::Plywood if !pal.dark => (hex(0xebe6dd), hex(0xc9bdac), CLEAR, 0.0),
-            Look::Plywood => (hex(0x2b2825), hex(0x24211e), CLEAR, 0.0),
-            Look::Focus => (pal.panel, pal.panel, CLEAR, 0.0),
-        }
-    }
-
-    fn paint(self, pal: &Pal, piece: Piece, m: &Mark) -> (Rgba, Rgba) {
-        let is_front = matches!(piece, Piece::Front(..));
-        let is_pull = matches!(piece, Piece::Pull);
-        let focused = m.focused(piece);
-        let (mut face, mut edge) = match self {
-            Look::Drawing => {
-                let face = if focused || (m.selected && !m.narrowed()) {
-                    pal.accent
-                } else if m.selected {
-                    pal.weak
-                } else {
-                    pal.paper
-                };
-                (face, if m.selected { pal.strong } else { pal.ink })
-            }
-            Look::Plywood => {
-                let base = if is_pull {
-                    if pal.dark {
-                        hex(0x8f959b)
-                    } else {
-                        hex(0x9aa1a8)
-                    }
-                } else if is_front {
-                    if pal.dark {
-                        hex(0xc9c4b6)
-                    } else {
-                        hex(0xf2eee4)
-                    }
-                } else {
-                    hex(0xdcc39a)
-                };
-                let amount = match (focused, m.selected, m.narrowed(), is_front) {
-                    (true, ..) => 0.95,
-                    (_, true, false, true) => 0.6,
-                    (_, true, ..) => 0.3,
-                    _ => 0.0,
-                };
-                let face = mix(base, pal.accent, amount);
-                let edge = if m.selected {
-                    pal.strong
-                } else {
-                    with_alpha(mix(face, BLACK, 0.5), 0.8)
-                };
-                (face, edge)
-            }
-            Look::Focus => {
-                let clay = if pal.dark {
-                    hex(0x4a4a4c)
-                } else {
-                    hex(0xe2e1dd)
-                };
-                if m.dim {
-                    (
-                        mix(pal.ground, clay, 0.45),
-                        mix(pal.ground, pal.border, 0.7),
-                    )
-                } else if focused {
-                    (pal.accent, pal.strong)
-                } else if m.selected && m.lone && (is_front || is_pull) {
-                    (with_alpha(pal.accent, 0.16), pal.strong)
-                } else if m.selected && is_front {
-                    (mix(clay, pal.accent, 0.75), pal.strong)
-                } else if m.selected {
-                    (clay, pal.ink)
-                } else {
-                    (clay, pal.muted)
-                }
-            }
-        };
-        if m.see_inside() && (is_front || is_pull) && !focused {
-            face = with_alpha(face, 0.14);
-            edge = with_alpha(edge, 0.5);
-        }
-        if m.hover && !m.selected {
-            edge = pal.strong;
-        }
-        (face, edge)
-    }
-}
-
 // ---- Turning the stub cabinets into boxes -----------------------------------------------------
 
 struct Inst {
@@ -491,7 +306,6 @@ struct Inst {
     size: Vec3,
     face: Rgba,
     edge: Rgba,
-    grid: f32,
     /// Lies flat on the room, drawn before anything else that blends.
     shadow: bool,
 }
@@ -507,7 +321,7 @@ fn pull_spacing(f: &Front) -> f32 {
         * MM
 }
 
-fn cabinet(out: &mut Vec<Inst>, c: &Cab, x: f32, look: Look, pal: &Pal, m: &Mark, pulls: bool) {
+fn cabinet(out: &mut Vec<Inst>, c: &Cab, x: f32, pal: &Pal, m: &Mark) {
     let origin = Vec3::new(x, c.off_floor, 0.0);
     let (w, h, d, k, s) = (c.w, c.h, c.d, c.toe_h, c.toe_s);
     let mut add = |min: [f32; 3], max: [f32; 3], piece: Piece| {
@@ -515,13 +329,12 @@ fn cabinet(out: &mut Vec<Inst>, c: &Cab, x: f32, look: Look, pal: &Pal, m: &Mark
         if (max - min).min_element() <= 0.001 {
             return;
         }
-        let (face, edge) = look.paint(pal, piece, m);
+        let (face, edge) = pal.paint(piece, m);
         out.push(Inst {
             min: origin + min,
             size: max - min,
             face,
             edge,
-            grid: 0.0,
             shadow: false,
         });
     };
@@ -573,9 +386,6 @@ fn cabinet(out: &mut Vec<Inst>, c: &Cab, x: f32, look: Look, pal: &Pal, m: &Mark
             [f.x + f.w, f.y + f.h, face_z],
             Piece::Front(f.row, name),
         );
-        if !pulls {
-            continue;
-        }
         let half = pull_spacing(&f) / 2.0;
         let (px, py) = if f.door {
             let px = if f.side > 0.0 {
@@ -673,7 +483,6 @@ fn contact_shadows(out: &mut Vec<Inst>, shown: &[Cab], anim: &[[f32; 6]], dark: 
                     size,
                     face: colour,
                     edge: CLEAR,
-                    grid: 0.0,
                     shadow: true,
                 });
             }
@@ -787,7 +596,7 @@ impl Gpu {
             }],
         });
 
-        let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32x3, 4 => Float32x4, 5 => Float32x4, 6 => Float32];
+        let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32x3, 4 => Float32x4, 5 => Float32x4];
         let instance_layout = wgpu::VertexBufferLayout {
             array_stride: (INSTANCE_FLOATS * 4) as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -997,106 +806,49 @@ enum GpuState {
 }
 
 pub struct View3d {
-    variant: usize,
-    look: Look,
-    camera: Scheme,
-    follow: Follow,
-    edits: Edits,
-    pub pulls: bool,
-    numbers: bool,
-    /// Edge width in points.
-    line: f32,
-    mix: bool,
     cam: Cam,
     tween: Option<Tween>,
-    fov_goal: f32,
     framed: bool,
-    /// The camera follows on its own until the user moves it.
+    /// The camera keeps the kitchen in frame until the user moves it.
     auto: bool,
-    pivot: Option<Vec3>,
     last_goal: Option<[i32; 6]>,
-    last_scope: Vec<usize>,
     anim: Vec<[f32; 6]>,
     room: [f32; 2],
     gpu: GpuState,
-    pub request: Option<View>,
     action: String,
 }
 
 impl Default for View3d {
     fn default() -> Self {
-        let variant = match std::env::var("PROTOTYPE_3D").as_deref() {
-            Ok("B") => 1,
-            Ok("C") => 2,
-            _ => 0,
-        };
-        let mut view = Self {
-            variant,
-            look: Look::Drawing,
-            camera: Scheme::Cad,
-            follow: Follow::Stay,
-            edits: Edits::Snap,
-            pulls: false,
-            numbers: true,
-            line: 1.0,
-            mix: false,
+        Self {
             cam: Cam {
                 target: Vec3::ZERO,
-                yaw: 0.0,
-                pitch: 0.0,
+                yaw: HOME_YAW,
+                pitch: HOME_PITCH,
                 size: 100.0,
-                fov: FOV,
             },
             tween: None,
-            fov_goal: FOV,
             framed: false,
             auto: true,
-            pivot: None,
             last_goal: None,
-            last_scope: Vec::new(),
             anim: Vec::new(),
             room: [96.0, 102.0],
             gpu: GpuState::Pending,
-            request: None,
             action: "opened".to_owned(),
-        };
-        view.apply_variant(variant);
-        view
-    }
-}
-
-fn pose(view: View) -> (f32, f32, f32) {
-    let deg = |d: f32| d * PI / 180.0;
-    match view {
-        View::Home => (deg(28.0), deg(16.0), FOV),
-        View::Front => (0.0, 0.0, LONG_LENS),
-        View::Top => (0.0, deg(89.5), LONG_LENS),
-        View::Left => (deg(-90.0), 0.0, LONG_LENS),
-        View::Right => (deg(90.0), 0.0, LONG_LENS),
+        }
     }
 }
 
 impl View3d {
-    pub fn apply_variant(&mut self, variant: usize) {
-        let v = &VARIANTS[variant];
-        self.variant = variant;
-        self.look = v.look;
-        self.camera = v.camera;
-        self.follow = v.follow;
-        self.edits = v.edits;
-        self.pulls = v.pulls;
-        self.numbers = v.numbers;
-        self.line = v.line;
+    /// Starts the capture script's next step from the opening view.
+    pub fn reset(&mut self) {
+        self.cam.yaw = HOME_YAW;
+        self.cam.pitch = HOME_PITCH;
         self.framed = false;
         self.tween = None;
         self.last_goal = None;
         self.auto = true;
-        self.fov_goal = FOV;
-        self.action = format!("variant {}", v.key);
-        println!(
-            "[prototype 3d] variant {} {}: look {:?}, camera {:?}, follow {:?}, edits {:?}, pulls {}, numbers {}, line {}pt",
-            v.key, v.name, v.look, v.camera, v.follow, v.edits, v.pulls, v.numbers, v.line
-        );
+        self.action = "opened".to_owned();
     }
 
     /// Keeps the other cabinets' animation when one is deleted, so the run closes its gap.
@@ -1123,7 +875,6 @@ impl View3d {
     }
 
     fn tween_to(&mut self, to: Cam) {
-        self.fov_goal = to.fov;
         self.tween = Some(Tween {
             from: self.cam,
             to,
@@ -1134,7 +885,6 @@ impl View3d {
     fn moved(&mut self, action: &str) {
         self.tween = None;
         self.auto = false;
-        self.fov_goal = FOV;
         if self.action != action {
             self.action = action.to_owned();
         }
@@ -1147,20 +897,16 @@ impl View3d {
             .zip(&pos)
             .map(|(c, x)| [*x, c.w, c.h, c.d, c.off_floor, c.toe_h])
             .collect();
-        let glide = self.edits == Edits::Glide && !self.anim.is_empty();
+        let opens_out = !self.anim.is_empty();
         self.anim.truncate(cabs.len());
         while self.anim.len() < cabs.len() {
             let mut a = targets[self.anim.len()];
-            if glide {
+            if opens_out {
                 a[1] = 0.01;
             }
             self.anim.push(a);
         }
-        let alpha = if self.edits == Edits::Glide {
-            1.0 - (-16.0 * dt).exp()
-        } else {
-            1.0
-        };
+        let alpha = 1.0 - (-16.0 * dt).exp();
         let mut moving = false;
         let mut approach = |value: &mut f32, target: f32| {
             let delta = target - *value;
@@ -1190,61 +936,37 @@ impl View3d {
             tween.t = (tween.t + dt / 0.35).min(1.0);
             let eased = 1.0 - (1.0 - tween.t).powi(3);
             self.cam = Cam::lerp(&tween.from, &tween.to, eased);
-            let done = tween.t >= 1.0;
-            if done {
+            if tween.t >= 1.0 {
                 self.tween = None;
             }
             ui.ctx().request_repaint();
-        } else if (self.cam.fov - self.fov_goal).abs() > 0.0005 {
-            self.cam.fov += (self.fov_goal - self.cam.fov) * (1.0 - (-14.0 * dt).exp());
-            ui.ctx().request_repaint();
-        } else {
-            self.cam.fov = self.fov_goal;
         }
     }
 
-    fn follow_goal(&mut self, cabs: &[Cab], scope: &[usize], aspect: f32) {
-        let pos = positions(cabs);
-        let kitchen = room_bounds(room_size(cabs));
-        if self.last_scope != scope {
-            self.last_scope = scope.to_vec();
-            if self.follow == Follow::Selection {
-                self.auto = true;
-            }
-        }
-        let goal = match self.follow {
-            Follow::Stay => None,
-            Follow::Kitchen => self.auto.then_some((kitchen, 1.08)),
-            Follow::Selection => self.auto.then(|| {
-                union(scope.iter().map(|&i| cabinet_bounds(&cabs[i], pos[i])))
-                    .map_or((kitchen, 1.08), |b| (b, 1.6))
-            }),
-        };
-        let Some(((min, max), pad)) = goal else {
+    fn follow_kitchen(&mut self, cabs: &[Cab], aspect: f32) {
+        if !self.auto {
             self.last_goal = None;
             return;
-        };
+        }
+        let (min, max) = room_bounds(room_size(cabs));
         let key = [min.x, min.y, min.z, max.x, max.y, max.z].map(|v| (v * 8.0) as i32);
         if self.last_goal != Some(key) {
             self.last_goal = Some(key);
             let aim = self.tween.as_ref().map_or(self.cam, |t| t.to);
-            self.tween_to(fit(aim, (min, max), aspect, pad));
+            self.tween_to(fit(aim, (min, max), aspect, 1.08));
         }
     }
 
-    fn go(&mut self, view: View, cabs: &[Cab], aspect: f32) {
-        let (yaw, pitch, fov) = pose(view);
+    fn go_home(&mut self, cabs: &[Cab], aspect: f32) {
         let aim = Cam {
-            yaw,
-            pitch,
-            fov,
+            yaw: HOME_YAW,
+            pitch: HOME_PITCH,
             ..self.cam
         };
         self.tween_to(fit(aim, room_bounds(room_size(cabs)), aspect, 1.08));
         self.auto = true;
         self.last_goal = None;
-        self.action = format!("{view:?} view");
-        println!("[prototype 3d] {}", self.action);
+        self.action = "reset view".to_owned();
     }
 
     fn frame_selection(&mut self, cabs: &[Cab], scope: &[usize], aspect: f32) {
@@ -1256,70 +978,27 @@ impl View3d {
     }
 
     fn orbit(&mut self, dyaw: f32, dpitch: f32) {
-        let old = self.cam;
-        let deg = |d: f32| d * PI / 180.0;
-        let (yaw, pitch) = match self.camera {
-            Scheme::Cad => (
-                old.yaw + dyaw,
-                (old.pitch + dpitch).clamp(deg(-89.5), deg(89.5)),
-            ),
-            Scheme::Turntable => (
-                (old.yaw + dyaw).clamp(deg(-85.0), deg(85.0)),
-                (old.pitch + dpitch).clamp(deg(0.0), deg(75.0)),
-            ),
-            Scheme::Trackpad => (
-                old.yaw + dyaw,
-                (old.pitch + dpitch).clamp(deg(-10.0), deg(89.5)),
-            ),
-        };
-        self.cam.yaw = yaw;
-        self.cam.pitch = pitch;
-        if let Some(p) = self.pivot {
-            let turn = Quat::from_rotation_y(yaw - old.yaw)
-                * Quat::from_axis_angle(old.right(), old.pitch - pitch);
-            self.cam.target = p + turn * (old.target - p);
-        }
+        self.cam.yaw = (self.cam.yaw + dyaw).clamp(-MAX_YAW, MAX_YAW);
+        self.cam.pitch = (self.cam.pitch + dpitch).clamp(0.0, MAX_PITCH);
     }
 
     fn pan(&mut self, delta: egui::Vec2, world_per_point: f32) {
         self.cam.target += (self.cam.up() * delta.y - self.cam.right() * delta.x) * world_per_point;
     }
 
-    fn zoom(&mut self, factor: f32, toward: Option<Vec3>) {
-        let old = self.cam.size;
-        let size = (old * factor).clamp(6.0, 4000.0);
-        if let Some(p) = toward {
-            self.cam.target += (p - self.cam.target) * (1.0 - size / old);
-        }
-        self.cam.size = size;
+    fn zoom(&mut self, factor: f32) {
+        self.cam.size = (self.cam.size * factor).clamp(6.0, 4000.0);
     }
 
-    /// The point on the plane through the target under the cursor, which zooming keeps still.
-    fn cursor_on_plane(&self, vp: Mat4, rect: Rect, pos: Pos2) -> Option<Vec3> {
-        let (origin, dir) = ray(vp, rect, pos)?;
-        let n = self.cam.back();
-        let denom = dir.dot(n);
-        (denom.abs() > 1e-5).then(|| origin + dir * (self.cam.target - origin).dot(n) / denom)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn input(
         &mut self,
         ui: &Ui,
         resp: &egui::Response,
         rect: Rect,
-        vp: Mat4,
-        shown: &[Cab],
         cabs: &[Cab],
         scope: &[usize],
         aspect: f32,
     ) {
-        let at_cursor = self.camera != Scheme::Turntable;
-        let hover_pos = resp.hover_pos();
-        let toward = hover_pos
-            .filter(|_| at_cursor)
-            .and_then(|p| self.cursor_on_plane(vp, rect, p));
-
         let (mut lines, mut points) = (0.0_f32, egui::Vec2::ZERO);
         let pinch = ui.input(|i| {
             for event in &i.events {
@@ -1349,50 +1028,18 @@ impl View3d {
         if resp.contains_pointer() {
             if lines != 0.0 {
                 self.moved("wheel zoom");
-                self.zoom(0.88_f32.powf(lines), toward);
+                self.zoom(0.88_f32.powf(lines));
             }
             if points != egui::Vec2::ZERO {
-                let shift = ui.input(|i| i.modifiers.shift);
-                match (self.camera, shift) {
-                    (Scheme::Cad, _) => {
-                        self.moved("scroll zoom");
-                        self.zoom((-points.y * 0.004).exp(), toward);
-                    }
-                    (Scheme::Turntable, _) | (Scheme::Trackpad, true) => {
-                        self.moved("scroll pan");
-                        self.pan(points, world_per_point);
-                    }
-                    (Scheme::Trackpad, false) => {
-                        self.moved("scroll orbit");
-                        self.pivot = None;
-                        self.orbit(-points.x * 0.006, points.y * 0.006);
-                    }
-                }
+                self.moved("scroll pan");
+                self.pan(points, world_per_point);
             }
             if (pinch - 1.0).abs() > 1e-4 {
                 self.moved("pinch zoom");
-                self.zoom(1.0 / pinch, toward);
+                self.zoom(1.0 / pinch);
             }
         }
 
-        if resp.drag_started() {
-            let press = ui.input(|i| i.pointer.press_origin());
-            self.pivot = None;
-            if self.camera == Scheme::Cad
-                && let Some(pos) = press
-                && let Some((origin, dir)) = ray(vp, rect, pos)
-            {
-                let nearest = shown
-                    .iter()
-                    .zip(&self.anim)
-                    .filter_map(|(c, a)| slab(origin, dir, cabinet_bounds(c, a[0])))
-                    .chain(slab(origin, dir, room_bounds(self.room)))
-                    .fold(f32::MAX, f32::min);
-                if nearest < f32::MAX {
-                    self.pivot = Some(origin + dir * nearest);
-                }
-            }
-        }
         let delta = resp.drag_delta();
         let shift = ui.input(|i| i.modifiers.shift);
         let panning = resp.dragged_by(PointerButton::Secondary)
@@ -1413,7 +1060,7 @@ impl View3d {
                 self.frame_selection(cabs, scope, aspect);
             }
             if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Home)) {
-                self.go(View::Home, cabs, aspect);
+                self.go_home(cabs, aspect);
             }
         }
     }
@@ -1431,27 +1078,20 @@ impl View3d {
         let mut all = Vec::with_capacity(shown.len() * 24 + 2);
         let eye = self.cam.eye();
         let (lo, hi) = room_bounds(self.room);
-        let (wall, floor, line, grid) = self.look.room(pal);
-        if eye.z > 0.0 {
-            all.push(Inst {
-                min: Vec3::new(lo.x, 0.0, -1.0),
-                size: Vec3::new(hi.x - lo.x, hi.y, 1.0),
-                face: wall,
-                edge: line,
-                grid: 0.0,
-                shadow: false,
-            });
-        }
-        if eye.y > 0.0 {
-            all.push(Inst {
-                min: Vec3::new(lo.x, -1.0, -1.0),
-                size: Vec3::new(hi.x - lo.x, 1.0, hi.z + 1.0),
-                face: floor,
-                edge: line,
-                grid,
-                shadow: false,
-            });
-        }
+        all.push(Inst {
+            min: Vec3::new(lo.x, 0.0, -1.0),
+            size: Vec3::new(hi.x - lo.x, hi.y, 1.0),
+            face: pal.wall(),
+            edge: CLEAR,
+            shadow: false,
+        });
+        all.push(Inst {
+            min: Vec3::new(lo.x, -1.0, -1.0),
+            size: Vec3::new(hi.x - lo.x, 1.0, hi.z + 1.0),
+            face: pal.floor(),
+            edge: CLEAR,
+            shadow: false,
+        });
         let (row, part_of) = match sel {
             Selection::Cabinet(i, Node::Opening(j)) => (Some(j), Some(i)),
             Selection::Cabinet(i, Node::Part(_)) => (None, Some(i)),
@@ -1463,22 +1103,16 @@ impl View3d {
             }
             _ => None,
         };
-        if self.look == Look::Plywood {
-            contact_shadows(&mut all, shown, &self.anim, pal.dark);
-        }
-        let lone = scope.len() == 1;
+        contact_shadows(&mut all, shown, &self.anim, pal.dark);
         for (i, (c, a)) in shown.iter().zip(&self.anim).enumerate() {
-            let selected = scope.contains(&i);
             let narrowed = part_of == Some(i);
             let mark = Mark {
-                selected,
-                lone,
+                selected: scope.contains(&i),
                 hover: hovered == Some(i),
-                dim: !scope.is_empty() && !selected,
                 row: if narrowed { row } else { None },
                 part: if narrowed { part_name } else { None },
             };
-            cabinet(&mut all, c, a[0], self.look, pal, &mark, self.pulls);
+            cabinet(&mut all, c, a[0], pal, &mark);
         }
         let boxes = all.len();
         let (opaque, mut blended): (Vec<&Inst>, Vec<&Inst>) =
@@ -1495,7 +1129,6 @@ impl View3d {
             data.extend(inst.size.to_array());
             data.extend(inst.face);
             data.extend(inst.edge);
-            data.push(inst.grid);
         }
         (data, opaque.len() as u32, blended.len() as u32, boxes)
     }
@@ -1531,23 +1164,13 @@ impl View3d {
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         let aspect = rect.width() / rect.height();
         if !self.framed {
-            let (yaw, pitch, fov) = pose(View::Home);
-            let aim = Cam {
-                yaw,
-                pitch,
-                fov,
-                ..self.cam
-            };
-            self.cam = fit(aim, room_bounds(room_size(cabs)), aspect, 1.08);
-            self.fov_goal = fov;
+            self.cam = fit(self.cam, room_bounds(room_size(cabs)), aspect, 1.08);
             self.framed = true;
         }
-        if let Some(view) = self.request.take() {
-            self.go(view, cabs, aspect);
-        }
         self.step_layout(ui, cabs, dt);
-        self.follow_goal(cabs, scope, aspect);
+        self.follow_kitchen(cabs, aspect);
         self.step_camera(ui, dt);
+        self.input(ui, &resp, rect, cabs, scope, aspect);
 
         let shown: Vec<Cab> = cabs
             .iter()
@@ -1569,10 +1192,6 @@ impl View3d {
                 .chain([room_bounds(self.room)]),
         )
         .unwrap_or(room_bounds(self.room));
-        let (near, far) = clip_range(&self.cam, scene_bounds);
-        let vp = self.cam.view_proj(aspect, near, far);
-
-        self.input(ui, &resp, rect, vp, &shown, cabs, scope, aspect);
         let (near, far) = clip_range(&self.cam, scene_bounds);
         let vp = self.cam.view_proj(aspect, near, far);
 
@@ -1603,10 +1222,8 @@ impl View3d {
         uniforms[..16].copy_from_slice(&vp.to_cols_array());
         uniforms[16] = rect.width() * ppp;
         uniforms[17] = rect.height() * ppp;
-        uniforms[18] = (self.line * ppp).max(1.0);
-        uniforms[19] = self.look.shade();
 
-        let [r, g, b, _] = self.look.background(&pal).map(|v| (v * 255.0) as u8);
+        let [r, g, b, _] = pal.background().map(|v| (v * 255.0) as u8);
         ui.painter_at(rect)
             .rect_filled(rect, CornerRadius::ZERO, Color32::from_rgb(r, g, b));
         ui.painter_at(rect)
@@ -1620,7 +1237,7 @@ impl View3d {
                 },
             ));
 
-        self.overlays(ui, rect, vp, &shown, scope, cabs, prompt, boxes, aspect);
+        self.overlays(ui, rect, cabs, prompt, boxes, aspect);
 
         if let Some(i) = hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -1638,14 +1255,10 @@ impl View3d {
         hit
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn overlays(
         &mut self,
         ui: &mut Ui,
         rect: Rect,
-        vp: Mat4,
-        shown: &[Cab],
-        scope: &[usize],
         cabs: &[Cab],
         prompt: &str,
         boxes: usize,
@@ -1653,39 +1266,6 @@ impl View3d {
     ) {
         let painter = ui.painter_at(rect);
         let v = ui.visuals().clone();
-        if self.numbers && self.cam.eye().z > 0.0 {
-            for (i, (c, a)) in shown.iter().zip(&self.anim).enumerate() {
-                let world = Vec3::new(a[0] + 1.0, c.off_floor + c.h - 1.0, c.d + T);
-                let clip = vp * world.extend(1.0);
-                if clip.w <= 0.0 {
-                    continue;
-                }
-                let at = pos2(
-                    rect.min.x + (clip.x / clip.w * 0.5 + 0.5) * rect.width(),
-                    rect.min.y + (0.5 - clip.y / clip.w * 0.5) * rect.height(),
-                );
-                let caution = warning(&cabs[i]).is_some();
-                let ink = if caution {
-                    v.warn_fg_color
-                } else {
-                    v.text_color()
-                };
-                let chosen = scope.contains(&i);
-                let galley =
-                    painter.layout_no_wrap((i + 1).to_string(), FontId::monospace(11.0), ink);
-                let tag = Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0));
-                painter.rect_filled(
-                    tag,
-                    CornerRadius::same(2),
-                    if chosen {
-                        v.selection.bg_fill
-                    } else {
-                        v.extreme_bg_color
-                    },
-                );
-                painter.galley(at, galley, ink);
-            }
-        }
         if cabs.is_empty() {
             painter.text(
                 rect.center(),
@@ -1699,182 +1279,25 @@ impl View3d {
             rect.left_bottom() + vec2(12.0, -10.0),
             Align2::LEFT_BOTTOM,
             format!(
-                "yaw {:.0}° · pitch {:.0}° · shows {:.0}\" · lens {:.0}° · {boxes} boxes · {}",
+                "yaw {:.0}° · pitch {:.0}° · shows {:.0}\" · {boxes} boxes · {}",
                 self.cam.yaw.to_degrees(),
                 self.cam.pitch.to_degrees(),
                 self.cam.size,
-                self.cam.fov.to_degrees(),
                 self.action,
             ),
             FontId::proportional(11.0),
             v.weak_text_color(),
         );
-
-        let corner = Rect::from_min_size(rect.right_top() + vec2(-470.0, 10.0), vec2(460.0, 26.0));
+        let corner = Rect::from_min_size(rect.right_top() + vec2(-130.0, 10.0), vec2(120.0, 26.0));
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(corner)
                 .layout(Layout::right_to_left(Align::Min)),
             |ui| {
-                let views: &[(View, &str)] = match self.camera {
-                    Scheme::Cad => &[
-                        (View::Right, "Right"),
-                        (View::Left, "Left"),
-                        (View::Top, "Top"),
-                        (View::Front, "Front"),
-                        (View::Home, "Home"),
-                    ],
-                    Scheme::Turntable => &[(View::Home, "Reset view")],
-                    Scheme::Trackpad => &[(View::Front, "Front"), (View::Home, "Kitchen")],
-                };
-                for (view, label) in views {
-                    if ui.button(*label).clicked() {
-                        self.go(*view, cabs, aspect);
-                    }
-                }
-                if self.camera == Scheme::Cad && ui.button("Fit selection").clicked() {
-                    self.frame_selection(cabs, scope, aspect);
+                if ui.button("Reset view").clicked() {
+                    self.go_home(cabs, aspect);
                 }
             },
         );
-        self.switcher(ui, rect);
-    }
-
-    fn step_variant(&mut self, forward: bool) {
-        let n = VARIANTS.len();
-        self.apply_variant((self.variant + if forward { 1 } else { n - 1 }) % n);
-    }
-
-    fn switcher(&mut self, ui: &Ui, rect: Rect) {
-        if ui.memory(|m| m.focused().is_none()) {
-            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft)) {
-                self.step_variant(false);
-            }
-            if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
-                self.step_variant(true);
-            }
-        }
-        let strong = ui.visuals().selection.stroke.color;
-        let fill = ui.visuals().extreme_bg_color;
-        egui::Area::new(Id::unique("proto3d_bar"))
-            .order(Order::Foreground)
-            .fixed_pos(rect.center_bottom() - vec2(0.0, 28.0))
-            .pivot(Align2::CENTER_BOTTOM)
-            .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(fill)
-                    .stroke(Stroke::new(1.5, strong))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(8)
-                    .show(ui, |ui| self.switcher_body(ui));
-            });
-    }
-
-    fn switcher_body(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("◀").clicked() {
-                self.step_variant(false);
-            }
-            let v = &VARIANTS[self.variant];
-            ui.label(RichText::new(format!("{}  {}", v.key, v.name)).strong());
-            if ui.button("▶").clicked() {
-                self.step_variant(true);
-            }
-            ui.weak(v.blurb);
-            if ui.selectable_label(self.mix, "Mix").clicked() {
-                self.mix = !self.mix;
-            }
-        });
-        if !self.mix {
-            return;
-        }
-        let before = (self.look, self.camera, self.follow, self.edits);
-        ui.horizontal(|ui| {
-            chips(
-                ui,
-                "Look",
-                &mut self.look,
-                &[
-                    (Look::Drawing, "Drawing"),
-                    (Look::Plywood, "Plywood"),
-                    (Look::Focus, "Focus"),
-                ],
-            );
-            ui.separator();
-            chips(
-                ui,
-                "Camera",
-                &mut self.camera,
-                &[
-                    (Scheme::Cad, "CAD"),
-                    (Scheme::Turntable, "Turntable"),
-                    (Scheme::Trackpad, "Trackpad"),
-                ],
-            );
-        });
-        ui.horizontal(|ui| {
-            chips(
-                ui,
-                "Camera follows",
-                &mut self.follow,
-                &[
-                    (Follow::Stay, "Nothing"),
-                    (Follow::Kitchen, "Kitchen"),
-                    (Follow::Selection, "Selection"),
-                ],
-            );
-            ui.separator();
-            chips(
-                ui,
-                "Edits",
-                &mut self.edits,
-                &[(Edits::Snap, "Snap"), (Edits::Glide, "Glide")],
-            );
-        });
-        ui.horizontal(|ui| {
-            chips(
-                ui,
-                "Pulls",
-                &mut self.pulls,
-                &[(false, "Off"), (true, "On")],
-            );
-            ui.separator();
-            chips(
-                ui,
-                "Numbers",
-                &mut self.numbers,
-                &[(false, "Off"), (true, "On")],
-            );
-            ui.separator();
-            chips(
-                ui,
-                "Edges",
-                &mut self.line,
-                &[
-                    (0.5, "½ pt"),
-                    (0.75, "¾ pt"),
-                    (1.0, "1 pt"),
-                    (1.5, "1½ pt"),
-                    (2.0, "2 pt"),
-                ],
-            );
-        });
-        if before != (self.look, self.camera, self.follow, self.edits) {
-            self.auto = true;
-            self.last_goal = None;
-            println!(
-                "[prototype 3d] mix: look {:?}, camera {:?}, follow {:?}, edits {:?}",
-                self.look, self.camera, self.follow, self.edits
-            );
-        }
-    }
-}
-
-fn chips<T: Copy + PartialEq>(ui: &mut Ui, label: &str, value: &mut T, options: &[(T, &str)]) {
-    ui.weak(label);
-    for (option, name) in options {
-        if ui.selectable_label(*value == *option, *name).clicked() {
-            *value = *option;
-        }
     }
 }

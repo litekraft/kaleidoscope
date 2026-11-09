@@ -1015,11 +1015,7 @@ impl Prototype {
             self.sel = s.sel;
             self.pending = None;
             self.drawer = s.drawer;
-            self.view.apply_variant(s.variant);
-            if let Some(pulls) = s.pulls {
-                self.view.pulls = pulls;
-            }
-            self.view.request = s.view;
+            self.view.reset();
             ctx.set_theme(if s.dark {
                 egui::ThemePreference::Dark
             } else {
@@ -1087,9 +1083,6 @@ struct Step {
     sel: Selection,
     drawer: bool,
     script: &'static [Act],
-    variant: usize,
-    pulls: Option<bool>,
-    view: Option<view3d::View>,
     dark: bool,
 }
 
@@ -1179,9 +1172,6 @@ const BASE: Step = Step {
     sel: Selection::Nothing,
     drawer: false,
     script: &[],
-    variant: 0,
-    pulls: None,
-    view: None,
     dark: false,
 };
 
@@ -1189,188 +1179,61 @@ const SHELF: Node = Node::Part(6);
 
 const STEPS: &[Step] = &[
     Step {
-        name: "a-overview",
+        name: "overview",
         ..BASE
     },
     Step {
-        name: "a-cabinet",
+        name: "cabinet",
         sel: Selection::Cabinet(1, Node::Cabinet),
         ..BASE
     },
     Step {
-        name: "a-run",
+        name: "run",
         sel: Selection::Run { wall: false },
         ..BASE
     },
     Step {
-        name: "a-kitchen",
+        name: "kitchen",
         sel: Selection::Kitchen,
         ..BASE
     },
     Step {
-        name: "a-opening",
+        name: "opening",
         sel: Selection::Cabinet(0, Node::Opening(1)),
         ..BASE
     },
     Step {
-        name: "a-shelf",
+        name: "shelf",
         sel: Selection::Cabinet(2, SHELF),
         ..BASE
     },
     Step {
-        name: "a-pulls",
-        pulls: Some(true),
-        ..BASE
-    },
-    Step {
-        name: "a-front",
-        view: Some(view3d::View::Front),
-        ..BASE
-    },
-    Step {
-        name: "a-top",
-        view: Some(view3d::View::Top),
-        ..BASE
-    },
-    Step {
-        name: "a-right",
-        view: Some(view3d::View::Right),
-        ..BASE
-    },
-    Step {
-        name: "a-drag-orbit",
-        script: &[Act::Drag(800.0, 400.0, 620.0, 460.0)],
-        ..BASE
-    },
-    Step {
-        name: "a-wheel-zoom",
-        script: &[Act::Wheel(800.0, 400.0, 6.0)],
-        ..BASE
-    },
-    Step {
-        name: "a-click-picks",
-        script: &[Act::Click(800.0, 470.0)],
-        ..BASE
-    },
-    Step {
-        name: "a-add-stays",
+        name: "add-reframes",
         script: &[Act::Click(62.0, 528.0)],
         ..BASE
     },
     Step {
-        name: "a-scroll-zooms",
-        script: &[Act::Scroll(800.0, 400.0, 0.0, -80.0)],
-        ..BASE
-    },
-    Step {
-        name: "a-dark",
-        dark: true,
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        ..BASE
-    },
-    Step {
-        name: "b-overview",
-        variant: 1,
-        ..BASE
-    },
-    Step {
-        name: "b-cabinet",
-        variant: 1,
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        ..BASE
-    },
-    Step {
-        name: "b-run",
-        variant: 1,
-        sel: Selection::Run { wall: false },
-        ..BASE
-    },
-    Step {
-        name: "b-kitchen",
-        variant: 1,
-        sel: Selection::Kitchen,
-        ..BASE
-    },
-    Step {
-        name: "b-opening",
-        variant: 1,
-        sel: Selection::Cabinet(0, Node::Opening(1)),
-        ..BASE
-    },
-    Step {
-        name: "b-no-pulls",
-        variant: 1,
-        pulls: Some(false),
-        ..BASE
-    },
-    Step {
-        name: "b-add-reframes",
-        variant: 1,
-        script: &[Act::Click(62.0, 528.0)],
-        ..BASE
-    },
-    Step {
-        name: "b-drag-clamps",
-        variant: 1,
+        name: "drag-clamps",
         script: &[Act::Drag(800.0, 400.0, 100.0, 700.0)],
         ..BASE
     },
     Step {
-        name: "b-scroll-pans",
-        variant: 1,
+        name: "wheel-zooms",
+        script: &[Act::Wheel(800.0, 400.0, 6.0)],
+        ..BASE
+    },
+    Step {
+        name: "scroll-pans",
         script: &[Act::Scroll(800.0, 400.0, 120.0, 0.0)],
         ..BASE
     },
     Step {
-        name: "b-dark",
-        variant: 1,
-        dark: true,
+        name: "click-picks",
+        script: &[Act::Click(800.0, 470.0)],
         ..BASE
     },
     Step {
-        name: "c-overview",
-        variant: 2,
-        ..BASE
-    },
-    Step {
-        name: "c-cabinet",
-        variant: 2,
-        sel: Selection::Cabinet(1, Node::Cabinet),
-        ..BASE
-    },
-    Step {
-        name: "c-run",
-        variant: 2,
-        sel: Selection::Run { wall: false },
-        ..BASE
-    },
-    Step {
-        name: "c-kitchen",
-        variant: 2,
-        sel: Selection::Kitchen,
-        ..BASE
-    },
-    Step {
-        name: "c-opening",
-        variant: 2,
-        sel: Selection::Cabinet(0, Node::Opening(1)),
-        ..BASE
-    },
-    Step {
-        name: "c-shelf",
-        variant: 2,
-        sel: Selection::Cabinet(2, SHELF),
-        ..BASE
-    },
-    Step {
-        name: "c-scroll-orbits",
-        variant: 2,
-        script: &[Act::Scroll(800.0, 400.0, -120.0, 40.0)],
-        ..BASE
-    },
-    Step {
-        name: "c-dark",
-        variant: 2,
+        name: "dark",
         dark: true,
         sel: Selection::Cabinet(1, Node::Cabinet),
         ..BASE
