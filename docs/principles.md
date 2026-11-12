@@ -47,7 +47,8 @@ Kaleidoscope never needs a network to start or run. It touches the network only 
 - Use the real engine. Engine crates are pure, so tests build real documents in memory. Never mock our own code; fake only true OS boundaries (clock, filesystem, network) in the app.
 - Assert exact results. Lengths are exact, so compare values rather than `is_ok()` or "something changed".
 - Don't test what the compiler already proves: types, field assignment, derived traits. No tautologies such as `assert!(true)`, asserting a constant, or reading back a value with no code in between.
-- Tests are never flaky. Code under test may search heuristically (nesting, toolpath ordering); its tests then assert what must hold on every run, such as no overlaps or every part placed. No sleeps, wall-clock time or dependence on test order.
+- No known-flaky test is committed. Code under test may search heuristically (nesting, toolpath ordering); its tests then assert what must hold on every run, such as no overlaps or every part placed. No sleeps, wall-clock time or dependence on test order.
+- Randomised tests draw a fresh seed every run, so CI keeps exploring new cases, and every failure prints its seed with a command that reruns it. A failing seed is a real bug: fixing it comes before feature work, and its input joins the fixed tests as a regression test.
 
 ## 13. No shortcuts, little code
 - Fix the root cause. No special cases to make a test pass, no hardcoded demo paths, and no silenced lints or ignored tests without a written reason.

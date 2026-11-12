@@ -8,6 +8,8 @@ use std::ops::{Add, Neg, Sub};
 
 use serde::{Deserialize, Serialize};
 
+mod parse;
+
 const NM_PER_MM: i64 = 1_000_000;
 /// 1 inch = 25.4 mm exactly.
 const NM_PER_INCH: i64 = 25_400_000;
