@@ -2,6 +2,7 @@
 //!
 //! Every metric length to the nanometre and every inch fraction down to 1/64" is a whole number of nanometres, so the lengths a shop types add up and compare exactly. Stored dimensions never use floats. Conversion to/from inches and millimetres happens at the edges (UI, I/O).
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Add, Neg, Sub};
 
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 const NM_PER_MM: i64 = 1_000_000;
 /// 1 inch = 25.4 mm exactly.
 const NM_PER_INCH: i64 = 25_400_000;
+const NM_PER_32ND: u64 = NM_PER_INCH as u64 / 32;
 
 /// Serialized as a plain integer number of nanometres.
 #[derive(
@@ -59,6 +61,31 @@ impl Length {
     pub fn checked_sub(self, rhs: Length) -> Option<Length> {
         self.0.checked_sub(rhs.0).map(Length)
     }
+
+    /// Decimal inches and millimetres, for seeing a value off the 1/32" grid: `34.5" = 876.3 mm`. Both round to the nearest millionth, which keeps millimetres exact.
+    pub fn to_exact_string(self) -> String {
+        format!(
+            "{}\" = {} mm",
+            self.decimal(NM_PER_INCH),
+            self.decimal(NM_PER_MM)
+        )
+    }
+
+    fn decimal(self, nm_per_unit: i64) -> String {
+        let per_unit = u128::from(nm_per_unit.unsigned_abs());
+        let millionths = (u128::from(self.0.unsigned_abs()) * 1_000_000 + per_unit / 2) / per_unit;
+        let (whole, fraction) = (millionths / 1_000_000, millionths % 1_000_000);
+        let sign = if self.0 < 0 && millionths > 0 {
+            "-"
+        } else {
+            ""
+        };
+        if fraction == 0 {
+            return format!("{sign}{whole}");
+        }
+        let digits = format!("{fraction:06}");
+        format!("{sign}{whole}.{}", digits.trim_end_matches('0'))
+    }
 }
 
 fn f64_to_nm(nm: f64) -> Option<Length> {
@@ -89,9 +116,33 @@ impl Neg for Length {
     }
 }
 
+/// Inches and a reduced fraction, rounded to the nearest 1/32": `34 1/2"`, `3/4"`, `96"`.
 impl fmt::Display for Length {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:.3} mm", self.as_mm_f64())
+        let nm = self.0.unsigned_abs();
+        let (floor, rest) = (nm / NM_PER_32ND, nm % NM_PER_32ND);
+        // A tie goes to the even 32nd, so a value exactly 1/64" from a whole inch reads as the whole inch.
+        let thirty_seconds = match (2 * rest).cmp(&NM_PER_32ND) {
+            Ordering::Greater => floor + 1,
+            Ordering::Equal => floor + floor % 2,
+            Ordering::Less => floor,
+        };
+        let (whole, mut numerator) = (thirty_seconds / 32, thirty_seconds % 32);
+        let mut denominator = 32;
+        while numerator > 0 && numerator % 2 == 0 {
+            numerator /= 2;
+            denominator /= 2;
+        }
+        let sign = if self.0 < 0 && thirty_seconds > 0 {
+            "-"
+        } else {
+            ""
+        };
+        match (whole, numerator) {
+            (_, 0) => write!(f, "{sign}{whole}\""),
+            (0, _) => write!(f, "{sign}{numerator}/{denominator}\""),
+            _ => write!(f, "{sign}{whole} {numerator}/{denominator}\""),
+        }
     }
 }
 
@@ -127,6 +178,53 @@ mod tests {
         assert_eq!(
             inches(10.0625) + inches(10.0625) + inches(9.875),
             inches(30.0)
+        );
+    }
+
+    fn inches(v: f64) -> Length {
+        Length::from_inches_f64(v).unwrap_or_default()
+    }
+
+    #[test]
+    fn shows_inches_and_a_fraction() {
+        assert_eq!(inches(34.5).to_string(), "34 1/2\"");
+        assert_eq!(inches(0.75).to_string(), "3/4\"");
+        assert_eq!(inches(96.0).to_string(), "96\"");
+    }
+
+    #[test]
+    fn reduces_fractions() {
+        assert_eq!(inches(1.5).to_string(), "1 1/2\"");
+        assert_eq!(inches(0.0625).to_string(), "1/16\"");
+        assert_eq!(inches(3.0 + 11.0 / 32.0).to_string(), "3 11/32\"");
+    }
+
+    #[test]
+    fn within_a_64th_of_a_whole_inch_reads_as_the_whole_inch() {
+        assert_eq!(inches(23.99).to_string(), "24\"");
+        assert_eq!(inches(23.0 + 63.0 / 64.0).to_string(), "24\"");
+        assert_eq!(inches(24.0 + 1.0 / 64.0).to_string(), "24\"");
+    }
+
+    #[test]
+    fn negative_lengths_show_a_sign_unless_they_round_to_zero() {
+        assert_eq!((-inches(1.75)).to_string(), "-1 3/4\"");
+        assert_eq!(Length::from_nm(-1).to_string(), "0\"");
+        assert_eq!(Length::from_nm(-1).to_exact_string(), "0\" = -0.000001 mm");
+        assert_eq!(Length::from_nm(i64::MIN).to_string(), "-363124883340 3/4\"");
+    }
+
+    #[test]
+    fn exact_string_shows_decimal_inches_and_millimetres() {
+        assert_eq!(inches(34.5).to_exact_string(), "34.5\" = 876.3 mm");
+        assert_eq!(inches(23.99).to_exact_string(), "23.99\" = 609.346 mm");
+        assert_eq!(
+            inches(1.0 / 64.0).to_exact_string(),
+            "0.015625\" = 0.396875 mm"
+        );
+        assert_eq!(
+            Length::from_mm(900).unwrap_or_default().to_exact_string(),
+            "35.433071\" = 900 mm"
         );
     }
 

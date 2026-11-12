@@ -11,6 +11,7 @@ rust-version.workspace = true
 eframe = { workspace = true }
 image-webp = { workspace = true }
 kaleidoscope-commands = { workspace = true }
+kaleidoscope-core = { workspace = true }
 kaleidoscope-doc = { workspace = true }
 kaleidoscope-library = { workspace = true }
 kaleidoscope-model = { workspace = true }
@@ -19,9 +20,6 @@ diesel_migrations = { workspace = true }
 libsqlite3-sys = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
-
-[dev-dependencies]
-kaleidoscope-core = { workspace = true }
 
 [lints]
 workspace = true
