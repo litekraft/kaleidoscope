@@ -68,9 +68,9 @@ const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
 #[test]
 fn create_set_undo_redo() {
     let mut s = session();
-    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
     let wall = id_of(
-        &s.execute("entity.create", json!({"kind": "wall", "parent": room}))
+        &s.execute("entity.create", json!({"kind": "wall", "parent": zone}))
             .unwrap(),
     );
     s.execute(
@@ -102,13 +102,13 @@ fn new_entities_take_their_ids_from_the_id_source() {
 #[test]
 fn delete_removes_subtree_and_undo_restores_it() {
     let mut s = session();
-    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
     for _ in 0..3 {
-        s.execute("entity.create", json!({"kind": "wall", "parent": room}))
+        s.execute("entity.create", json!({"kind": "wall", "parent": zone}))
             .unwrap();
     }
     let before = s.document().clone();
-    let r = s.execute("entity.delete", json!({"id": room})).unwrap();
+    let r = s.execute("entity.delete", json!({"id": zone})).unwrap();
     assert_eq!(r["deleted"], 4);
     assert!(s.document().is_empty());
     s.undo().unwrap();
@@ -129,7 +129,7 @@ fn undo_reverts_only_this_users_changes() {
     let theirs = EntityId::from_u128(u128::MAX);
     s.apply_remote(&[Op::Insert {
         id: theirs,
-        entity: Entity::new("room"),
+        entity: Entity::new("zone"),
     }])
     .unwrap();
 
@@ -281,14 +281,14 @@ fn inspect_reports_entities() {
     let mut s = session();
     s.execute(
         "entity.create",
-        json!({"kind": "room", "props": {"name": {"text": "Kitchen"}}}),
+        json!({"kind": "zone", "props": {"name": {"text": "Corner"}}}),
     )
     .unwrap();
     let r = s.execute("document.inspect", json!({})).unwrap();
     assert_eq!(r["revision"], 1);
     assert_eq!(
         r["document"]["entities"][EntityId::from_u128(1).to_string()]["props"]["name"]["text"],
-        "Kitchen"
+        "Corner"
     );
 }
 
@@ -329,8 +329,8 @@ fn cabinet_create_puts_it_in_the_kitchen_and_undo_keeps_the_kitchen() {
     s.undo().unwrap();
     assert!(s.document().get(cab).is_none());
     assert_eq!(
-        Room::kitchen_in(s.document()),
-        Some(KITCHEN_ID),
+        Room::find(s.document()),
+        Some(Room::kitchen(KITCHEN_ID)),
         "the Kitchen comes with the job, not the cabinet"
     );
 }
@@ -533,7 +533,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
 
 #[test]
 fn cabinet_set_takes_zero_toe_and_elevation_and_up_to_20_shelves() {
-    let mut s = session();
+    let mut s = job_session();
     let cab = base_cabinet(&mut s);
     let edits = [
         ("toe.height", inches(0.0)),
@@ -559,7 +559,7 @@ fn cabinet_set_takes_zero_toe_and_elevation_and_up_to_20_shelves() {
 fn cabinet_set_rejects_values_that_break_the_cabinet() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
     let cases = [
         json!({"id": cab, "key": "size.width", "value": {"length": 0}}),
         json!({"id": cab, "key": "size.depth", "value": {"length": 0}}),
@@ -579,7 +579,7 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
         json!({"id": cab, "key": "size.width", "value": null}),
         json!({"id": cab, "key": "template_ref", "value": {"text": "wall"}}),
         json!({"id": cab, "key": "colour", "value": {"text": "red"}}),
-        json!({"id": room, "key": "size.width", "value": {"length": 1}}),
+        json!({"id": zone, "key": "size.width", "value": {"length": 1}}),
         json!({"id": MISSING, "key": "size.width", "value": {"length": 1}}),
     ];
     let before = s.document().clone();
@@ -590,17 +590,32 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
         );
         assert_eq!(s.document(), &before, "{p} must not change the document");
     }
-    assert_eq!(s.undo_label(), Some("Create room"));
+    assert_eq!(s.undo_label(), Some("Create zone"));
 }
 
 #[test]
 fn cabinet_needs_a_template_from_the_library() {
     for template in ["base", "01a14f98-58bf-75ce-a7b2-000000000000", ""] {
-        let mut s = session();
+        let mut s = job_session();
+        let before = s.document().clone();
         let r = s.execute("cabinet.create", json!({ "template": template }));
-        assert!(r.is_err(), "{template} should fail");
-        assert!(s.document().is_empty() && !s.can_undo());
+        assert!(
+            matches!(r, Err(CommandError::BadParams { .. })),
+            "{template} should fail"
+        );
+        assert!(s.document() == &before && !s.can_undo());
     }
+}
+
+#[test]
+fn cabinet_create_needs_a_room() {
+    let mut s = session();
+    assert!(!s.is_enabled("cabinet.create"));
+    assert!(matches!(
+        s.execute("cabinet.create", json!({"template": BASE_TEMPLATE})),
+        Err(CommandError::Disabled { .. })
+    ));
+    assert!(job_session().is_enabled("cabinet.create"));
 }
 
 #[test]
@@ -701,5 +716,28 @@ fn generic_commands_cannot_touch_the_job() {
     for (id, p) in cases {
         assert!(s.execute(id, p.clone()).is_err(), "{id} {p} should fail");
         assert_eq!(s.document(), &before, "{id} {p} must not change the job");
+    }
+}
+
+#[test]
+fn generic_commands_cannot_touch_the_kitchen() {
+    let mut s = job_session();
+    base_cabinet(&mut s);
+    let before = s.document().clone();
+    let cases = [
+        ("entity.create", json!({"kind": "room"})),
+        (
+            "entity.set",
+            json!({"id": KITCHEN_ID, "key": "name", "value": {"text": "Pantry"}}),
+        ),
+        ("entity.delete", json!({"id": KITCHEN_ID})),
+    ];
+    for (id, p) in cases {
+        assert!(s.execute(id, p.clone()).is_err(), "{id} {p} should fail");
+        assert_eq!(
+            s.document(),
+            &before,
+            "{id} {p} must not change the Kitchen"
+        );
     }
 }

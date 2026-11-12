@@ -33,13 +33,13 @@ impl Room {
         entity
     }
 
-    /// The job's Kitchen, or `None` when the document has no room of that name.
-    pub fn kitchen_in(doc: &Document) -> Option<EntityId> {
-        doc.iter()
-            .find(|(_, e)| {
-                e.kind == ROOM
-                    && matches!(e.props.get(NAME), Some(Value::Text(name)) if name == KITCHEN)
-            })
-            .map(|(id, _)| id)
+    /// The job's room, where new cabinets go: its Kitchen, since a job has one (see `docs/decisions.md`, a room lays its cabinets out along one wall). `None` when the document has no readable room.
+    pub fn find(doc: &Document) -> Option<Room> {
+        let (id, entity) = doc.iter().find(|(_, e)| e.kind == ROOM)?;
+        let name = entity.props.get(NAME).and_then(Value::as_text)?;
+        Some(Room {
+            id,
+            name: name.into(),
+        })
     }
 }
