@@ -55,7 +55,10 @@ fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
                 PropertyKind::Choice(suggestions) => {
                     json!({ "kind": "choice", "suggestions": suggestions })
                 }
-                PropertyKind::Length => json!({ "kind": "length" }),
+                PropertyKind::Length { allows_zero } => {
+                    json!({ "kind": "length", "allows_zero": allows_zero })
+                }
+                PropertyKind::Count { max } => json!({ "kind": "count", "max": max }),
             };
             (p.key.to_string(), kind)
         })
