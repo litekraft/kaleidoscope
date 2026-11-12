@@ -663,4 +663,87 @@ mod tests {
         let long = format!("{}1", "1+".repeat(9_999));
         assert_eq!(parse(&long), inches(10_000.0));
     }
+
+    const NM_PER_32ND: i64 = 793_750;
+
+    /// The ways a shop might type `n` 32nds of an inch, each of which must read back exactly.
+    fn ways_of_typing(n: i64) -> [(&'static str, String); 8] {
+        let nm = n * NM_PER_32ND;
+        let (whole, rest) = (n / 32, n % 32);
+        let (feet, inches) = (n / (12 * 32), n % (12 * 32));
+        let decimal = format!("{whole}.{:05}", rest * 3125);
+        let half = Length::from_nm(n / 2 * NM_PER_32ND);
+        let other_half = Length::from_nm((n - n / 2) * NM_PER_32ND);
+        [
+            ("shown", Length::from_nm(nm).to_string()),
+            ("decimal", format!("{decimal}in")),
+            ("decimal comma", decimal.replace('.', ",")),
+            ("dash", format!("{whole}-{rest}/32\"")),
+            (
+                "feet",
+                format!("{feet}' {} {}/32\"", inches / 32, inches % 32),
+            ),
+            ("mm", format!("{}.{:06} mm", nm / 1_000_000, nm % 1_000_000)),
+            ("sum", format!("{half} + {other_half}")),
+            ("times", format!("{n} x 1/32\"")),
+        ]
+    }
+
+    struct Misread {
+        way: &'static str,
+        n: i64,
+        typed: String,
+        read: Result<Length, String>,
+    }
+
+    /// One line per way of typing, with its count and first misread, so a broken rule reads at a glance however many cases it breaks.
+    fn report(checked: usize, misreads: &[Misread]) -> String {
+        let mut out = format!(
+            "{} of {checked} misread, first of each way:",
+            misreads.len()
+        );
+        let mut ways: Vec<&str> = Vec::new();
+        for m in misreads {
+            if ways.contains(&m.way) {
+                continue;
+            }
+            ways.push(m.way);
+            let count = misreads.iter().filter(|o| o.way == m.way).count();
+            let want = Length::from_nm(m.n * NM_PER_32ND);
+            let read = match &m.read {
+                Ok(l) => format!("{l} ({} nm)", l.nm()),
+                Err(hint) => format!("error {hint:?}"),
+            };
+            out += &format!(
+                "\n  {:<13} {count:>4} misread, e.g. n={} = {want} ({} nm): typed {:?}, read {read}",
+                m.way,
+                m.n,
+                want.nm(),
+                m.typed
+            );
+        }
+        out
+    }
+
+    #[test]
+    fn every_32nd_up_to_120_inches_reads_back_however_it_is_typed() {
+        let mut checked = 0;
+        let mut misreads = Vec::new();
+        for n in 0..=120 * 32 {
+            let want = Length::from_nm(n * NM_PER_32ND);
+            for (way, typed) in ways_of_typing(n) {
+                checked += 1;
+                let read = parse(&typed);
+                if read != Ok(want) {
+                    misreads.push(Misread {
+                        way,
+                        n,
+                        typed,
+                        read,
+                    });
+                }
+            }
+        }
+        assert!(misreads.is_empty(), "{}", report(checked, &misreads));
+    }
 }
