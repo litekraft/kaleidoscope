@@ -241,11 +241,11 @@ impl Store {
         })
     }
 
-    /// The job's Kitchen, where its cabinets stand.
-    pub fn kitchen(&mut self, job_id: Uuid) -> Result<Room, StoreError> {
+    /// The job's room, where its cabinets stand: its Kitchen, since a job has one.
+    pub fn room(&mut self, job_id: Uuid) -> Result<Room, StoreError> {
         let row = room::table
             .filter(room::job_id.eq(DbUuid::from(job_id)))
-            .filter(room::name.eq(KITCHEN))
+            .order(room::id)
             .select(RoomRow::as_select())
             .first(&mut self.conn)?;
         Ok(Room {
@@ -280,7 +280,7 @@ impl Store {
         cabinets: &BTreeMap<EntityId, Cabinet>,
         now: i64,
     ) -> Result<(), StoreError> {
-        let room = self.kitchen(id)?.id.uuid();
+        let room = self.room(id)?.id.uuid();
         let rows: Vec<CabinetRow> = cabinets
             .iter()
             .map(|(&cabinet_id, c)| CabinetRow::new(id, room, cabinet_id, c))
@@ -383,17 +383,6 @@ mod tests {
         Store::connect(":memory:").unwrap()
     }
 
-    fn room_of(store: &mut Store, job_id: Uuid) -> Uuid {
-        diesel::sql_query("SELECT room_id AS id FROM cabinet WHERE job_id = ?")
-            .bind::<Text, _>(job_id.to_string())
-            .load::<RoomId>(&mut store.conn)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.id)
-            .next()
-            .unwrap()
-    }
-
     fn insert(store: &mut Store, id: &str, status: &str, updated_at: i64) -> QueryResult<usize> {
         diesel::sql_query("INSERT INTO job VALUES (?, 'Job', ?, 0, ?)")
             .bind::<Text, _>(id)
@@ -402,10 +391,20 @@ mod tests {
             .execute(&mut store.conn)
     }
 
-    #[derive(QueryableByName)]
-    struct RoomId {
-        #[diesel(sql_type = Text, deserialize_as = DbUuid)]
-        id: Uuid,
+    /// The name of each room the database holds for `job_id`.
+    fn room_names(store: &mut Store, job_id: Uuid) -> Vec<String> {
+        #[derive(QueryableByName)]
+        struct Name {
+            #[diesel(sql_type = Text)]
+            name: String,
+        }
+        diesel::sql_query("SELECT name FROM room WHERE job_id = ?")
+            .bind::<Text, _>(job_id.to_string())
+            .load::<Name>(&mut store.conn)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
     }
 
     fn table_count(store: &mut Store, table: &str) -> i64 {
@@ -504,38 +503,31 @@ mod tests {
         .execute(&mut store.conn)
     }
 
+    /// Writes a cabinet row the way an app without rooms saved it.
+    fn insert_roomless_cabinet(
+        store: &mut Store,
+        id: u128,
+        job_id: Uuid,
+        spec: &str,
+    ) -> QueryResult<usize> {
+        diesel::sql_query("INSERT INTO cabinet VALUES (?, ?, ?, ?)")
+            .bind::<Text, _>(Uuid::from_u128(id).to_string())
+            .bind::<Text, _>(job_id.to_string())
+            .bind::<Text, _>(Uuid::from_u128(9).to_string())
+            .bind::<Text, _>(spec)
+            .execute(&mut store.conn)
+    }
+
     const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
 
     #[test]
-    fn a_new_job_has_exactly_one_kitchen() {
+    fn a_new_job_has_exactly_one_room_named_kitchen() {
         let mut store = in_memory();
-        let kitchen = Uuid::from_u128(1);
-        store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
-
-        let room = store.kitchen(kitchen).unwrap();
-        assert_eq!(room.name, KITCHEN);
-        let rooms: Vec<Uuid> = diesel::sql_query("SELECT id FROM room WHERE job_id = ?")
-            .bind::<Text, _>(kitchen.to_string())
-            .load::<RoomId>(&mut store.conn)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
-        assert_eq!(rooms, [room.id.uuid()]);
-    }
-
-    #[test]
-    fn a_saved_cabinet_keeps_its_kitchen_link() {
-        let mut store = in_memory();
-        let kitchen = Uuid::from_u128(1);
-        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        let room = store.kitchen(kitchen).unwrap();
-        let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 0)
-            .unwrap();
-
-        assert_eq!(room_of(&mut store, kitchen), room.id.uuid());
+        let (smith, lee) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        store.create_job(smith, "Smith kitchen", 1_000).unwrap();
+        store.create_job(lee, "Lee vanity", 2_000).unwrap();
+        assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
+        assert_eq!(room_names(&mut store, lee), ["Kitchen"]);
     }
 
     #[test]
@@ -558,42 +550,29 @@ mod tests {
     }
 
     #[test]
-    fn the_kitchen_migration_gives_saved_jobs_a_kitchen_and_moves_their_cabinets_into_it() {
-        let db = TempDb::new();
-        let url = db.0.to_str().unwrap();
-        let (kitchen, closet) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let cabinet_id = Uuid::from_u128(10);
-        {
-            let mut old = SqliteConnection::establish(url).unwrap();
-            old.batch_execute(
-                "CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);",
-            )
-            .unwrap();
-            let before: Vec<_> = MigrationSource::<Sqlite>::migrations(&MIGRATIONS)
-                .unwrap()
-                .into_iter()
-                .filter(|m| m.name().version().to_string().as_str() < "20261112000000")
-                .collect();
-            old.run_migrations(&before).unwrap();
-            old.batch_execute(&format!(
-                "INSERT INTO job VALUES ('{kitchen}', 'Smith kitchen', 'quoting', 0, 0);
-                 INSERT INTO job VALUES ('{closet}', 'Park closet', 'quoting', 0, 0);
-                 INSERT INTO cabinet VALUES ('{cabinet_id}', '{kitchen}', '{}', '{{}}');",
-                Uuid::from_u128(9)
-            ))
-            .unwrap();
+    fn saved_jobs_gain_a_kitchen_holding_their_cabinets() {
+        let (db, mut store) = database_before("20261112000000");
+        let (smith, park) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        for job in [smith, park] {
+            insert(&mut store, &job.to_string(), "quoting", 0).unwrap();
         }
+        for n in [10, 11] {
+            insert_roomless_cabinet(&mut store, n, smith, SINK_BASE_SPEC).unwrap();
+        }
+        drop(store);
 
         let mut store = Store::open(&db.0).unwrap();
-        let room = store.kitchen(kitchen).unwrap();
-        assert_eq!(room.name, KITCHEN);
-        assert_eq!(room_of(&mut store, kitchen), room.id.uuid());
-        assert_eq!(table_count(&mut store, "cabinet"), 1);
+        assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
+        assert_eq!(room_names(&mut store, park), ["Kitchen"]);
+        let sink_base = Cabinet {
+            template_ref: Uuid::from_u128(9),
+            spec: serde_json::from_str(SINK_BASE_SPEC).unwrap(),
+        };
         assert_eq!(
-            store.kitchen(closet).unwrap().name,
-            KITCHEN,
-            "every saved job gets a Kitchen, cabinet or not"
+            store.cabinets(smith).unwrap(),
+            BTreeMap::from([10, 11].map(|n| (EntityId::from_u128(n), sink_base.clone())))
         );
+        assert_eq!(store.cabinets(park).unwrap(), BTreeMap::new());
     }
 
     #[test]
@@ -760,12 +739,12 @@ mod tests {
     fn saved_cabinets_gain_toe_top_shelves_and_elevation_by_type() {
         let (db, mut store) = database_before("20261111000000");
         let kitchen = Uuid::from_u128(1);
-        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        insert(&mut store, &kitchen.to_string(), "quoting", 0).unwrap();
         for (n, cabinet_type) in (10..).zip(["base", "wall", "tall", "vanity", "closet"]) {
             let spec = format!(
                 r#"{{"name":"Cabinet","type":"{cabinet_type}","size":{{"width":914000000,"height":876300000,"depth":609600000}}}}"#
             );
-            insert_cabinet(&mut store, n, kitchen, &spec).unwrap();
+            insert_roomless_cabinet(&mut store, n, kitchen, &spec).unwrap();
         }
         drop(store);
 
@@ -811,7 +790,8 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        insert_cabinet(&mut store, 100, kitchen, SINK_BASE_SPEC).unwrap();
+        let room = store.room(kitchen).unwrap().id.uuid();
+        insert_cabinet(&mut store, 100, kitchen, room, SINK_BASE_SPEC).unwrap();
         assert_eq!(store.cabinets(kitchen).unwrap().len(), 1);
 
         let edited = |from, to| SINK_BASE_SPEC.replace(from, to);
@@ -828,7 +808,7 @@ mod tests {
         for (n, spec) in (2..).zip(&refused) {
             let job_id = Uuid::from_u128(n);
             store.create_job(job_id, "Smith kitchen", 0).unwrap();
-            let room = store.kitchen(job_id).unwrap().id.uuid();
+            let room = store.room(job_id).unwrap().id.uuid();
             insert_cabinet(&mut store, 100 + n, job_id, room, spec).unwrap();
             assert!(
                 matches!(
@@ -850,7 +830,7 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        let room = store.kitchen(kitchen).unwrap().id.uuid();
+        let room = store.room(kitchen).unwrap().id.uuid();
         assert!(matches!(
             insert_cabinet(&mut store, 10, Uuid::from_u128(2), room, SINK_BASE_SPEC),
             Err(DatabaseError(ForeignKeyViolation, _))

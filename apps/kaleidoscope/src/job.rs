@@ -40,10 +40,10 @@ pub struct OpenJob {
 impl OpenJob {
     pub fn open(store: &mut Store, id: Uuid) -> Result<Self, String> {
         let saved = store.job(id).map_err(|e| e.to_string())?;
-        let kitchen = store.kitchen(id).map_err(|e| e.to_string())?;
+        let room = store.room(id).map_err(|e| e.to_string())?;
         let cabinets = store.cabinets(id).map_err(|e| e.to_string())?;
         let doc = saved
-            .document(EntityId::from_uuid(id), &kitchen, &cabinets)
+            .document(EntityId::from_uuid(id), &room, &cabinets)
             .map_err(|e| e.to_string())?;
         let session = Session::open(doc, Box::new(|| EntityId::from_uuid(Uuid::now_v7())));
         Ok(OpenJob {
@@ -292,7 +292,7 @@ mod tests {
 
         let reopened = OpenJob::open(&mut store, job.id).unwrap();
         assert_eq!(reopened.cabinets(), BTreeMap::from([(id, wide)]));
-        let kitchen = store.kitchen(job.id).unwrap().id;
+        let kitchen = store.room(job.id).unwrap().id;
         assert_eq!(
             reopened.session.document().get(id).unwrap().parent,
             Some(kitchen),
