@@ -210,7 +210,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - An expression that starts with an operator applies to the field's exact value: `+1/16"`, `/3`. Lengths are never negative, so a leading `-` subtracts.
   - Text that does not read as a positive length, or 0 where a field allows it, keeps the field red with a short hint and commits nothing. Esc puts the stored value back. A valid entry commits as one undo step and shows in display form.
   - Parsing and display live beside `Length` in `kaleidoscope-core`, shared by the app and the panels list. Commands take nanometres.
-  - When the model divides a length into pieces (opening shares, a pair of doors, shelf spacing), each piece rounds down to 1/32". The leftover 1/32"s go one each to the last pieces, working back, and anything under 1/32" left over goes to the last piece.
+  - When the model divides a length into pieces (opening shares, a pair of doors, shelf spacing), each piece rounds down to 1/32". The leftover 1/32"s go one each to the last pieces, working back, and anything under 1/32" left over goes to the piece before them, which is the last piece when no whole 1/32" is left over.
 - **Consequences:**
   - Typed lengths add up exactly: five cabinets entered as `36"/5` fill exactly 36".
   - Each calculated piece sits within 1/32" of its exact share, and the shown sizes add up to the total.
