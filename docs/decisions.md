@@ -101,6 +101,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Each kind that gains typed commands joins the refused list in `entity.rs`. The generic commands remain for kinds without their own yet.
 
 ## 2026-10-18: Cabinets start at the top of the job
+- **Superseded by:** 2026-11-04, A room lays its cabinets out along one wall; a new cabinet now starts in its job's Kitchen.
 - **Context:** Every job has at least one room, so customers see even a single cabinet in a 3D room. Rooms and positioning are their own feature, built after cabinets.
 - **Decision:** `cabinet.create` places a new cabinet at the top of the job, with no parent. Rooms arrive with typed commands of their own, and a cabinet moves into a room as a reparent.
 - **Consequences:**

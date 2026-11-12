@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{Entity, EntityId, Op, Value};
-use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Status};
+use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Room, Status};
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
@@ -24,6 +24,7 @@ fn session() -> Session {
 }
 
 const JOB_ID: EntityId = EntityId::from_u128(100);
+const KITCHEN_ID: EntityId = EntityId::from_u128(99);
 
 /// A session on the job "Smith kitchen", as the app opens it from the store.
 fn job_session() -> Session {
@@ -32,7 +33,8 @@ fn job_session() -> Session {
         status: Status::Quoting,
     };
     Session::open(
-        job.document(JOB_ID, &BTreeMap::new()).unwrap(),
+        job.document(JOB_ID, &Room::kitchen(KITCHEN_ID), &BTreeMap::new())
+            .unwrap(),
         counting_ids(),
     )
 }
@@ -88,11 +90,11 @@ fn create_set_undo_redo() {
 
 #[test]
 fn new_entities_take_their_ids_from_the_id_source() {
-    let mut s = session();
-    let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
+    let mut s = job_session();
     let cab = base_cabinet(&mut s);
+    let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     assert_eq!(
-        [room, cab],
+        [cab, wall],
         [EntityId::from_u128(1), EntityId::from_u128(2)]
     );
 }
@@ -292,7 +294,7 @@ fn inspect_reports_entities() {
 
 #[test]
 fn cabinet_from_template_copies_its_values() {
-    let mut s = session();
+    let mut s = job_session();
     let cab = id_of(
         &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
             .unwrap(),
@@ -311,6 +313,21 @@ fn cabinet_from_template_copies_its_values() {
         ])
     );
     assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+#[test]
+fn cabinet_create_puts_it_in_the_kitchen_and_undo_keeps_the_kitchen() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    assert_eq!(s.document().get(cab).unwrap().parent, Some(KITCHEN_ID));
+
+    s.undo().unwrap();
+    assert!(s.document().get(cab).is_none());
+    assert_eq!(
+        Room::kitchen_in(s.document()),
+        Some(KITCHEN_ID),
+        "the Kitchen comes with the job, not the cabinet"
+    );
 }
 
 /// A key added to `PROPERTIES` but not to `Cabinet` would be accepted by `cabinet.set` and lost on save.
@@ -345,7 +362,11 @@ fn a_job_reopens_with_its_cabinets() {
     base_cabinet(&mut s);
     let (id, job) = Job::find(s.document()).unwrap();
     let cabinets = Cabinet::all(s.document()).unwrap();
-    assert_eq!(&job.document(id, &cabinets).unwrap(), s.document());
+    assert_eq!(
+        &job.document(id, &Room::kitchen(KITCHEN_ID), &cabinets)
+            .unwrap(),
+        s.document()
+    );
 }
 
 #[test]
@@ -394,7 +415,7 @@ fn templates_list_the_library_and_property_suggestions() {
 
 #[test]
 fn every_listed_template_creates_a_matching_cabinet() {
-    let mut s = session();
+    let mut s = job_session();
     let listed = s.execute("cabinet.templates", json!({})).unwrap();
     for t in listed["templates"].as_array().unwrap() {
         let cab = id_of(
@@ -415,7 +436,7 @@ fn base_cabinet(s: &mut Session) -> EntityId {
 
 #[test]
 fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
-    let mut s = session();
+    let mut s = job_session();
     let cab = base_cabinet(&mut s);
     s.execute(
         "cabinet.set",
@@ -438,7 +459,7 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
 
 #[test]
 fn cabinet_set_rejects_values_that_break_the_cabinet() {
-    let mut s = session();
+    let mut s = job_session();
     let cab = base_cabinet(&mut s);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let cases = [
@@ -477,7 +498,7 @@ fn cabinet_needs_a_template_from_the_library() {
 
 #[test]
 fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
-    let mut s = session();
+    let mut s = job_session();
     let cab = base_cabinet(&mut s);
     let before = s.document().clone();
     let cases = [

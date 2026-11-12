@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_doc::{DocError, Document, Entity, EntityId, Op, Value};
 
-use crate::Cabinet;
+use crate::{Cabinet, Room};
 
 pub const JOB: &str = "job";
 const NAME: &str = "name";
@@ -16,20 +16,25 @@ pub struct Job {
 }
 
 impl Job {
-    /// A document holding this job's entity, under `id`, and its cabinets.
+    /// A document holding this job's entity, under `id`, its Kitchen and its cabinets.
     pub fn document(
         &self,
         id: EntityId,
+        room: &Room,
         cabinets: &BTreeMap<EntityId, Cabinet>,
     ) -> Result<Document, DocError> {
         let mut doc = Document::new();
         let mut entity = Entity::new(JOB);
         entity.props = self.props();
         doc.apply(&Op::Insert { id, entity })?;
+        doc.apply(&Op::Insert {
+            id: room.id,
+            entity: room.entity(id),
+        })?;
         for (&id, cabinet) in cabinets {
             doc.apply(&Op::Insert {
                 id,
-                entity: cabinet.entity(),
+                entity: cabinet.entity(room.id),
             })?;
         }
         Ok(doc)

@@ -122,9 +122,10 @@ impl Cabinet {
         }
     }
 
-    /// A top-level entity holding this cabinet (see `docs/decisions.md`, cabinets start at the top of the job).
-    pub fn entity(&self) -> Entity {
+    /// An entity holding this cabinet under its room (see `docs/decisions.md`, a room lays its cabinets out along one wall).
+    pub fn entity(&self, room: EntityId) -> Entity {
         let mut entity = Entity::new(CABINET);
+        entity.parent = Some(room);
         entity.props = self.props();
         entity
     }

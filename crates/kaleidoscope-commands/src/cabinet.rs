@@ -2,7 +2,7 @@
 
 use kaleidoscope_doc::{DocError, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
-use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, property};
+use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, Room, property};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -79,11 +79,15 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             msg: format!("no cabinet template {} in the Library", p.template),
         })?;
     let id = s.new_id();
+    let room = Room::kitchen_in(s.document()).ok_or_else(|| CommandError::BadParams {
+        id: "cabinet.create".into(),
+        msg: "this job has no Kitchen".into(),
+    })?;
     s.commit(
         format!("Create {}", template.name),
         vec![Op::Insert {
             id,
-            entity: Cabinet::from_template(template).entity(),
+            entity: Cabinet::from_template(template).entity(room),
         }],
     )?;
     Ok(json!({ "id": id }))
