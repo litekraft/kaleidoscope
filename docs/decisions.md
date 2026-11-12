@@ -56,7 +56,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - Entries are TOML files under `library/`, laid out as described in `library/README.md`.
   - Each type is a Rust type in `kaleidoscope-library` that validates its own data. CI loads the whole Library with the same code the app uses and checks that UUIDs are unique and references resolve.
-  - The app embeds every entry and image in its binary and parses each type lazily. The Library is read-only and never copied into the database.
+  - The app embeds every entry and image in its binary and parses the entries together on first use, so an id is checked across every type. The Library is read-only and never copied into the database.
   - Jobs reference entries by UUID, live: a job sees the entry from the installed app version.
 - **Consequences:**
   - A new app version replaces the Library with no migration.

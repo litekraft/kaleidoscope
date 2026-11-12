@@ -1,0 +1,15 @@
+id = "01a1d0e3-9b06-710c-8660-f7f511a05db1"
+name = "Blum Tandem 563H, full extension, for 5/8\" box sides"
+source = "Blum Tandem 563H specifications"
+locking_device = "Blum T51.1901 locking device, left and right"
+# Lengths are integer nanometres.
+lengths = [
+    228_600_000, # 9"
+    304_800_000, # 12"
+    381_000_000, # 15"
+    457_200_000, # 18"
+    533_400_000, # 21"
+]
+depth_clearance = 19_050_000 # 3/4"
+box_width_deduction = 10_318_750 # 13/32"
+box_height_deduction = 21_000_000 # 21 mm

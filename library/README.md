@@ -8,8 +8,10 @@ library/
   materials/mdf-18mm.toml
   materials/mdf-18mm.webp
   endmills/compression-10mm.toml
-  hinges/clip-top-110.toml
-  slides/undermount.toml
+  hinges/clip-top-blumotion-110.toml
+  slides/tandem-563h.toml
+  shelf-pins/shelf-pin-5mm.toml
+  pulls/bar-pull-stainless.toml
   cabinets/base-1-door.toml
   machines/<profile>.toml
   originals/materials/mdf-18mm.jpg

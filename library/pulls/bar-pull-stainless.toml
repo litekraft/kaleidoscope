@@ -1,0 +1,12 @@
+id = "01a1d0e4-0893-77d0-9fe1-b5023fb5e378"
+name = "Hickory Hardware Bar Pulls, stainless steel"
+source = "Hickory Hardware Bar Pulls, stainless steel, HH075594-SS to HH075599-SS"
+# Lengths are integer nanometres.
+hole_spacings = [
+    96_000_000,
+    128_000_000,
+    160_000_000,
+    192_000_000,
+    224_000_000,
+    256_000_000,
+]
