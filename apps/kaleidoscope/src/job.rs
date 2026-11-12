@@ -221,6 +221,7 @@ fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
             name,
             cabinet_type,
             size,
+            ..
         } = &cabinet.spec;
         ui.horizontal(|ui| {
             ui.strong(name);

@@ -310,6 +310,11 @@ fn cabinet_from_template_copies_its_values() {
             ("size.width".into(), inches(24.0)),
             ("size.height".into(), inches(34.5)),
             ("size.depth".into(), inches(24.0)),
+            ("toe.height".into(), inches(4.0)),
+            ("toe.setback".into(), inches(3.0)),
+            ("top".into(), text("stretchers")),
+            ("shelves".into(), Value::Int(1)),
+            ("elevation".into(), inches(0.0)),
         ])
     );
     assert_eq!(s.undo_label(), Some("Create Base cabinet"));
@@ -337,7 +342,8 @@ fn every_cabinet_property_reads_back_from_the_document() {
     let cab = base_cabinet(&mut s);
     for (n, property) in (1..).zip(PROPERTIES) {
         let value = match property.kind {
-            PropertyKind::Length => mm(100 + n),
+            PropertyKind::Length { .. } => mm(100 + n),
+            PropertyKind::Count { .. } => Value::Int(n),
             PropertyKind::Text | PropertyKind::Choice(_) => text(property.key),
         };
         s.execute(
@@ -406,9 +412,14 @@ fn templates_list_the_library_and_property_suggestions() {
         json!({
             "name": {"kind": "text"},
             "type": {"kind": "choice", "suggestions": ["base", "wall", "tall", "vanity"]},
-            "size.width": {"kind": "length"},
-            "size.height": {"kind": "length"},
-            "size.depth": {"kind": "length"},
+            "size.width": {"kind": "length", "allows_zero": false},
+            "size.height": {"kind": "length", "allows_zero": false},
+            "size.depth": {"kind": "length", "allows_zero": false},
+            "toe.height": {"kind": "length", "allows_zero": true},
+            "toe.setback": {"kind": "length", "allows_zero": true},
+            "top": {"kind": "choice", "suggestions": ["stretchers", "full top"]},
+            "shelves": {"kind": "count", "max": 20},
+            "elevation": {"kind": "length", "allows_zero": true},
         })
     );
 }
@@ -425,6 +436,69 @@ fn every_listed_template_creates_a_matching_cabinet() {
         let props = serde_json::to_value(&s.document().get(cab).unwrap().props).unwrap();
         assert_eq!(props, t["props"], "template {}", t["id"]);
     }
+}
+
+#[test]
+fn templates_carry_toe_top_shelves_and_elevation_by_type() {
+    let mut s = session();
+    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+    let keys = [
+        "type",
+        "toe.height",
+        "toe.setback",
+        "top",
+        "shelves",
+        "elevation",
+    ];
+    let carried: Vec<Vec<Value>> = listed["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            keys.iter()
+                .map(|key| serde_json::from_value(t["props"][key].clone()).unwrap())
+                .collect()
+        })
+        .collect();
+    let (stretchers, full_top) = (text("stretchers"), text("full top"));
+    let (toe, setback, none) = (inches(4.0), inches(3.0), inches(0.0));
+    assert_eq!(
+        carried,
+        [
+            [
+                text("base"),
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
+                Value::Int(1),
+                none.clone()
+            ],
+            [
+                text("wall"),
+                none.clone(),
+                none.clone(),
+                full_top.clone(),
+                Value::Int(2),
+                inches(54.0)
+            ],
+            [
+                text("tall"),
+                toe.clone(),
+                setback.clone(),
+                full_top,
+                Value::Int(4),
+                none.clone()
+            ],
+            [
+                text("vanity"),
+                toe,
+                setback,
+                stretchers,
+                Value::Int(0),
+                none
+            ],
+        ]
+    );
 }
 
 fn base_cabinet(s: &mut Session) -> EntityId {
@@ -458,13 +532,46 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
 }
 
 #[test]
+fn cabinet_set_takes_zero_toe_and_elevation_and_up_to_20_shelves() {
+    let mut s = session();
+    let cab = base_cabinet(&mut s);
+    let edits = [
+        ("toe.height", inches(0.0)),
+        ("toe.setback", inches(0.0)),
+        ("elevation", inches(54.0)),
+        ("elevation", inches(0.0)),
+        ("top", text("full top")),
+        ("shelves", Value::Int(0)),
+        ("shelves", Value::Int(20)),
+    ];
+    for (key, value) in edits {
+        s.execute(
+            "cabinet.set",
+            json!({"id": cab, "key": key, "value": value}),
+        )
+        .unwrap();
+        assert_eq!(s.document().get(cab).unwrap().props[key], value, "{key}");
+    }
+    assert_eq!(s.undo_label(), Some("Set shelves"));
+}
+
+#[test]
 fn cabinet_set_rejects_values_that_break_the_cabinet() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
     let room = id_of(&s.execute("entity.create", json!({"kind": "room"})).unwrap());
     let cases = [
         json!({"id": cab, "key": "size.width", "value": {"length": 0}}),
+        json!({"id": cab, "key": "size.depth", "value": {"length": 0}}),
         json!({"id": cab, "key": "size.width", "value": {"length": -25_400_000}}),
+        json!({"id": cab, "key": "elevation", "value": {"length": -1}}),
+        json!({"id": cab, "key": "toe.height", "value": {"length": 5_000_000_001_i64}}),
+        json!({"id": cab, "key": "toe.setback", "value": {"int": 3}}),
+        json!({"id": cab, "key": "top", "value": {"int": 1}}),
+        json!({"id": cab, "key": "shelves", "value": {"int": 21}}),
+        json!({"id": cab, "key": "shelves", "value": {"int": -1}}),
+        json!({"id": cab, "key": "shelves", "value": {"length": 1}}),
+        json!({"id": cab, "key": "shelves", "value": {"text": "two"}}),
         json!({"id": cab, "key": "size.height", "value": {"length": 5_000_000_001_i64}}),
         json!({"id": cab, "key": "size.width", "value": {"text": "wide"}}),
         json!({"id": cab, "key": "name", "value": {"length": 1}}),

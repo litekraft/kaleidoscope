@@ -7,7 +7,7 @@ mod job;
 mod room;
 
 pub use cabinet::{
-    CABINET, Cabinet, MAX_LENGTH, PROPERTIES, Property, PropertyKind, Size, Spec, property,
+    CABINET, Cabinet, MAX_LENGTH, PROPERTIES, Property, PropertyKind, Size, Spec, Toe, property,
 };
 pub use job::{JOB, Job, Status};
 pub use room::{KITCHEN, ROOM, Room};

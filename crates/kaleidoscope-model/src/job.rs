@@ -45,10 +45,7 @@ impl Job {
         let (id, entity) = doc
             .iter()
             .find(|(_, e)| e.kind == JOB && e.parent.is_none())?;
-        let text = |key| match entity.props.get(key) {
-            Some(Value::Text(t)) => Some(t.as_str()),
-            _ => None,
-        };
+        let text = |key| entity.props.get(key).and_then(Value::as_text);
         let job = Job {
             name: text(NAME)?.to_string(),
             status: Status::from_key(text(STATUS)?)?,

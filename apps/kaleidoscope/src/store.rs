@@ -357,11 +357,12 @@ fn refuse_unknown_migrations(conn: &mut SqliteConnection) -> Result<(), StoreErr
 #[cfg(test)]
 mod tests {
     use diesel::connection::SimpleConnection;
+    use diesel::migration::MigrationConnection;
     use diesel::sql_types::{BigInt, Text};
 
     use super::*;
     use kaleidoscope_core::Length;
-    use kaleidoscope_model::Size;
+    use kaleidoscope_model::{Size, Toe};
 
     /// A database file of its own, deleted when the test ends.
     struct TempDb(PathBuf);
@@ -473,6 +474,13 @@ mod tests {
                     height: Length::from_nm(876_300_000),
                     depth: Length::from_nm(609_600_000),
                 },
+                toe: Toe {
+                    height: Length::from_nm(101_600_000),
+                    setback: Length::from_nm(76_200_000),
+                },
+                top: "stretchers".into(),
+                shelves: 1,
+                elevation: Length::ZERO,
             },
         }
     }
@@ -496,7 +504,7 @@ mod tests {
         .execute(&mut store.conn)
     }
 
-    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000}}"#;
+    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
 
     #[test]
     fn a_new_job_has_exactly_one_kitchen() {
@@ -735,17 +743,89 @@ mod tests {
         assert_eq!(stored, [SINK_BASE_SPEC]);
     }
 
+    /// A database file with every migration before `version` applied, as an older app left it.
+    fn database_before(version: &str) -> (TempDb, Store) {
+        let db = TempDb::new();
+        let mut conn = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
+        conn.setup().unwrap();
+        for migration in MigrationSource::<Sqlite>::migrations(&MIGRATIONS).unwrap() {
+            if migration.name().version().to_string().as_str() < version {
+                conn.run_migration(&*migration).unwrap();
+            }
+        }
+        (db, Store { conn })
+    }
+
+    #[test]
+    fn saved_cabinets_gain_toe_top_shelves_and_elevation_by_type() {
+        let (db, mut store) = database_before("20261111000000");
+        let kitchen = Uuid::from_u128(1);
+        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        for (n, cabinet_type) in (10..).zip(["base", "wall", "tall", "vanity", "closet"]) {
+            let spec = format!(
+                r#"{{"name":"Cabinet","type":"{cabinet_type}","size":{{"width":914000000,"height":876300000,"depth":609600000}}}}"#
+            );
+            insert_cabinet(&mut store, n, kitchen, &spec).unwrap();
+        }
+        drop(store);
+
+        let cabinets = Store::open(&db.0).unwrap().cabinets(kitchen).unwrap();
+        let inches = |v| Length::from_inches_f64(v).unwrap();
+        let carried: Vec<_> = cabinets
+            .values()
+            .map(|c| {
+                let s = &c.spec;
+                (
+                    s.cabinet_type.as_str(),
+                    s.toe,
+                    s.top.as_str(),
+                    s.shelves,
+                    s.elevation,
+                )
+            })
+            .collect();
+        let (toe, none) = (
+            Toe {
+                height: inches(4.0),
+                setback: inches(3.0),
+            },
+            Toe {
+                height: Length::ZERO,
+                setback: Length::ZERO,
+            },
+        );
+        assert_eq!(
+            carried,
+            [
+                ("base", toe, "stretchers", 0, Length::ZERO),
+                ("wall", none, "full top", 0, inches(54.0)),
+                ("tall", toe, "full top", 0, Length::ZERO),
+                ("vanity", toe, "stretchers", 0, Length::ZERO),
+                ("closet", toe, "stretchers", 0, Length::ZERO),
+            ]
+        );
+    }
+
     #[test]
     fn a_cabinet_spec_the_model_refuses_does_not_load() {
         let mut store = in_memory();
+        let kitchen = Uuid::from_u128(1);
+        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        insert_cabinet(&mut store, 100, kitchen, SINK_BASE_SPEC).unwrap();
+        assert_eq!(store.cabinets(kitchen).unwrap().len(), 1);
+
+        let edited = |from, to| SINK_BASE_SPEC.replace(from, to);
         let refused = [
-            r#"{"name":"Base","type":"base","size":{"width":6000000000,"height":876300000,"depth":609600000}}"#,
-            r#"{"name":"Base","type":"base","size":{"width":0,"height":876300000,"depth":609600000}}"#,
-            r#"{"name":"Base","type":"base"}"#,
-            r#"{"name":"Base","type":"base","size":{"width":609600000,"height":876300000,"depth":609600000},"colour":"red"}"#,
-            r#"[]"#,
+            edited(r#""width":914000000"#, r#""width":6000000000"#),
+            edited(r#""width":914000000"#, r#""width":0"#),
+            edited(r#""toe":{"height":101600000"#, r#""toe":{"height":-1"#),
+            edited(r#""shelves":1"#, r#""shelves":21"#),
+            edited(r#""top":"stretchers""#, r#""top":1"#),
+            edited(r#","elevation":0"#, ""),
+            edited(r#""elevation":0"#, r#""elevation":0,"colour":"red""#),
+            r#"[]"#.into(),
         ];
-        for (n, spec) in (1..).zip(refused) {
+        for (n, spec) in (2..).zip(&refused) {
             let job_id = Uuid::from_u128(n);
             store.create_job(job_id, "Smith kitchen", 0).unwrap();
             let room = store.kitchen(job_id).unwrap().id.uuid();
