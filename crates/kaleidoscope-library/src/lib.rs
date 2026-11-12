@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 pub use cabinet::CabinetTemplate;
@@ -39,8 +40,8 @@ pub fn pulls() -> Result<&'static [Pull], LibraryError> {
 /// One kind's entry files: each file's stem and text.
 type Files<'a> = &'a [(&'static str, &'a str)];
 
-#[derive(Default)]
-struct Sources<'a> {
+#[cfg_attr(test, derive(Default))]
+struct LibraryFiles<'a> {
     cabinets: Files<'a>,
     hinges: Files<'a>,
     slides: Files<'a>,
@@ -48,8 +49,8 @@ struct Sources<'a> {
     pulls: Files<'a>,
 }
 
-const SOURCES: Sources<'static> = Sources {
-    cabinets: cabinet::ENTRIES,
+const FILES: LibraryFiles<'static> = LibraryFiles {
+    cabinets: cabinet::CABINETS,
     hinges: hardware::HINGES,
     slides: hardware::SLIDES,
     shelf_pins: hardware::SHELF_PINS,
@@ -67,36 +68,41 @@ struct Library {
 fn library() -> Result<&'static Library, LibraryError> {
     static LIBRARY: OnceLock<Result<Library, LibraryError>> = OnceLock::new();
     LIBRARY
-        .get_or_init(|| Library::load(&SOURCES))
+        .get_or_init(|| Library::load(&FILES))
         .as_ref()
         .map_err(Clone::clone)
 }
 
 impl Library {
     /// Parses every kind into one set of ids, so an id is unique across the whole Library.
-    fn load(sources: &Sources) -> Result<Self, LibraryError> {
+    fn load(files: &LibraryFiles) -> Result<Self, LibraryError> {
         let mut ids = BTreeSet::new();
         Ok(Self {
-            cabinets: parse(sources.cabinets, &mut ids)?,
-            hinges: parse(sources.hinges, &mut ids)?,
-            slides: parse(sources.slides, &mut ids)?,
-            shelf_pins: parse(sources.shelf_pins, &mut ids)?,
-            pulls: parse(sources.pulls, &mut ids)?,
+            cabinets: parse(files.cabinets, &mut ids)?,
+            hinges: parse(files.hinges, &mut ids)?,
+            slides: parse(files.slides, &mut ids)?,
+            shelf_pins: parse(files.shelf_pins, &mut ids)?,
+            pulls: parse(files.pulls, &mut ids)?,
         })
     }
 }
 
-trait Entry: DeserializeOwned {
-    fn id(&self) -> Uuid;
+/// The `id` every entry has, read on its own whatever the entry's kind.
+#[derive(Deserialize)]
+struct Id {
+    id: Uuid,
 }
 
-fn parse<T: Entry>(files: Files, ids: &mut BTreeSet<Uuid>) -> Result<Vec<T>, LibraryError> {
+fn parse<T: DeserializeOwned>(
+    files: Files,
+    ids: &mut BTreeSet<Uuid>,
+) -> Result<Vec<T>, LibraryError> {
     files
         .iter()
         .map(|&(entry, text)| {
             let err = |msg: String| LibraryError { entry, msg };
             let item: T = toml::from_str(text).map_err(|e| err(e.to_string()))?;
-            let id = item.id();
+            let Id { id } = toml::from_str(text).map_err(|e| err(e.to_string()))?;
             if id.get_version_num() != 7 {
                 return Err(err(format!("id {id} is not a UUIDv7")));
             }
@@ -146,13 +152,13 @@ mod tests {
     #[test]
     fn rejects_an_id_used_twice_across_kinds() {
         let (a, b) = (shelf_pin(V7), pull(V7));
-        let sources = Sources {
+        let files = LibraryFiles {
             shelf_pins: &[("a", &a)],
             pulls: &[("b", &b)],
-            ..Sources::default()
+            ..LibraryFiles::default()
         };
         assert_eq!(
-            Library::load(&sources).err(),
+            Library::load(&files).err(),
             Some(LibraryError {
                 entry: "b",
                 msg: format!("id {V7} is used twice"),
@@ -164,12 +170,12 @@ mod tests {
     fn rejects_an_id_that_is_not_v7() {
         let v4 = "01a14f98-58bf-45ce-a7b2-000000000001";
         let a = shelf_pin(v4);
-        let sources = Sources {
+        let files = LibraryFiles {
             shelf_pins: &[("a", &a)],
-            ..Sources::default()
+            ..LibraryFiles::default()
         };
         assert_eq!(
-            Library::load(&sources).err(),
+            Library::load(&files).err(),
             Some(LibraryError {
                 entry: "a",
                 msg: format!("id {v4} is not a UUIDv7"),
@@ -180,17 +186,17 @@ mod tests {
     #[test]
     fn rejects_an_unknown_field() {
         let a = pull(V7) + "finish = \"brass\"\n";
-        let sources = Sources {
+        let files = LibraryFiles {
             pulls: &[("a", &a)],
-            ..Sources::default()
+            ..LibraryFiles::default()
         };
-        let err = Library::load(&sources).err().unwrap();
+        let err = Library::load(&files).err().unwrap();
         assert_eq!(err.entry, "a");
         assert!(err.msg.contains("unknown field `finish`"), "{}", err.msg);
     }
 
     #[test]
-    fn the_hinge_counts_by_door_height() {
+    fn the_hinge_has_the_decided_door_height_bands() {
         let [hinge] = hinges().unwrap() else {
             panic!("expected one hinge");
         };
@@ -207,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slide_sizes_its_drawer_box() {
+    fn the_slide_has_the_decided_lengths_and_deductions() {
         let [slide] = slides().unwrap() else {
             panic!("expected one slide");
         };

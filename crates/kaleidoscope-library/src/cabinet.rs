@@ -2,9 +2,9 @@ use kaleidoscope_core::Length;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Entry, Files};
+use crate::Files;
 
-pub(crate) const ENTRIES: Files<'static> = &[
+pub(crate) const CABINETS: Files<'static> = &[
     ("base", include_str!("../../../library/cabinets/base.toml")),
     ("wall", include_str!("../../../library/cabinets/wall.toml")),
     ("tall", include_str!("../../../library/cabinets/tall.toml")),
@@ -31,10 +31,4 @@ pub struct CabinetTemplate {
     pub top: String,
     pub shelves: u8,
     pub elevation: Length,
-}
-
-impl Entry for CabinetTemplate {
-    fn id(&self) -> Uuid {
-        self.id
-    }
 }

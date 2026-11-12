@@ -4,7 +4,7 @@ use kaleidoscope_core::Length;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Entry, Files};
+use crate::Files;
 
 pub(crate) const HINGES: Files<'static> = &[(
     "clip-top-blumotion-110",
@@ -46,12 +46,6 @@ pub struct HingeBand {
     pub hinges: u8,
 }
 
-impl Entry for Hinge {
-    fn id(&self) -> Uuid {
-        self.id
-    }
-}
-
 /// An undermount drawer slide, bought as a pair with a pair of locking devices.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,16 +59,11 @@ pub struct Slide {
     pub depth_clearance: Length,
     /// A drawer box is this much narrower than the cabinet's inside width.
     pub box_width_deduction: Length,
-    /// A drawer box is at most this much shorter than its opening.
+    /// A drawer box is at least this much shorter than its opening.
     pub box_height_deduction: Length,
 }
 
-impl Entry for Slide {
-    fn id(&self) -> Uuid {
-        self.id
-    }
-}
-
+/// A pin a shelf rests on, bought by the shelf.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShelfPin {
@@ -82,12 +71,6 @@ pub struct ShelfPin {
     pub name: String,
     pub source: String,
     pub pins_per_shelf: u8,
-}
-
-impl Entry for ShelfPin {
-    fn id(&self) -> Uuid {
-        self.id
-    }
 }
 
 /// A pull for doors and drawer fronts, made in several hole spacings.
@@ -98,10 +81,4 @@ pub struct Pull {
     pub name: String,
     pub source: String,
     pub hole_spacings: Vec<Length>,
-}
-
-impl Entry for Pull {
-    fn id(&self) -> Uuid {
-        self.id
-    }
 }
