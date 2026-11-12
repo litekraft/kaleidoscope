@@ -64,6 +64,28 @@ impl Length {
         self.0.checked_sub(rhs.0).map(Length)
     }
 
+    /// Divides into `pieces` near-equal shares that add up to exactly `self`: each rounds down to 1/32", and the leftover goes back from the last piece (see `docs/decisions.md`, lengths are typed as napkin math).
+    pub fn split(self, pieces: usize) -> impl Iterator<Item = Length> {
+        let grid = i128::from(NM_PER_32ND);
+        // Zero pieces map nothing, so this only keeps the division defined.
+        let n = (pieces as i128).max(1);
+        let total = i128::from(self.0);
+        let (floor, rest) = (total.div_euclid(grid), total.rem_euclid(grid));
+        let (share, leftover) = (floor.div_euclid(n), floor.rem_euclid(n));
+        (0..pieces).map(move |i| {
+            let i = i as i128;
+            // `rest` goes on a piece with no extra 1/32", which keeps it within 1/32" of its share.
+            let extra = if i >= n - leftover {
+                grid
+            } else if i == n - leftover - 1 {
+                rest
+            } else {
+                0
+            };
+            Length((share * grid + extra) as i64)
+        })
+    }
+
     /// Decimal inches and millimetres, for seeing a value off the 1/32" grid: `34.5" = 876.3 mm`. Both round to the nearest millionth, which keeps millimetres exact.
     pub fn to_exact_string(self) -> String {
         format!(
@@ -228,6 +250,92 @@ mod tests {
             Length::from_mm(900).unwrap_or_default().to_exact_string(),
             "35.433071\" = 900 mm"
         );
+    }
+
+    #[test]
+    fn ten_inches_in_three_pieces_rounds_down_and_hands_the_leftover_back() {
+        assert_eq!(
+            inches(10.0).split(3).collect::<Vec<_>>(),
+            [
+                inches(3.0 + 5.0 / 16.0),
+                inches(3.0 + 11.0 / 32.0),
+                inches(3.0 + 11.0 / 32.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_under_a_32nd_goes_to_the_next_piece_back() {
+        let sixty_fourth = inches(1.0 / 64.0);
+        assert_eq!(
+            (inches(10.0) + sixty_fourth).split(3).collect::<Vec<_>>(),
+            [
+                inches(3.0 + 5.0 / 16.0) + sixty_fourth,
+                inches(3.0 + 11.0 / 32.0),
+                inches(3.0 + 11.0 / 32.0)
+            ]
+        );
+        assert_eq!(
+            (inches(9.9375) + sixty_fourth).split(3).collect::<Vec<_>>(),
+            [
+                inches(3.0 + 5.0 / 16.0),
+                inches(3.0 + 5.0 / 16.0),
+                inches(3.0 + 5.0 / 16.0) + sixty_fourth
+            ]
+        );
+    }
+
+    /// Every whole 32nd up to 12", each also nudged off the grid by 1 nm, 1/64" and 1 nm short of the next 32nd, split into 1 to 12 pieces.
+    fn splits() -> impl Iterator<Item = (Length, usize)> {
+        let grid = inches(1.0 / 32.0).nm();
+        (0..=12 * 32).flat_map(move |k| {
+            [0, 1, grid / 2, grid - 1]
+                .into_iter()
+                .flat_map(move |off| (1..=12).map(move |n| (Length::from_nm(k * grid + off), n)))
+        })
+    }
+
+    #[test]
+    fn pieces_add_up_to_exactly_the_total() {
+        for (total, n) in splits() {
+            let sum = total.split(n).fold(Length::ZERO, |acc, piece| acc + piece);
+            assert_eq!(sum, total, "{} in {n} pieces", total.to_exact_string());
+        }
+    }
+
+    #[test]
+    fn each_piece_is_within_a_32nd_of_its_exact_share() {
+        let grid = i128::from(inches(1.0 / 32.0).nm());
+        for (total, n) in splits() {
+            for piece in total.split(n) {
+                let off_by_n_times =
+                    (i128::from(piece.nm()) * n as i128 - i128::from(total.nm())).abs();
+                assert!(
+                    off_by_n_times <= grid * n as i128,
+                    "{} in {n} pieces gives {}",
+                    total.to_exact_string(),
+                    piece.to_exact_string()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn one_piece_is_the_total_and_zero_pieces_are_nothing() {
+        let total = inches(30.5) + Length::from_nm(500_000);
+        assert_eq!(total.split(1).collect::<Vec<_>>(), [total]);
+        assert_eq!(total.split(0).collect::<Vec<_>>(), []);
+    }
+
+    #[test]
+    fn extreme_totals_and_counts_split_without_overflow() {
+        for total in [Length::from_nm(i64::MAX), Length::from_nm(i64::MIN)] {
+            for n in 1..=3 {
+                let sum = total.split(n).fold(Length::ZERO, |acc, piece| acc + piece);
+                assert_eq!(sum, total, "{} in {n} pieces", total.to_exact_string());
+            }
+        }
+        assert_eq!(inches(10.0).split(usize::MAX).next(), Some(Length::ZERO));
     }
 
     #[test]
