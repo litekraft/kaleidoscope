@@ -689,38 +689,24 @@ mod tests {
         ]
     }
 
-    struct Misread {
-        way: &'static str,
-        n: i64,
-        typed: String,
-        read: Result<Length, String>,
+    fn shown(read: &Result<Length, String>) -> String {
+        match read {
+            Ok(l) => format!("{l} ({} nm)", l.nm()),
+            Err(hint) => format!("error {hint:?}"),
+        }
     }
 
-    /// One line per way of typing, with its count and first misread, so a broken rule reads at a glance however many cases it breaks.
-    fn report(checked: usize, misreads: &[Misread]) -> String {
-        let mut out = format!(
-            "{} of {checked} misread, first of each way:",
-            misreads.len()
-        );
-        let mut ways: Vec<&str> = Vec::new();
-        for m in misreads {
-            if ways.contains(&m.way) {
+    /// One line per group with its count and first failure, so a broken rule reads at a glance however many cases it breaks.
+    fn summary(header: String, failures: &[(&'static str, String)]) -> String {
+        let mut out = header;
+        let mut groups: Vec<&str> = Vec::new();
+        for (group, first) in failures {
+            if groups.contains(group) {
                 continue;
             }
-            ways.push(m.way);
-            let count = misreads.iter().filter(|o| o.way == m.way).count();
-            let want = Length::from_nm(m.n * NM_PER_32ND);
-            let read = match &m.read {
-                Ok(l) => format!("{l} ({} nm)", l.nm()),
-                Err(hint) => format!("error {hint:?}"),
-            };
-            out += &format!(
-                "\n  {:<13} {count:>4} misread, e.g. n={} = {want} ({} nm): typed {:?}, read {read}",
-                m.way,
-                m.n,
-                want.nm(),
-                m.typed
-            );
+            groups.push(group);
+            let count = failures.iter().filter(|(g, _)| g == group).count();
+            out += &format!("\n  {group:<13} {count:>5} wrong, e.g. {first}");
         }
         out
     }
@@ -728,22 +714,113 @@ mod tests {
     #[test]
     fn every_32nd_up_to_120_inches_reads_back_however_it_is_typed() {
         let mut checked = 0;
-        let mut misreads = Vec::new();
+        let mut failures = Vec::new();
         for n in 0..=120 * 32 {
             let want = Length::from_nm(n * NM_PER_32ND);
             for (way, typed) in ways_of_typing(n) {
                 checked += 1;
                 let read = parse(&typed);
                 if read != Ok(want) {
-                    misreads.push(Misread {
-                        way,
-                        n,
-                        typed,
-                        read,
-                    });
+                    let line = format!(
+                        "n={n} = {want} ({} nm): typed {typed:?}, read {}",
+                        want.nm(),
+                        shown(&read)
+                    );
+                    failures.push((way, line));
                 }
             }
         }
-        assert!(misreads.is_empty(), "{}", report(checked, &misreads));
+        let header = format!(
+            "{} of {checked} misread, first of each way:",
+            failures.len()
+        );
+        assert!(failures.is_empty(), "{}", summary(header, &failures));
+    }
+
+    /// The seed CI reads random text from. `KALEIDOSCOPE_FUZZ_SEED=<whole number>` reads from another, and every failure names the seed it ran with.
+    const FUZZ_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+    const FUZZ_CASES: usize = 20_000;
+
+    fn fuzz_seed() -> u64 {
+        match std::env::var("KALEIDOSCOPE_FUZZ_SEED") {
+            Ok(seed) => seed.trim().parse().unwrap_or_else(|_| {
+                panic!("KALEIDOSCOPE_FUZZ_SEED={seed:?} is not a whole number")
+            }),
+            Err(_) => FUZZ_SEED,
+        }
+    }
+
+    fn rerun(seed: u64) -> String {
+        format!("rerun: KALEIDOSCOPE_FUZZ_SEED={seed} cargo test -p kaleidoscope-core random_text")
+    }
+
+    /// Names the seed, case and text when reading it panics, which the panic message alone leaves out.
+    struct FuzzCase<'a> {
+        seed: u64,
+        case: usize,
+        text: &'a str,
+    }
+
+    impl Drop for FuzzCase<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!(
+                    "seed {}, case {}: reading {:?} panicked\n{}",
+                    self.seed,
+                    self.case,
+                    self.text,
+                    rerun(self.seed)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn random_text_reads_or_gets_a_short_hint() {
+        let seed = fuzz_seed();
+        let chars: Vec<char> = "0123456789 .,-+*/x×÷'\"’”½⅝−inftcmXé\u{a0}"
+            .chars()
+            .collect();
+        // xorshift: fast, deterministic, and stuck at zero, so zero starts from one.
+        let mut state = seed.max(1);
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut failures = Vec::new();
+        for case in 0..FUZZ_CASES {
+            let len = next() % 14;
+            let text: String = (0..len)
+                .map(|_| chars[(next() % chars.len() as u64) as usize])
+                .collect();
+            let guard = FuzzCase {
+                seed,
+                case,
+                text: &text,
+            };
+            let read = parse(&text);
+            drop(guard);
+            let kind = match &read {
+                Ok(l) if l.nm() < 0 => "negative",
+                Err(hint) if hint.is_empty() || hint.chars().count() > 30 => "long hint",
+                _ => continue,
+            };
+            failures.push((
+                kind,
+                format!("case {case}: typed {text:?}, read {}", shown(&read)),
+            ));
+        }
+        let header = format!(
+            "{} of {FUZZ_CASES} random texts on seed {seed} read wrong, first of each kind:",
+            failures.len()
+        );
+        assert!(
+            failures.is_empty(),
+            "{}\n{}",
+            summary(header, &failures),
+            rerun(seed)
+        );
     }
 }
