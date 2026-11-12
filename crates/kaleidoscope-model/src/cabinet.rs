@@ -13,7 +13,14 @@ pub enum PropertyKind {
     Text,
     /// Free text; the suggestions are what the UI offers first (see `docs/decisions.md`).
     Choice(&'static [&'static str]),
-    Length,
+    /// At most [`MAX_LENGTH`], and above zero unless it `allows_zero`.
+    Length {
+        allows_zero: bool,
+    },
+    /// A whole number from 0 to `max`.
+    Count {
+        max: u8,
+    },
 }
 
 /// Longest length a cabinet property accepts. Anything larger is a typo, not a cabinet.
@@ -30,14 +37,26 @@ impl Property {
     pub fn check(&self, value: &Value) -> Result<(), String> {
         match (self.kind, value) {
             (PropertyKind::Text | PropertyKind::Choice(_), Value::Text(_)) => Ok(()),
-            (PropertyKind::Length, Value::Length(l)) if *l <= Length::ZERO => {
+            (PropertyKind::Length { allows_zero: true }, Value::Length(l)) if *l < Length::ZERO => {
+                Err(format!("`{}` must be zero or more", self.key))
+            }
+            (PropertyKind::Length { allows_zero: false }, Value::Length(l))
+                if *l <= Length::ZERO =>
+            {
                 Err(format!("`{}` must be greater than zero", self.key))
             }
-            (PropertyKind::Length, Value::Length(l)) if *l > MAX_LENGTH => {
+            (PropertyKind::Length { .. }, Value::Length(l)) if *l > MAX_LENGTH => {
                 Err(format!("`{}` must be at most {MAX_LENGTH}", self.key))
             }
-            (PropertyKind::Length, Value::Length(_)) => Ok(()),
-            (PropertyKind::Length, _) => Err(format!("`{}` must be a length", self.key)),
+            (PropertyKind::Length { .. }, Value::Length(_)) => Ok(()),
+            (PropertyKind::Length { .. }, _) => Err(format!("`{}` must be a length", self.key)),
+            (PropertyKind::Count { max }, Value::Int(n)) if (0..=i64::from(max)).contains(n) => {
+                Ok(())
+            }
+            (PropertyKind::Count { max }, _) => Err(format!(
+                "`{}` must be a whole number from 0 to {max}",
+                self.key
+            )),
             (PropertyKind::Text | PropertyKind::Choice(_), _) => {
                 Err(format!("`{}` must be text", self.key))
             }
@@ -57,15 +76,35 @@ pub const PROPERTIES: &[Property] = &[
     },
     Property {
         key: WIDTH,
-        kind: PropertyKind::Length,
+        kind: PropertyKind::Length { allows_zero: false },
     },
     Property {
         key: HEIGHT,
-        kind: PropertyKind::Length,
+        kind: PropertyKind::Length { allows_zero: false },
     },
     Property {
         key: DEPTH,
-        kind: PropertyKind::Length,
+        kind: PropertyKind::Length { allows_zero: false },
+    },
+    Property {
+        key: TOE_HEIGHT,
+        kind: PropertyKind::Length { allows_zero: true },
+    },
+    Property {
+        key: TOE_SETBACK,
+        kind: PropertyKind::Length { allows_zero: true },
+    },
+    Property {
+        key: TOP,
+        kind: PropertyKind::Choice(&["stretchers", "full top"]),
+    },
+    Property {
+        key: SHELVES,
+        kind: PropertyKind::Count { max: 20 },
+    },
+    Property {
+        key: ELEVATION,
+        kind: PropertyKind::Length { allows_zero: true },
     },
 ];
 
@@ -79,6 +118,11 @@ const TYPE: &str = "type";
 const WIDTH: &str = "size.width";
 const HEIGHT: &str = "size.height";
 const DEPTH: &str = "size.depth";
+const TOE_HEIGHT: &str = "toe.height";
+const TOE_SETBACK: &str = "toe.setback";
+const TOP: &str = "top";
+const SHELVES: &str = "shelves";
+const ELEVATION: &str = "elevation";
 
 /// A cabinet: the template it was copied from and its spec. In its job's document the spec's leaves are properties of an entity of kind [`CABINET`], keyed by their path in the spec (`size.width`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +139,11 @@ pub struct Spec {
     #[serde(rename = "type")]
     pub cabinet_type: String,
     pub size: Size,
+    pub toe: Toe,
+    pub top: String,
+    pub shelves: u8,
+    /// How high the cabinet's bottom sits off the floor.
+    pub elevation: Length,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +152,13 @@ pub struct Size {
     pub width: Length,
     pub height: Length,
     pub depth: Length,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Toe {
+    pub height: Length,
+    pub setback: Length,
 }
 
 impl Cabinet {
@@ -118,6 +174,13 @@ impl Cabinet {
                     height: template.height,
                     depth: template.depth,
                 },
+                toe: Toe {
+                    height: template.toe_height,
+                    setback: template.toe_setback,
+                },
+                top: template.top.clone(),
+                shelves: template.shelves,
+                elevation: template.elevation,
             },
         }
     }
@@ -147,13 +210,13 @@ impl Cabinet {
 
     /// `None` if a field of the cabinet entity is missing or unreadable.
     fn read(entity: &Entity) -> Option<Cabinet> {
-        let text = |key| match entity.props.get(key) {
-            Some(Value::Text(t)) => Some(t.clone()),
-            _ => None,
-        };
-        let length = |key| match entity.props.get(key) {
-            Some(Value::Length(l)) => Some(*l),
-            _ => None,
+        let prop = |key| entity.props.get(key);
+        let text = |key| prop(key).and_then(Value::as_text).map(str::to_string);
+        let length = |key| prop(key).and_then(Value::as_length);
+        let count = |key| {
+            prop(key)
+                .and_then(Value::as_int)
+                .and_then(|n| u8::try_from(n).ok())
         };
         Some(Cabinet {
             template_ref: Uuid::try_parse(&text(TEMPLATE_REF)?).ok()?,
@@ -165,6 +228,13 @@ impl Cabinet {
                     height: length(HEIGHT)?,
                     depth: length(DEPTH)?,
                 },
+                toe: Toe {
+                    height: length(TOE_HEIGHT)?,
+                    setback: length(TOE_SETBACK)?,
+                },
+                top: text(TOP)?,
+                shelves: count(SHELVES)?,
+                elevation: length(ELEVATION)?,
             },
         })
     }
@@ -175,6 +245,10 @@ impl Cabinet {
             name,
             cabinet_type,
             size,
+            toe,
+            top,
+            shelves,
+            elevation,
         } = &self.spec;
         BTreeMap::from([
             (
@@ -186,6 +260,11 @@ impl Cabinet {
             (WIDTH.into(), Value::Length(size.width)),
             (HEIGHT.into(), Value::Length(size.height)),
             (DEPTH.into(), Value::Length(size.depth)),
+            (TOE_HEIGHT.into(), Value::Length(toe.height)),
+            (TOE_SETBACK.into(), Value::Length(toe.setback)),
+            (TOP.into(), Value::Text(top.clone())),
+            (SHELVES.into(), Value::Int((*shelves).into())),
+            (ELEVATION.into(), Value::Length(*elevation)),
         ])
     }
 }

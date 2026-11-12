@@ -29,6 +29,11 @@ pub struct CabinetTemplate {
     pub width: Length,
     pub height: Length,
     pub depth: Length,
+    pub toe_height: Length,
+    pub toe_setback: Length,
+    pub top: String,
+    pub shelves: u8,
+    pub elevation: Length,
 }
 
 /// Every cabinet template in the Library, parsed once on first call.
@@ -65,7 +70,7 @@ mod tests {
 
     fn entry(id: &str) -> String {
         format!(
-            "id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\ntype = \"base\"\nwidth = 1\nheight = 1\ndepth = 1\n"
+            "id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\ntype = \"base\"\nwidth = 1\nheight = 1\ndepth = 1\ntoe_height = 1\ntoe_setback = 1\ntop = \"stretchers\"\nshelves = 1\nelevation = 0\n"
         )
     }
 

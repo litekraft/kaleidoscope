@@ -13,3 +13,26 @@ pub enum Value {
     Text(String),
     Ref(EntityId),
 }
+
+impl Value {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Value::Text(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn as_length(&self) -> Option<Length> {
+        match self {
+            Value::Length(l) => Some(*l),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
