@@ -484,6 +484,8 @@ fn lex_number(chars: &mut Peekable<Chars<'_>>) -> Result<Kind, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{BuildHasher, RandomState};
+
     use crate::Length;
 
     fn parse(text: &str) -> Result<Length, String> {
@@ -737,16 +739,15 @@ mod tests {
         assert!(failures.is_empty(), "{}", summary(header, &failures));
     }
 
-    /// The seed CI reads random text from. `KALEIDOSCOPE_FUZZ_SEED=<whole number>` reads from another, and every failure names the seed it ran with.
-    const FUZZ_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
     const FUZZ_CASES: usize = 20_000;
 
+    /// A fresh seed every run, so CI keeps reading new random text. `KALEIDOSCOPE_FUZZ_SEED=<whole number>` reruns the seed a failure names.
     fn fuzz_seed() -> u64 {
         match std::env::var("KALEIDOSCOPE_FUZZ_SEED") {
             Ok(seed) => seed.trim().parse().unwrap_or_else(|_| {
                 panic!("KALEIDOSCOPE_FUZZ_SEED={seed:?} is not a whole number")
             }),
-            Err(_) => FUZZ_SEED,
+            Err(_) => RandomState::new().hash_one(()),
         }
     }
 
