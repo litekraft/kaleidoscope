@@ -2,7 +2,10 @@ id = "01a1d0e3-2066-747f-822d-cb544a3a3d87"
 name = "Blum Clip Top Blumotion 110°, full overlay"
 source = "Blum concealed hinges catalog, hinges per door chart"
 plate = "Blum Clip mounting plate, 0 mm"
-# Hinges per door, by door height. Lengths are integer nanometres.
+
+# Every number that changes a part. Lengths are integer nanometres.
+[fit]
+# Hinges per door, by door height.
 bands = [
     { up_to = 914_400_000, hinges = 2 },   # 36"
     { up_to = 1_625_600_000, hinges = 3 }, # 64"

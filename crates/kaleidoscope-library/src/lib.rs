@@ -13,7 +13,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 pub use cabinet::CabinetTemplate;
-pub use hardware::{Hinge, HingeBand, Pull, ShelfPin, Slide};
+pub use hardware::{
+    Hinge, HingeBand, HingeFit, Pull, PullFit, ShelfPin, ShelfPinFit, Slide, SlideFit,
+};
 pub use uuid::Uuid;
 
 /// Every cabinet template in the Library.
@@ -142,11 +144,13 @@ mod tests {
     const V7: &str = "01a14f98-58bf-75ce-a7b2-000000000001";
 
     fn shelf_pin(id: &str) -> String {
-        format!("id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\npins_per_shelf = 4\n")
+        format!("id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\n[fit]\npins_per_shelf = 4\n")
     }
 
     fn pull(id: &str) -> String {
-        format!("id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\nhole_spacings = [1]\n")
+        format!(
+            "id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\nfinishes = []\n[fit]\nhole_spacings = [1]\n"
+        )
     }
 
     #[test]
@@ -200,7 +204,12 @@ mod tests {
         let [hinge] = hinges().unwrap() else {
             panic!("expected one hinge");
         };
-        let bands: Vec<_> = hinge.bands.iter().map(|b| (b.up_to, b.hinges)).collect();
+        let bands: Vec<_> = hinge
+            .fit
+            .bands
+            .iter()
+            .map(|b| (b.up_to, b.hinges))
+            .collect();
         assert_eq!(
             bands,
             [
@@ -218,12 +227,12 @@ mod tests {
             panic!("expected one slide");
         };
         assert_eq!(
-            slide.lengths,
+            slide.fit.lengths,
             ["9\"", "12\"", "15\"", "18\"", "21\""].map(len)
         );
-        assert_eq!(slide.depth_clearance, len("3/4\""));
-        assert_eq!(slide.box_width_deduction, len("13/32\""));
-        assert_eq!(slide.box_height_deduction, len("21mm"));
+        assert_eq!(slide.fit.depth_clearance, len("3/4\""));
+        assert_eq!(slide.fit.box_width_deduction, len("13/32\""));
+        assert_eq!(slide.fit.box_height_deduction, len("21mm"));
     }
 
     #[test]
@@ -231,7 +240,7 @@ mod tests {
         let pins: Vec<_> = shelf_pins()
             .unwrap()
             .iter()
-            .map(|p| p.pins_per_shelf)
+            .map(|p| p.fit.pins_per_shelf)
             .collect();
         assert_eq!(pins, [4]);
     }
@@ -242,7 +251,7 @@ mod tests {
             panic!("expected one pull");
         };
         assert_eq!(
-            pull.hole_spacings,
+            pull.fit.hole_spacings,
             ["96mm", "128mm", "160mm", "192mm", "224mm", "256mm"].map(len)
         );
     }

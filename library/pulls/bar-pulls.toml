@@ -1,7 +1,10 @@
 id = "01a1d0e4-0893-77d0-9fe1-b5023fb5e378"
-name = "Hickory Hardware Bar Pulls, stainless steel"
+name = "Hickory Hardware Bar Pulls"
 source = "Hickory Hardware Bar Pulls, stainless steel, HH075594-SS to HH075599-SS"
-# Lengths are integer nanometres.
+finishes = ["Stainless steel"]
+
+# Every number that changes a part. Lengths are integer nanometres.
+[fit]
 hole_spacings = [
     96_000_000,
     128_000_000,

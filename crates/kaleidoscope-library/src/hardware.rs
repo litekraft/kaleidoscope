@@ -1,4 +1,6 @@
 //! The hardware a cabinet lists (see "What hardware an MVP cabinet lists" in `docs/decisions.md`).
+//!
+//! Each entry splits its fit, every number that can change a part, from its look, everything else (see "Hardware entries split fit from look"). Fits compare by value: products with equal fits build the same cabinet.
 
 use kaleidoscope_core::Length;
 use serde::Deserialize;
@@ -22,8 +24,8 @@ pub(crate) const SHELF_PINS: Files<'static> = &[(
 )];
 
 pub(crate) const PULLS: Files<'static> = &[(
-    "bar-pull-stainless",
-    include_str!("../../../library/pulls/bar-pull-stainless.toml"),
+    "bar-pulls",
+    include_str!("../../../library/pulls/bar-pulls.toml"),
 )];
 
 /// A concealed hinge, each one on its own mounting plate.
@@ -34,6 +36,12 @@ pub struct Hinge {
     pub name: String,
     pub source: String,
     pub plate: String,
+    pub fit: HingeFit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HingeFit {
     /// How many hinges a door takes, by its height.
     pub bands: Vec<HingeBand>,
 }
@@ -54,6 +62,12 @@ pub struct Slide {
     pub name: String,
     pub source: String,
     pub locking_device: String,
+    pub fit: SlideFit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlideFit {
     pub lengths: Vec<Length>,
     /// A slide fits where its length plus this is within the cabinet's inside depth.
     pub depth_clearance: Length,
@@ -70,15 +84,28 @@ pub struct ShelfPin {
     pub id: Uuid,
     pub name: String,
     pub source: String,
+    pub fit: ShelfPinFit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShelfPinFit {
     pub pins_per_shelf: u8,
 }
 
-/// A pull for doors and drawer fronts, made in several hole spacings.
+/// A line of pulls for doors and drawer fronts, made in several hole spacings and finishes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pull {
     pub id: Uuid,
     pub name: String,
     pub source: String,
+    pub finishes: Vec<String>,
+    pub fit: PullFit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullFit {
     pub hole_spacings: Vec<Length>,
 }
