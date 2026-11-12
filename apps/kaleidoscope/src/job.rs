@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    Button, ComboBox, Key, KeyboardShortcut, Modifiers, RichText, TextEdit, TextureHandle, Ui,
+    Button, ComboBox, Key, KeyboardShortcut, Modifiers, TextEdit, TextureHandle, Ui,
 };
 use kaleidoscope_commands::Session;
 use kaleidoscope_doc::EntityId;
@@ -224,10 +224,7 @@ fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
         ui.horizontal(|ui| {
             ui.strong(name);
             ui.weak(cabinet_type);
-            ui.weak(
-                RichText::new(format!("{} × {} × {}", size.width, size.height, size.depth))
-                    .monospace(),
-            );
+            shell::size_label(ui, [size.width, size.height, size.depth]);
         });
     }
 }

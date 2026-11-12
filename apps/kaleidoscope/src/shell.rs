@@ -2,6 +2,7 @@
 //! area on the work ground.
 
 use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Ui};
+use kaleidoscope_core::Length;
 
 use crate::theme::{self, SIDE_PANEL_WIDTH, SPACE_2, SPACE_3, SPACE_4};
 
@@ -60,6 +61,20 @@ pub fn logo(texture: &egui::TextureHandle, size: f32, color: egui::Color32) -> e
     egui::Image::new(texture)
         .max_size(egui::Vec2::splat(size))
         .tint(color)
+}
+
+/// Width × height × depth, each showing its exact value on hover.
+pub fn size_label(ui: &mut Ui, lengths: [Length; 3]) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (i, length) in lengths.iter().enumerate() {
+            if i > 0 {
+                ui.weak(RichText::new(" × ").monospace());
+            }
+            ui.weak(RichText::new(length.to_string()).monospace())
+                .on_hover_text(length.to_exact_string());
+        }
+    });
 }
 
 /// Centres `text` in the remaining space, under `image` when there is one.

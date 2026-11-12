@@ -55,10 +55,9 @@ fn cabinets(ui: &mut Ui) {
     match cabinet_templates() {
         Ok(templates) => {
             for t in templates {
-                let [w, h, d] = [t.width, t.height, t.depth].map(|l| l.as_inches_f64());
                 ui.horizontal(|ui| {
                     ui.label(&t.name);
-                    ui.weak(format!("{w}\" × {h}\" × {d}\""));
+                    shell::size_label(ui, [t.width, t.height, t.depth]);
                 });
             }
         }
