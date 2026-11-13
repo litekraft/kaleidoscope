@@ -1,13 +1,13 @@
 # AGENTS.md
 
-Entry point for contributors and AI agents. Read these before doing anything:
+Entry point for contributors and AI agents. Read these before changing code:
 1. `docs/principles.md`: engineering rules.
 2. `docs/architecture.md`: crate layers.
 
 Each fact lives in exactly one file. Link to it rather than repeating it.
 
 ## Before you finish
-- `cargo fmt --all`, then `cargo xtask ci` (fmt check, clippy, tests, layering).
+- `cargo fmt --all`, then `cargo xtask ci`, the command CI runs (`cargo xtask` lists its steps).
 - Keep commits small and focused, with a clear subject line.
 
 ## Agent skills
