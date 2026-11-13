@@ -21,7 +21,7 @@ use crate::library::Category;
 use crate::shell::View;
 
 pub use crate::store::default_path;
-pub use crate::view3d::{DEPTH_BITS, SAMPLES};
+pub use crate::view3d::{DEPTH_BITS, SAMPLES, STENCIL_BITS};
 
 /// Decoded with `eframe::icon_data::from_png_bytes` and handed to [`Kaleidoscope::new`].
 pub const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");

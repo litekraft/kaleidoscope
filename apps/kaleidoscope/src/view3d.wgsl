@@ -51,17 +51,8 @@ fn vs_edge(
     @location(7) side: f32,
     i: Instance,
 ) -> EdgeOut {
-    var pa = u.view_proj * vec4<f32>(i.min + a * i.size, 1.0);
-    var pb = u.view_proj * vec4<f32>(i.min + b * i.size, 1.0);
-    if pa.z < 0.0 && pb.z < 0.0 {
-        return EdgeOut(vec4<f32>(0.0, 0.0, -1.0, 1.0), i.edge);
-    }
-    // Clipped to the near plane, so an end behind the camera never flips the edge across the screen.
-    if pa.z < 0.0 {
-        pa = mix(pa, pb, pa.z / (pa.z - pb.z));
-    } else if pb.z < 0.0 {
-        pb = mix(pb, pa, pb.z / (pb.z - pa.z));
-    }
+    let pa = u.view_proj * vec4<f32>(i.min + a * i.size, 1.0);
+    let pb = u.view_proj * vec4<f32>(i.min + b * i.size, 1.0);
     let delta = (pb.xy / pb.w - pa.xy / pa.w) * u.viewport;
     let len = length(delta);
     let dir = select(vec2<f32>(1.0, 0.0), delta / len, len > 0.00001);

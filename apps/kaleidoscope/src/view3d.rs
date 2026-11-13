@@ -1,5 +1,6 @@
 //! The job's 3D view: each cabinet as a box, drawn in egui's own render pass (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
+use std::collections::BTreeMap;
 use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable};
@@ -8,6 +9,7 @@ use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
+use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::Cabinet;
 
 use crate::theme::SPACE_4;
@@ -29,19 +31,18 @@ struct Scene {
 }
 
 impl Scene {
-    /// `cabinets` in creation order, which is the order they stand along the wall.
-    fn new<'a>(cabinets: impl IntoIterator<Item = &'a Cabinet>, aspect: f32) -> Self {
-        let mut x = 0.0;
+    /// Cabinets stand along the wall in ID order, which UUIDv7 IDs make their creation order.
+    fn new(cabinets: &BTreeMap<EntityId, Cabinet>, aspect: f32) -> Self {
+        let mut x = Length::ZERO;
         let boxes: Vec<Instance> = cabinets
-            .into_iter()
+            .values()
             .map(|cabinet| {
                 let size = cabinet.spec.size;
-                let size = [size.width, size.height, size.depth].map(inches);
-                let min = [x, 0.0, 0.0];
-                x += size[0];
+                let min = [inches(x), 0.0, 0.0];
+                x = Length::from_nm(x.nm().saturating_add(size.width.nm()));
                 Instance {
                     min,
-                    size,
+                    size: [size.width, size.height, size.depth].map(inches),
                     face: BIRCH,
                     edge: shade(BIRCH),
                 }
@@ -49,7 +50,7 @@ impl Scene {
             .collect();
         let corners: Vec<Vec3> = boxes.iter().flat_map(Instance::corners).collect();
         Scene {
-            view_proj: opening_view(&corners, aspect),
+            view_proj: home_view(&corners, aspect),
             boxes,
         }
     }
@@ -58,24 +59,28 @@ impl Scene {
 impl Instance {
     fn corners(&self) -> [Vec3; 8] {
         let (min, size) = (Vec3::from(self.min), Vec3::from(self.size));
-        std::array::from_fn(|i| {
-            min + size * Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32)
-        })
+        std::array::from_fn(|i| min + size * unit_corner(i))
     }
 }
 
+/// Corner `i` of the unit cube, from 0 at the origin to 7 opposite it.
+fn unit_corner(i: usize) -> Vec3 {
+    Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2 & 1) as f32)
+}
+
 const LENS: f32 = 30.0_f32.to_radians();
-const OPENING_RIGHT: f32 = 28.0_f32.to_radians();
-const OPENING_UP: f32 = 16.0_f32.to_radians();
+/// The home view, which the view opens on, looks from this far right of straight on and this far up.
+const HOME_RIGHT: f32 = 28.0_f32.to_radians();
+const HOME_UP: f32 = 16.0_f32.to_radians();
 /// How much larger than the cabinets the frame is.
 const FRAME_PAD: f32 = 1.08;
 /// The least distance from the eye to any point, in inches, so the near plane never reaches zero.
 const MIN_DEPTH: f32 = 1.0;
 
-/// Looks at the middle of `points` from the opening direction, as close as fits every point in a viewport of `aspect`.
-fn opening_view(points: &[Vec3], aspect: f32) -> Mat4 {
-    let (right_sin, right_cos) = OPENING_RIGHT.sin_cos();
-    let (up_sin, up_cos) = OPENING_UP.sin_cos();
+/// Looks at the middle of `points` from the home direction, as close as fits every point in a viewport of `aspect`.
+fn home_view(points: &[Vec3], aspect: f32) -> Mat4 {
+    let (right_sin, right_cos) = HOME_RIGHT.sin_cos();
+    let (up_sin, up_cos) = HOME_UP.sin_cos();
     let back = Vec3::new(up_cos * right_sin, up_sin, up_cos * right_cos);
     let right = Vec3::new(right_cos, 0.0, -right_sin);
     let up = back.cross(right);
@@ -113,8 +118,9 @@ fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
 }
 
-/// The window's depth buffer and multisampling, handed to eframe at startup. The view's pipelines are built for the same pass.
+/// The window's depth, stencil and multisample settings, handed to eframe at startup. The view's pipelines are built for the same pass.
 pub const DEPTH_BITS: u8 = 32;
+pub const STENCIL_BITS: u8 = 0;
 pub const SAMPLES: u16 = 4;
 
 #[derive(Default)]
@@ -125,11 +131,11 @@ pub struct View3d {
 
 impl View3d {
     /// Fills the space left in `ui`, or shows why it can't.
-    pub fn ui<'a>(
+    pub fn ui(
         &mut self,
         ui: &mut Ui,
         render_state: Option<&RenderState>,
-        cabinets: impl IntoIterator<Item = &'a Cabinet>,
+        cabinets: &BTreeMap<EntityId, Cabinet>,
     ) {
         let started = self.started.get_or_insert_with(|| {
             render_state
@@ -217,10 +223,9 @@ fn cube_faces() -> (Vec<FaceVertex>, Vec<u16>) {
 
 /// Two triangles for each of the unit cube's 12 edges, widened to a pixel by the shader.
 fn cube_edges() -> Vec<EdgeVertex> {
-    let corner = |i: u8| [i & 1, i >> 1 & 1, i >> 2 & 1].map(f32::from);
     let mut vertices = Vec::new();
-    for a in 0..8u8 {
-        for axis in [1u8, 2, 4] {
+    for a in 0..8 {
+        for axis in [1, 2, 4] {
             if a & axis != 0 {
                 continue;
             }
@@ -233,8 +238,8 @@ fn cube_edges() -> Vec<EdgeVertex> {
                 (0.0, 1.0),
             ] {
                 vertices.push(EdgeVertex {
-                    a: corner(a),
-                    b: corner(a | axis),
+                    a: unit_corner(a).into(),
+                    b: unit_corner(a | axis).into(),
                     along,
                     side,
                 });
@@ -265,8 +270,10 @@ impl Gpu {
         if renderer.callback_resources.contains::<Gpu>() {
             return Ok(());
         }
-        let depth = egui_wgpu::depth_format_from_bits(DEPTH_BITS, 0)
-            .ok_or_else(|| format!("no {DEPTH_BITS}-bit depth format"))?;
+        let depth =
+            egui_wgpu::depth_format_from_bits(DEPTH_BITS, STENCIL_BITS).ok_or_else(|| {
+                format!("no format with {DEPTH_BITS}-bit depth and {STENCIL_BITS}-bit stencil")
+            })?;
         let device = &render_state.device;
         let scopes = [
             wgpu::ErrorFilter::Validation,
@@ -555,7 +562,7 @@ mod tests {
             (1, cabinet(18.0, 34.5, 24.0)),
             (2, cabinet(30.0, 30.0, 12.0)),
         ]);
-        let placed: Vec<_> = Scene::new(cabinets.values(), 1.6)
+        let placed: Vec<_> = Scene::new(&cabinets, 1.6)
             .boxes
             .iter()
             .map(|b| (b.min, b.size))
@@ -572,7 +579,7 @@ mod tests {
 
     #[test]
     fn edges_are_a_darker_shade_of_their_box() {
-        let scene = Scene::new([&cabinet(24.0, 34.5, 24.0)], 1.6);
+        let scene = Scene::new(&job(&[(1, cabinet(24.0, 34.5, 24.0))]), 1.6);
         let [Instance { face, edge, .. }] = scene.boxes[..] else {
             panic!("one box per cabinet");
         };
@@ -596,12 +603,12 @@ mod tests {
     }
 
     #[test]
-    fn the_opening_view_looks_through_a_30_degree_lens_from_28_degrees_right_and_16_up() {
+    fn the_home_view_looks_through_a_30_degree_lens_from_28_degrees_right_and_16_up() {
         let cabinets = job(&[
             (1, cabinet(18.0, 34.5, 24.0)),
             (2, cabinet(36.0, 84.0, 24.0)),
         ]);
-        let scene = Scene::new(cabinets.values(), 1.6);
+        let scene = Scene::new(&cabinets, 1.6);
         let look = ray(&scene, 0.0, 0.0);
         let right = (-look.x).atan2(-look.z).to_degrees();
         let up = (-look.y).asin().to_degrees();
@@ -614,24 +621,28 @@ mod tests {
     }
 
     #[test]
-    fn the_opening_view_fits_every_box_snugly_in_frame() {
+    fn the_home_view_fits_every_box_snugly_in_frame() {
         let base = cabinet(24.0, 34.5, 24.0);
         let tall = cabinet(30.0, 96.0, 24.0);
         let wall = cabinet(36.0, 30.0, 12.0);
         for count in [1, 3, 12] {
-            let cabinets: Vec<_> = [&base, &tall, &wall]
-                .into_iter()
-                .cycle()
+            let cabinets: Vec<_> = (1..)
+                .zip([&base, &tall, &wall].into_iter().cycle().cloned())
                 .take(count)
                 .collect();
+            let cabinets = job(&cabinets);
             for aspect in [0.5, 1.6, 3.0] {
-                let scene = Scene::new(cabinets.iter().copied(), aspect);
+                let scene = Scene::new(&cabinets, aspect);
                 let mut reach = 0.0_f32;
                 for b in &scene.boxes {
                     for i in 0..8 {
                         let corner = Vec3::from(b.min)
                             + Vec3::from(b.size)
-                                * Vec3::new((i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32);
+                                * Vec3::new(
+                                    (i & 1) as f32,
+                                    (i >> 1 & 1) as f32,
+                                    (i >> 2 & 1) as f32,
+                                );
                         let p = scene.view_proj.project_point3(corner);
                         assert!(
                             p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
@@ -650,7 +661,7 @@ mod tests {
 
     #[test]
     fn a_job_with_no_cabinets_draws_nothing_through_a_sound_view() {
-        let scene = Scene::new([], 1.6);
+        let scene = Scene::new(&BTreeMap::new(), 1.6);
         assert_eq!(scene.boxes, []);
         assert!(scene.view_proj.is_finite(), "{}", scene.view_proj);
         assert!(scene.view_proj.determinant() != 0.0, "{}", scene.view_proj);

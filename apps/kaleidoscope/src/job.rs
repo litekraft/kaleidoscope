@@ -107,7 +107,7 @@ impl OpenJob {
         // Read after the side panel, so a cabinet added there shows in this frame.
         let cabinets = self.cabinets();
         shell::canvas(ui, |ui| {
-            self.view.ui(ui, render_state, cabinets.values());
+            self.view.ui(ui, render_state, &cabinets);
             if cabinets.is_empty() {
                 let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
                 shell::empty_state(ui, Some(logo), "No cabinets yet");
