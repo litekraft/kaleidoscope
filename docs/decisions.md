@@ -267,7 +267,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A migration writes each saved cabinet's toe and top by its type, 0 shelves and no openings.
 - **Consequences:**
   - A cabinet keeps its ID through every front edit, and so its place in the run. Swapping it to another template can keep both.
-  - The opening table references cabinets. Saves update a changed cabinet in place, so its openings stay through every edit to it (see the SQLite decision).
+  - The opening table references cabinets, and a cabinet's openings stay through every edit to it (see the SQLite decision).
   - Hinge side arrives with hinge boring. Until then it would change no part and no hardware count, and a single door's pull stays at its right edge in 3D.
   - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
   - Insert entities arrive by migration with the second kind of insert.
