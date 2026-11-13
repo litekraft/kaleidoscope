@@ -1,10 +1,11 @@
-//! The job's 3D view: each cabinet as a box, drawn in egui's own render pass (see `docs/decisions.md`, how the MVP 3D view looks and moves).
+//! The job's 3D view: each cabinet as a box, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
 use std::collections::BTreeMap;
 use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable};
-use eframe::egui::{Frame, PaintCallbackInfo, Ui};
+use eframe::egui::emath::GuiRounding as _;
+use eframe::egui::{Color32, Frame, Rect, TextureId, Ui, Vec2, pos2};
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
@@ -118,15 +119,15 @@ fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
 }
 
-/// The window's depth, stencil and multisample settings, handed to eframe at startup. The view's pipelines are built for the same pass.
-pub const DEPTH_BITS: u8 = 32;
-pub const STENCIL_BITS: u8 = 0;
-pub const SAMPLES: u16 = 4;
+/// The view's texture is in the one format egui shows from wgpu. It holds colours as the shader writes them, and the multisample resolve leaves edge pixels with premultiplied alpha, as egui blends them.
+const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const SAMPLES: u32 = 4;
 
 #[derive(Default)]
 pub struct View3d {
-    /// `None` until the view first shows, then whether its GPU resources could be made.
-    started: Option<Result<(), String>>,
+    /// Why the view can't draw, once it fails. The view shows it in its place from then on.
+    error: Option<String>,
 }
 
 impl View3d {
@@ -137,34 +138,81 @@ impl View3d {
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
     ) {
-        let started = self.started.get_or_insert_with(|| {
-            render_state
+        // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
+        let rect = ui
+            .available_rect_before_wrap()
+            .round_to_pixels(ui.pixels_per_point());
+        if self.error.is_none() && rect.width() >= 1.0 && rect.height() >= 1.0 {
+            let scene = Scene::new(cabinets, rect.aspect_ratio());
+            let pixels = (rect.size() * ui.pixels_per_point())
+                .round()
+                .max(Vec2::splat(1.0));
+            let drawn = render_state
                 .ok_or_else(|| "the window has no wgpu renderer".to_owned())
-                .and_then(Gpu::install)
-        });
-        if let Err(error) = started {
+                .and_then(|render_state| {
+                    draw(render_state, &scene, [pixels.x as u32, pixels.y as u32])
+                });
+            match drawn {
+                Ok(texture) => {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(texture, rect, uv, Color32::WHITE);
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(error) = &self.error {
             Frame::NONE.inner_margin(SPACE_4).show(ui, |ui| {
-                let message = format!("The 3D view could not start: {error}");
+                let message = format!("The 3D view could not draw: {error}");
                 ui.colored_label(ui.visuals().error_fg_color, message);
             });
-            return;
         }
-        let rect = ui.available_rect_before_wrap();
-        if rect.width() < 1.0 || rect.height() < 1.0 {
-            return;
-        }
-        let scene = Scene::new(cabinets, rect.aspect_ratio());
-        let pixels = rect.size() * ui.ctx().pixels_per_point();
-        let draw = Draw {
-            uniforms: Uniforms {
-                view_proj: scene.view_proj.to_cols_array(),
-                viewport: pixels.into(),
-                _pad: [0.0; 2],
-            },
-            boxes: scene.boxes,
-        };
-        ui.painter()
-            .add(egui_wgpu::Callback::new_paint_callback(rect, draw));
+    }
+}
+
+/// Draws `scene` into the view's texture at `size` physical pixels and returns the texture for egui to show.
+fn draw(render_state: &RenderState, scene: &Scene, size: [u32; 2]) -> Result<TextureId, String> {
+    let device = &render_state.device;
+    let mut renderer = render_state.renderer.write();
+    // One `Gpu` per window, kept in egui's callback resources so every job view shares it. It leaves the map while it draws, since drawing also registers its texture with the renderer.
+    let mut gpu = match renderer.callback_resources.remove::<Gpu>() {
+        Some(gpu) => gpu,
+        None => captured(device, || Gpu::new(device))?,
+    };
+    let drawn = captured(device, || {
+        gpu.draw(device, &render_state.queue, &mut renderer, scene, size)
+    });
+    renderer.callback_resources.insert(gpu);
+    drawn
+}
+
+/// Runs `f`, returning every GPU error it causes instead of handing them to wgpu, which panics on errors nobody captures.
+fn captured<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, String> {
+    let scopes = [
+        wgpu::ErrorFilter::Validation,
+        wgpu::ErrorFilter::OutOfMemory,
+        wgpu::ErrorFilter::Internal,
+    ]
+    .map(|filter| device.push_error_scope(filter));
+    let value = f();
+    // Native wgpu settles a scope as it pops, so one poll answers without an async runtime. Scopes pop in reverse.
+    let errors: Vec<String> = scopes
+        .into_iter()
+        .rev()
+        .filter_map(|scope| {
+            let mut popped = std::pin::pin!(scope.pop());
+            match popped
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+            {
+                Poll::Ready(error) => error.map(|e| e.to_string()),
+                Poll::Pending => Some("the GPU did not answer".to_owned()),
+            }
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(value)
+    } else {
+        Err(errors.join("\n"))
     }
 }
 
@@ -249,7 +297,7 @@ fn cube_edges() -> Vec<EdgeVertex> {
     vertices
 }
 
-/// The view's pipelines and buffers, kept in egui's callback resources so every job view shares them.
+/// The view's pipelines, buffers and texture.
 struct Gpu {
     faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
@@ -261,50 +309,81 @@ struct Gpu {
     edge_vertices: wgpu::Buffer,
     edge_vertex_count: u32,
     instances: wgpu::Buffer,
+    /// Made at the view's size on first draw, and again whenever the size changes.
+    target: Option<Target>,
+}
+
+/// What the view draws into, `size` physical pixels: multisampled colour and depth, resolved into the texture egui shows.
+struct Target {
+    size: [u32; 2],
+    colour: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    resolved: wgpu::TextureView,
+    texture: TextureId,
+}
+
+impl Target {
+    /// Registers the resolved texture with egui as `texture`, or as a new texture when `None`.
+    fn new(
+        device: &wgpu::Device,
+        renderer: &mut egui_wgpu::Renderer,
+        size: [u32; 2],
+        texture: Option<TextureId>,
+    ) -> Self {
+        let view = |label, format, sample_count, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let resolved = view(
+            "view3d",
+            COLOUR,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let filter = wgpu::FilterMode::Linear;
+        let texture = match texture {
+            Some(id) => {
+                renderer.update_egui_texture_from_wgpu_texture(device, &resolved, filter, id);
+                id
+            }
+            None => renderer.register_native_texture(device, &resolved, filter),
+        };
+        Target {
+            size,
+            colour: view(
+                "view3d samples",
+                COLOUR,
+                SAMPLES,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            ),
+            depth: view(
+                "view3d depth",
+                DEPTH,
+                SAMPLES,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            ),
+            resolved,
+            texture,
+        }
+    }
 }
 
 impl Gpu {
-    /// Makes the view's GPU resources once per window. wgpu panics on errors nobody captures, so every error while making them is captured and returned instead.
-    fn install(render_state: &RenderState) -> Result<(), String> {
-        let mut renderer = render_state.renderer.write();
-        if renderer.callback_resources.contains::<Gpu>() {
-            return Ok(());
-        }
-        let depth =
-            egui_wgpu::depth_format_from_bits(DEPTH_BITS, STENCIL_BITS).ok_or_else(|| {
-                format!("no format with {DEPTH_BITS}-bit depth and {STENCIL_BITS}-bit stencil")
-            })?;
-        let device = &render_state.device;
-        let scopes = [
-            wgpu::ErrorFilter::Validation,
-            wgpu::ErrorFilter::OutOfMemory,
-            wgpu::ErrorFilter::Internal,
-        ]
-        .map(|filter| device.push_error_scope(filter));
-        let gpu = Gpu::new(device, render_state.target_format, depth);
-        // Native wgpu settles a scope as it pops, so one poll answers without an async runtime. Scopes pop in reverse.
-        let errors: Vec<String> = scopes
-            .into_iter()
-            .rev()
-            .filter_map(|scope| {
-                let mut popped = std::pin::pin!(scope.pop());
-                match popped
-                    .as_mut()
-                    .poll(&mut Context::from_waker(Waker::noop()))
-                {
-                    Poll::Ready(error) => error.map(|e| e.to_string()),
-                    Poll::Pending => Some("the GPU did not answer".to_owned()),
-                }
-            })
-            .collect();
-        if !errors.is_empty() {
-            return Err(errors.join("\n"));
-        }
-        renderer.callback_resources.insert(gpu);
-        Ok(())
-    }
-
-    fn new(device: &wgpu::Device, target: wgpu::TextureFormat, depth: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("view3d"),
             source: wgpu::ShaderSource::Wgsl(include_str!("view3d.wgsl").into()),
@@ -374,21 +453,21 @@ impl Gpu {
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: depth,
+                    format: DEPTH,
                     depth_write_enabled: Some(true),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: wgpu::StencilState::default(),
                     bias,
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: u32::from(SAMPLES),
+                    count: SAMPLES,
                     ..Default::default()
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(entry.1),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(target.into())],
+                    targets: &[Some(COLOUR.into())],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -453,7 +532,80 @@ impl Gpu {
             ),
             edge_vertex_count: edge_vertices.len() as u32,
             instances: instance_buffer(device, INSTANCE_BUFFER_START),
+            target: None,
         }
+    }
+
+    /// Draws `scene` into the view's texture, made anew whenever `size` changes, and returns the texture.
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        renderer: &mut egui_wgpu::Renderer,
+        scene: &Scene,
+        size: [u32; 2],
+    ) -> TextureId {
+        let target = match self.target.take() {
+            Some(target) if target.size == size => target,
+            old => Target::new(device, renderer, size, old.map(|t| t.texture)),
+        };
+        let uniforms = Uniforms {
+            view_proj: scene.view_proj.to_cols_array(),
+            viewport: size.map(|s| s as f32),
+            _pad: [0.0; 2],
+        };
+        queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        let boxes: &[u8] = bytemuck::cast_slice(&scene.boxes);
+        let needed = boxes.len() as u64;
+        if needed > self.instances.size() {
+            self.instances = instance_buffer(device, needed.next_power_of_two());
+        }
+        if !boxes.is_empty() {
+            queue.write_buffer(&self.instances, 0, boxes);
+        }
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("view3d"),
+        });
+        {
+            // Only the resolved texture outlives the pass.
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("view3d"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.colour,
+                    depth_slice: None,
+                    resolve_target: Some(&target.resolved),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            let count = scene.boxes.len() as u32;
+            if count > 0 {
+                pass.set_bind_group(0, &self.bind, &[]);
+                pass.set_vertex_buffer(1, self.instances.slice(..));
+                pass.set_pipeline(&self.faces);
+                pass.set_vertex_buffer(0, self.face_vertices.slice(..));
+                pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..self.face_index_count, 0, 0..count);
+                pass.set_pipeline(&self.edges);
+                pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
+                pass.draw(0..self.edge_vertex_count, 0..count);
+            }
+        }
+        queue.submit([encoder.finish()]);
+        let texture = target.texture;
+        self.target = Some(target);
+        texture
     }
 }
 
@@ -467,61 +619,6 @@ fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
-}
-
-/// One frame of the view, handed to egui's render pass.
-struct Draw {
-    uniforms: Uniforms,
-    boxes: Vec<Instance>,
-}
-
-impl egui_wgpu::CallbackTrait for Draw {
-    fn prepare(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        _screen: &egui_wgpu::ScreenDescriptor,
-        _encoder: &mut wgpu::CommandEncoder,
-        resources: &mut egui_wgpu::CallbackResources,
-    ) -> Vec<wgpu::CommandBuffer> {
-        let Some(gpu) = resources.get_mut::<Gpu>() else {
-            return Vec::new();
-        };
-        queue.write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&self.uniforms));
-        let boxes: &[u8] = bytemuck::cast_slice(&self.boxes);
-        let needed = boxes.len() as u64;
-        if needed > gpu.instances.size() {
-            gpu.instances = instance_buffer(device, needed.next_power_of_two());
-        }
-        if !boxes.is_empty() {
-            queue.write_buffer(&gpu.instances, 0, boxes);
-        }
-        Vec::new()
-    }
-
-    fn paint(
-        &self,
-        _info: PaintCallbackInfo,
-        pass: &mut wgpu::RenderPass<'static>,
-        resources: &egui_wgpu::CallbackResources,
-    ) {
-        let Some(gpu) = resources.get::<Gpu>() else {
-            return;
-        };
-        let count = self.boxes.len() as u32;
-        if count == 0 {
-            return;
-        }
-        pass.set_bind_group(0, &gpu.bind, &[]);
-        pass.set_vertex_buffer(1, gpu.instances.slice(..));
-        pass.set_pipeline(&gpu.faces);
-        pass.set_vertex_buffer(0, gpu.face_vertices.slice(..));
-        pass.set_index_buffer(gpu.face_indices.slice(..), wgpu::IndexFormat::Uint16);
-        pass.draw_indexed(0..gpu.face_index_count, 0, 0..count);
-        pass.set_pipeline(&gpu.edges);
-        pass.set_vertex_buffer(0, gpu.edge_vertices.slice(..));
-        pass.draw(0..gpu.edge_vertex_count, 0..count);
-    }
 }
 
 #[cfg(test)]

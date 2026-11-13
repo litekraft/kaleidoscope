@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use eframe::egui;
-use kaleidoscope::{DEPTH_BITS, Kaleidoscope, LOGO_PNG, SAMPLES, STENCIL_BITS, default_path};
+use kaleidoscope::{Kaleidoscope, LOGO_PNG, default_path};
 
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
@@ -21,9 +21,6 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([640.0, 400.0])
             .with_icon(Arc::new(decode(ICON_PNG)?)),
-        depth_buffer: DEPTH_BITS,
-        stencil_buffer: STENCIL_BITS,
-        multisampling: SAMPLES,
         ..Default::default()
     };
     eframe::run_native(

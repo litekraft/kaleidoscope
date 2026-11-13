@@ -345,13 +345,13 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Reset view, at the top right of the view, and the Home key return to the opening view. `F` frames the selection, and double-clicking a cabinet frames it.
   - The camera keeps the floor and wall in frame as the kitchen grows or shrinks, easing over about a third of a second. Dragging, panning or zooming hands the camera to the shop until Reset view. Selecting never moves it.
   - Cabinets glide to a new size and place over about a quarter of a second, taking the rest of their run with them. A new cabinet opens out from its left edge. Only the picture glides: the model holds the new value at once, and adding or removing a front shows at once.
-  - The view draws in egui's own render pass through a paint callback, with a 32-bit depth buffer and 4× MSAA. Parts are instanced boxes, and a click picks with a ray against each cabinet's box.
+  - The view draws into its own texture, with a 32-bit depth buffer and 4× MSAA, and egui shows the texture as an image. Parts are instanced boxes, and a click picks with a ray against each cabinet's box.
 - **Consequences:**
   - Birch and warm white stand for every cabinet until materials and finishes arrive, which bring each cabinet its own colours.
   - A pull's place is only for the picture and changes no part. Stored offsets replace the rule with the handle editor and its drilling (see what hardware an MVP cabinet lists).
   - Hinge side moves a single door's pull when it arrives (see what a shop sets on an MVP cabinet).
   - The orbit limits suit one straight wall. Islands and L- and U-shaped layouts bring views from every side.
-  - 4× MSAA covers the whole window on every screen, at about 32 bytes per physical pixel. An offscreen texture keeps it to the 3D view if that proves too much for a shop's machine.
+  - The view's texture, depth buffer and 4× MSAA take about 36 bytes per physical pixel of the view, and the window itself needs no depth buffer or MSAA. Whatever draws the app draws the view as well, such as `cargo xtask shot` and UI tests that render.
 
 ## 2026-11-09: What the MVP panels and hardware list shows
 - **Context:** The list is what a shop carries from the screen to the saw and to its suppliers. The MVP has no nesting or labels. Selecting a cabinet shows that cabinet alone, so a list across cabinets earns its place with totals: how many of each panel to cut and which cabinets they go to.
