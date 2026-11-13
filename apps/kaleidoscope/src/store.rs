@@ -409,20 +409,27 @@ mod tests {
             .execute(&mut store.conn)
     }
 
-    /// The name of each room the database holds for `job_id`.
-    fn room_names(store: &mut Store, job_id: Uuid) -> Vec<String> {
+    /// The `text` column of each row `sql` returns.
+    fn texts(conn: &mut SqliteConnection, sql: &str) -> Vec<String> {
         #[derive(QueryableByName)]
-        struct Name {
+        struct Row {
             #[diesel(sql_type = Text)]
-            name: String,
+            text: String,
         }
-        diesel::sql_query("SELECT name FROM room WHERE job_id = ?")
-            .bind::<Text, _>(job_id.to_string())
-            .load::<Name>(&mut store.conn)
+        diesel::sql_query(sql)
+            .load::<Row>(conn)
             .unwrap()
             .into_iter()
-            .map(|r| r.name)
+            .map(|r| r.text)
             .collect()
+    }
+
+    /// The name of each room the database holds for `job_id`.
+    fn room_names(store: &mut Store, job_id: Uuid) -> Vec<String> {
+        texts(
+            &mut store.conn,
+            &format!("SELECT name AS text FROM room WHERE job_id = '{job_id}'"),
+        )
     }
 
     fn table_count(store: &mut Store, table: &str) -> i64 {
@@ -711,17 +718,7 @@ mod tests {
     }
 
     fn notes(store: &mut Store) -> Vec<String> {
-        #[derive(QueryableByName)]
-        struct Note {
-            #[diesel(sql_type = Text)]
-            text: String,
-        }
-        diesel::sql_query("SELECT text FROM note ORDER BY text")
-            .load::<Note>(&mut store.conn)
-            .unwrap()
-            .into_iter()
-            .map(|n| n.text)
-            .collect()
+        texts(&mut store.conn, "SELECT text FROM note ORDER BY text")
     }
 
     #[test]
@@ -1069,20 +1066,13 @@ mod tests {
             Store::open(&db.0),
             Err(StoreError::UnknownMigration(v)) if v == "20991231000000"
         ));
-        let tables: Vec<String> =
-            diesel::sql_query("SELECT name FROM sqlite_schema WHERE type = 'table'")
-                .load::<TableName>(&mut newer)
-                .unwrap()
-                .into_iter()
-                .map(|t| t.name)
-                .collect();
-        assert_eq!(tables, ["__diesel_schema_migrations"]);
-    }
-
-    #[derive(QueryableByName)]
-    struct TableName {
-        #[diesel(sql_type = Text)]
-        name: String,
+        assert_eq!(
+            texts(
+                &mut newer,
+                "SELECT name AS text FROM sqlite_schema WHERE type = 'table'"
+            ),
+            ["__diesel_schema_migrations"]
+        );
     }
 
     #[test]
