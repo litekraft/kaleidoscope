@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    Button, ComboBox, Key, KeyboardShortcut, Modifiers, TextEdit, TextureHandle, Ui,
+    Button, ComboBox, Key, KeyboardShortcut, Modifiers, ScrollArea, TextEdit, TextureHandle, Ui,
 };
+use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_library::cabinet_templates;
@@ -17,6 +18,7 @@ use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
 use crate::theme::{SPACE_2, SPACE_3};
+use crate::view3d::View3d;
 
 const NEW_NAME: &str = "Untitled job";
 const LOGO_SIZE: f32 = 240.0;
@@ -35,6 +37,7 @@ pub struct OpenJob {
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
     error: Option<String>,
+    view: View3d,
 }
 
 impl OpenJob {
@@ -54,6 +57,7 @@ impl OpenJob {
             saved_cabinets: cabinets,
             rename: false,
             error: None,
+            view: View3d::default(),
         })
     }
 
@@ -70,7 +74,15 @@ impl OpenJob {
     }
 
     /// `false` once the user goes back to the job list.
-    pub fn ui(&mut self, ui: &mut Ui, store: &mut Store, logo: &TextureHandle) -> bool {
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Store,
+        logo: &TextureHandle,
+        render_state: Option<&RenderState>,
+    ) -> bool {
+        // Undo and redo land before anything draws, so this frame shows their result.
+        self.shortcuts(ui, store);
         let mut open = true;
         shell::side_panel(ui, "job_fields", |ui| {
             if ui
@@ -89,17 +101,18 @@ impl OpenJob {
                 ui.add_space(SPACE_2);
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
+            ui.add_space(SPACE_3);
+            cabinet_list(ui, &self.cabinets());
         });
+        // Read after the side panel, so a cabinet added there shows in this frame.
         let cabinets = self.cabinets();
-        shell::work_area(ui, |ui| {
+        shell::canvas(ui, |ui| {
+            self.view.ui(ui, render_state, cabinets.values());
             if cabinets.is_empty() {
                 let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
                 shell::empty_state(ui, Some(logo), "No cabinets yet");
-            } else {
-                cabinet_list(ui, &cabinets);
             }
         });
-        self.shortcuts(ui, store);
         open
     }
 
@@ -219,19 +232,22 @@ impl OpenJob {
 }
 
 fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
-    for cabinet in cabinets.values() {
-        let Spec {
-            name,
-            cabinet_type,
-            size,
-            ..
-        } = &cabinet.spec;
-        ui.horizontal(|ui| {
-            ui.strong(name);
-            ui.weak(cabinet_type);
+    ScrollArea::vertical().show(ui, |ui| {
+        for cabinet in cabinets.values() {
+            let Spec {
+                name,
+                cabinet_type,
+                size,
+                ..
+            } = &cabinet.spec;
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(name);
+                ui.weak(cabinet_type);
+            });
             shell::size_label(ui, [size.width, size.height, size.depth]);
-        });
-    }
+            ui.add_space(SPACE_2);
+        }
+    });
 }
 
 #[cfg(test)]

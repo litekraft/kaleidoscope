@@ -8,6 +8,7 @@ mod shell;
 mod store;
 mod theme;
 mod thumbnail;
+mod view3d;
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ use crate::library::Category;
 use crate::shell::View;
 
 pub use crate::store::default_path;
+pub use crate::view3d::{DEPTH_BITS, SAMPLES};
 
 /// Decoded with `eframe::icon_data::from_png_bytes` and handed to [`Kaleidoscope::new`].
 pub const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
@@ -51,10 +53,10 @@ impl Kaleidoscope {
 }
 
 impl eframe::App for Kaleidoscope {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         shell::top_bar(ui, &mut self.view);
         match self.view {
-            View::Jobs => self.jobs.ui(ui, &self.logo),
+            View::Jobs => self.jobs.ui(ui, &self.logo, frame.wgpu_render_state()),
             View::Machine => machine::ui(ui),
             View::Library => library::ui(ui, &mut self.category),
         }

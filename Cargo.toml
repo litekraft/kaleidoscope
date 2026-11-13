@@ -24,6 +24,8 @@ toml = { version = "1", default-features = false, features = ["std", "parse", "s
 uuid = { version = "1", features = ["serde"] }
 eframe = "0.37"
 egui_kittest = { version = "0.37", features = ["eframe"] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.34", default-features = false, features = ["std"] }
 image-webp = "0.2"
 diesel = { version = "2.3", default-features = false, features = ["sqlite"] }
 diesel_migrations = { version = "2.3", features = ["sqlite"] }
