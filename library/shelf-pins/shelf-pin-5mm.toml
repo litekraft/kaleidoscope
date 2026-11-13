@@ -1,0 +1,7 @@
+id = "01a1d0e3-d13f-7304-90aa-d06fe0472974"
+name = "5 mm shelf pin"
+source = "The 32 mm system: 5 mm holes on a 32 mm pitch"
+
+# Every number that changes a part.
+[fit]
+pins_per_shelf = 4

@@ -1,7 +1,7 @@
 //! The Library view: cabinet templates, materials and hardware shared by every job.
 
 use eframe::egui::{Align, Button, Layout, RichText, Ui};
-use kaleidoscope_library::cabinet_templates;
+use kaleidoscope_library::{LibraryError, cabinet_templates, hinges, pulls, shelf_pins, slides};
 
 use crate::{shell, theme};
 
@@ -41,28 +41,42 @@ pub fn ui(ui: &mut Ui, category: &mut Category) {
     });
     shell::work_area(ui, |ui| {
         ui.heading(category.name());
-        match category {
+        let shown = match category {
             Category::Cabinets => cabinets(ui),
             Category::Materials => {
                 ui.label(STOCK);
+                Ok(())
             }
-            Category::Hardware => shell::empty_state(ui, None, "No hardware yet"),
+            Category::Hardware => hardware(ui),
+        };
+        if let Err(e) = shown {
+            ui.label(RichText::new(e.to_string()).color(ui.visuals().error_fg_color));
         }
     });
 }
 
-fn cabinets(ui: &mut Ui) {
-    match cabinet_templates() {
-        Ok(templates) => {
-            for t in templates {
-                ui.horizontal(|ui| {
-                    ui.label(&t.name);
-                    shell::size_label(ui, [t.width, t.height, t.depth]);
-                });
-            }
-        }
-        Err(e) => {
-            ui.label(RichText::new(e.to_string()).color(ui.visuals().error_fg_color));
-        }
+fn cabinets(ui: &mut Ui) -> Result<(), LibraryError> {
+    for t in cabinet_templates()? {
+        ui.horizontal(|ui| {
+            ui.label(&t.name);
+            shell::size_label(ui, [t.width, t.height, t.depth]);
+        });
     }
+    Ok(())
+}
+
+fn hardware(ui: &mut Ui) -> Result<(), LibraryError> {
+    let entries = hinges()?
+        .iter()
+        .map(|h| ("Hinge", &h.name))
+        .chain(slides()?.iter().map(|s| ("Slide", &s.name)))
+        .chain(shelf_pins()?.iter().map(|p| ("Shelf pin", &p.name)))
+        .chain(pulls()?.iter().map(|p| ("Pull", &p.name)));
+    for (kind, name) in entries {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.weak(kind);
+        });
+    }
+    Ok(())
 }

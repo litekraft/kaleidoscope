@@ -45,6 +45,12 @@ The recess at the bottom of a cabinet where feet go, and the board that closes i
 **Library**:
 The ready-made catalog shops pick from: materials, endmills, hinges, slides, shelf pins, pulls, cabinet types and machine profiles. Kaleidoscope ships it; shop-made entries come later. Shops also say catalog or database.
 
+**Fit**:
+What a piece of hardware asks of a cabinet: the numbers that change its parts, holes and sizes, such as a pull's hole spacing or the drawer box a slide needs. Products with the same fit swap without touching a part. Shops also say spec, drilling or boring pattern.
+
+**Look**:
+Everything about a piece of hardware that leaves the parts alone: style, finish, shape, features and part numbers. Shops also say style or finish.
+
 **Machine**:
 A CNC router that cuts the parts. Most shops have one, some have several. Each is set up from a machine profile in the Library or by answering a few setup questions. Shops also say the CNC or the router.
 

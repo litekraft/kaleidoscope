@@ -8,8 +8,10 @@ library/
   materials/mdf-18mm.toml
   materials/mdf-18mm.webp
   endmills/compression-10mm.toml
-  hinges/clip-top-110.toml
-  slides/undermount.toml
+  hinges/clip-top-blumotion-110.toml
+  slides/tandem-563h.toml
+  shelf-pins/shelf-pin-5mm.toml
+  pulls/bar-pulls.toml
   cabinets/base-1-door.toml
   machines/<profile>.toml
   originals/materials/mdf-18mm.jpg
@@ -20,6 +22,7 @@ library/
 - Every entry has a fixed `id` (a UUIDv7). Jobs reference the `id`, so files can be renamed or moved freely. Leave it out of a new entry: the pre-commit hook runs `cargo xtask ids`, which adds one.
 - Every entry has a `source`. Images also have a `license`, which may be `"unknown"`.
 - Lengths are integer nanometres, like everywhere else in Kaleidoscope.
+- A hardware entry keeps every number that changes a part in its `[fit]` table, and everything else at the top (see `docs/decisions.md`).
 - Each file is listed in its type's module in `kaleidoscope-library`, which embeds it.
 
 ## Images

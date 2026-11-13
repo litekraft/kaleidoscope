@@ -56,7 +56,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - Entries are TOML files under `library/`, laid out as described in `library/README.md`.
   - Each type is a Rust type in `kaleidoscope-library` that validates its own data. CI loads the whole Library with the same code the app uses and checks that UUIDs are unique and references resolve.
-  - The app embeds every entry and image in its binary and parses each type lazily. The Library is read-only and never copied into the database.
+  - The app embeds every entry and image in its binary and parses the entries together on first use, so an id is checked across every type. The Library is read-only and never copied into the database.
   - Jobs reference entries by UUID, live: a job sees the entry from the installed app version.
 - **Consequences:**
   - A new app version replaces the Library with no migration.
@@ -278,10 +278,10 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - The Library ships one product of each kind, and every cabinet uses it with nothing to choose: a 110° full-overlay concealed hinge on a 0 mm plate, an undermount slide for 5/8" drawer box sides, a 5 mm shelf pin and a stainless bar pull.
   - Each kind is a typed Library entry named for the real product:
-    - **Hinge** (`hinges/`): name, plate name and door height bands.
-    - **Slide** (`slides/`): name, locking device name, lengths, depth clearance, and box width and height deductions.
-    - **Shelf pin** (`shelf-pins/`): name and pins per shelf.
-    - **Pull** (`pulls/`): name and hole spacings.
+    - **Hinge** (`hinges/`): name and plate name; its fit holds the door height bands.
+    - **Slide** (`slides/`): name and locking device name; its fit holds the lengths, depth clearance, and box width and height deductions.
+    - **Shelf pin** (`shelf-pins/`): name; its fit holds the pins per shelf.
+    - **Pull** (`pulls/`): name and finishes; its fit holds the hole spacings.
   - A drawer box has no entry. Its size comes from its opening and the slide entry.
   - The list, in the terms of how the MVP cabinet is built:
     - **Hinge and plate:** each door counts on its own, by height: 2 up to 36", 3 up to 64", 4 up to 87", 5 up to 98". One plate per hinge.
@@ -371,3 +371,17 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - CSV files and printing arrive with cut list export and read the same lines.
   - Sheet counts arrive with nesting, and a total edge banding length when ordering needs it.
   - Clicking a line to find its panels in 3D can build on the cabinets each line already carries.
+
+## 2026-11-12: Hardware entries split fit from look
+- **Context:** Hardware comes in far more looks than geometries, and the reverse holds too. Pulls of different styles and finishes often drill alike, two holes at 96 mm. Undermount slides that leave a drawer looking the same need different boxes: 21 mm or 1" less height, a 6 or 7 mm rear hole, a 35 mm or 2 1/2" rear notch. Concealed hinges that look alike on a door drill 45/9.5, 48/6 or 52/5.5. Shelf pins need 5 mm or 1/4" holes, larger with sleeves, and locking pins add a hole in the shelf.
+- **Decision:**
+  - Every hardware entry has a fit and a look. The fit holds every number that can change a part, a hole or a size. The look holds the rest: name, style, finishes, 3D shape, features such as soft-close, and the items ordered with it, such as a hinge's plate.
+  - Each kind's fit is its own type. Parts and machining read only the fit; the 3D view and the hardware list read the look.
+  - Fits compare by value. Products with equal fits build the same cabinet, so swapping one for the other changes the 3D view and the hardware list, never a part.
+  - An entry is a product line: one file holds its sizes and finishes.
+  - No rule infers a fit from a kind or a look. Every number comes from the chosen product's fit.
+- **Consequences:**
+  - A cabinet references hardware by product id and finish once a second product of a kind arrives.
+  - Swapping to a product with another fit rebuilds the cabinet's parts, even when its look stays the same.
+  - A fit holds only the numbers the app reads. Drilling patterns, notches and rear holes join it with machining.
+  - The Library is read live, so a change to a product's fit changes saved jobs' parts. Whether a job pins its fits is decided with machining.
