@@ -95,17 +95,10 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 
 ## 2026-10-18: Typed commands own their entity kinds
 - **Context:** `entity.create` and `entity.set` edit any entity with any value. A cabinet's checks (a width is a positive length, `template_ref` is set) would hold only for `cabinet.*` commands if the generic ones could still reach cabinets.
-- **Decision:** Once a kind has typed commands, the generic `entity.create` and `entity.set` refuse it. Cabinets are created and edited only through `cabinet.*`. `entity.delete` stays generic.
+- **Decision:** Once a kind has typed commands, the generic `entity.create` and `entity.set` refuse it. Cabinets are created and edited only through `cabinet.*`. `entity.delete` stays generic. A job and its room come and go with the job, so every generic command refuses them.
 - **Consequences:**
   - A kind's checks live in its typed commands and the model, and hold for every local edit.
   - Each kind that gains typed commands joins the refused list in `entity.rs`. The generic commands remain for kinds without their own yet.
-
-## 2026-10-18: Cabinets start at the top of the job
-- **Context:** Every job has at least one room, so customers see even a single cabinet in a 3D room. Rooms and positioning are their own feature, built after cabinets.
-- **Decision:** `cabinet.create` places a new cabinet at the top of the job, with no parent. Rooms arrive with typed commands of their own, and a cabinet moves into a room as a reparent.
-- **Consequences:**
-  - Cabinets can be built and edited before rooms exist.
-  - When rooms land, `cabinet.create` takes a room, and existing top-level cabinets move into the job's first room.
 
 ## 2026-10-18: A job is one document
 - **Context:** A job needs a name and a place in the job list. Its edits must undo and save like any other, and engine crates stay free of filesystem calls.
@@ -161,7 +154,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-11-02: A cabinet's parameters are a JSON spec
 - **Context:** A cabinet's parameters grow with every feature (construction, toe kick, finished ends, the legs of a corner cabinet), and many apply to only some cabinets. A column per parameter costs a schema change and several code changes each, and leaves most columns empty.
 - **Decision:**
-  - The `cabinet` table has columns for its links (`id`, `job_id`, `template_ref`) and one `spec` column: a JSON object holding everything else about the cabinet, nested by topic (`{"name": …, "type": …, "size": {"width": …, "height": …, "depth": …}}`).
+  - The `cabinet` table has columns for its links (`id`, `job_id`, `room_id`, `template_ref`) and one `spec` column: a JSON object holding everything else about the cabinet, nested by topic (`{"name": …, "type": …, "size": {"width": …, "height": …, "depth": …}}`).
   - Lengths in the spec are integer nanometres. SQLite checks that the spec is valid JSON, and the model checks its values on load and on every edit.
   - In the document, each leaf of the spec is its own property, keyed by its path (`size.width`), so every edit is still one small operation.
   - Openings and inserts beyond a shelf count are rows and entities of their own, never lists inside the spec.
@@ -187,7 +180,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-11-04: A room lays its cabinets out along one wall
 - **Context:** The MVP kitchen is one straight wall. Shops add cabinets from templates and edit them, and need to see the kitchen in 3D without placing each cabinet by hand.
 - **Decision:**
-  - A job has one room, created with it and named "Kitchen". The `room` table links each room to its job and each cabinet to its room.
+  - A job has one room, created with it and named "Kitchen", and new cabinets go into it. The `room` table links each room to its job and each cabinet to its room.
   - Each cabinet stores its `elevation`, the height of its bottom off the floor, copied from its template: 0 for base, tall and vanity cabinets, 54" for wall cabinets. The UI labels it "Off floor".
   - Cabinets at elevation 0 form the base run and the rest form the wall run. Both start at the left end of the wall and fill left to right in creation order, which UUIDv7 IDs give. Every cabinet's back is against the wall.
   - A cabinet's place along the wall is calculated, never stored. The base run packs its cabinets side by side. The wall run does the same, moving each wall cabinet past any base-run cabinet that reaches above its bottom, such as a tall cabinet.

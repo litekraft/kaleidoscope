@@ -2,7 +2,7 @@
 
 use kaleidoscope_doc::{DocError, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
-use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, property};
+use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, Room, property};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -26,7 +26,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         menu: &[],
         shortcut: None,
         params: r#"{"template": uuid} (from cabinet.templates)"#,
-        enabled: always,
+        enabled: has_room,
         run: create,
         journal: true,
     },
@@ -66,6 +66,15 @@ fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
     Ok(json!({ "templates": templates, "properties": properties }))
 }
 
+fn has_room(s: &Session) -> Result<(), String> {
+    match Room::find(s.document()) {
+        Some(_) => Ok(()),
+        None => Err(NO_ROOM.into()),
+    }
+}
+
+const NO_ROOM: &str = "this job has no room for cabinets";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateParams {
@@ -81,12 +90,16 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             id: "cabinet.create".into(),
             msg: format!("no cabinet template {} in the Library", p.template),
         })?;
+    let room = Room::find(s.document()).ok_or_else(|| CommandError::BadParams {
+        id: "cabinet.create".into(),
+        msg: NO_ROOM.into(),
+    })?;
     let id = s.new_id();
     s.commit(
         format!("Create {}", template.name),
         vec![Op::Insert {
             id,
-            entity: Cabinet::from_template(template).entity(),
+            entity: Cabinet::from_template(template).entity(room.id),
         }],
     )?;
     Ok(json!({ "id": id }))

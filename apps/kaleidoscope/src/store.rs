@@ -15,11 +15,11 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Cabinet, Job, Spec, Status};
+use kaleidoscope_model::{Cabinet, Job, KITCHEN, Room, Spec, Status};
 use uuid::Uuid;
 
 use self::columns::{DbSpec, DbStatus, DbUuid};
-use self::schema::{cabinet, job};
+use self::schema::{cabinet, job, room};
 
 const FILE: &str = "kaleidoscope.db";
 
@@ -117,6 +117,24 @@ struct NewJob<'a> {
     updated_at: i64,
 }
 
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = room, check_for_backend(Sqlite))]
+struct RoomRow {
+    #[diesel(deserialize_as = DbUuid)]
+    id: Uuid,
+    name: String,
+}
+
+#[derive(Insertable)]
+#[diesel(table_name = room)]
+struct NewRoom<'a> {
+    #[diesel(serialize_as = DbUuid)]
+    id: Uuid,
+    #[diesel(serialize_as = DbUuid)]
+    job_id: Uuid,
+    name: &'a str,
+}
+
 /// How many cabinets of one type one job has. A spec without a readable type counts under the empty type.
 #[derive(QueryableByName)]
 struct CabinetCount {
@@ -137,16 +155,19 @@ struct CabinetRow {
     #[diesel(serialize_as = DbUuid, deserialize_as = DbUuid)]
     job_id: Uuid,
     #[diesel(serialize_as = DbUuid, deserialize_as = DbUuid)]
+    room_id: Uuid,
+    #[diesel(serialize_as = DbUuid, deserialize_as = DbUuid)]
     template_ref: Uuid,
     #[diesel(serialize_as = DbSpec, deserialize_as = DbSpec)]
     spec: Spec,
 }
 
 impl CabinetRow {
-    fn new(job_id: Uuid, id: EntityId, c: &Cabinet) -> Self {
+    fn new(job_id: Uuid, room_id: Uuid, id: EntityId, c: &Cabinet) -> Self {
         CabinetRow {
             id: id.uuid(),
             job_id,
+            room_id,
             template_ref: c.template_ref,
             spec: c.spec.clone(),
         }
@@ -184,17 +205,28 @@ impl Store {
         Ok(Store { conn })
     }
 
-    /// `now` is Unix time in milliseconds. A new job starts as [`Status::Quoting`].
+    /// `now` is Unix time in milliseconds. A new job starts as [`Status::Quoting`] with one room, its Kitchen.
     pub fn create_job(&mut self, id: Uuid, name: &str, now: i64) -> Result<(), StoreError> {
-        diesel::insert_into(job::table)
-            .values(NewJob {
-                id,
-                name,
-                status: Status::default(),
-                created_at: now,
-                updated_at: now,
-            })
-            .execute(&mut self.conn)?;
+        let kitchen = Uuid::now_v7();
+        self.conn.transaction(|conn| {
+            diesel::insert_into(job::table)
+                .values(NewJob {
+                    id,
+                    name,
+                    status: Status::default(),
+                    created_at: now,
+                    updated_at: now,
+                })
+                .execute(conn)?;
+            diesel::insert_into(room::table)
+                .values(NewRoom {
+                    id: kitchen,
+                    job_id: id,
+                    name: KITCHEN,
+                })
+                .execute(conn)?;
+            Ok::<(), diesel::result::Error>(())
+        })?;
         Ok(())
     }
 
@@ -206,6 +238,19 @@ impl Store {
         Ok(Job {
             name,
             status: status.into(),
+        })
+    }
+
+    /// The job's room, where its cabinets stand: its Kitchen, since a job has one.
+    pub fn room(&mut self, job_id: Uuid) -> Result<Room, StoreError> {
+        let row = room::table
+            .filter(room::job_id.eq(DbUuid::from(job_id)))
+            .order(room::id)
+            .select(RoomRow::as_select())
+            .first(&mut self.conn)?;
+        Ok(Room {
+            id: EntityId::from_uuid(row.id),
+            name: row.name,
         })
     }
 
@@ -235,9 +280,10 @@ impl Store {
         cabinets: &BTreeMap<EntityId, Cabinet>,
         now: i64,
     ) -> Result<(), StoreError> {
+        let room = self.room(id)?.id.uuid();
         let rows: Vec<CabinetRow> = cabinets
             .iter()
-            .map(|(&cabinet_id, c)| CabinetRow::new(id, cabinet_id, c))
+            .map(|(&cabinet_id, c)| CabinetRow::new(id, room, cabinet_id, c))
             .collect();
         self.conn.transaction(|conn| {
             let updated = diesel::update(job::table.find(DbUuid::from(id)))
@@ -345,6 +391,36 @@ mod tests {
             .execute(&mut store.conn)
     }
 
+    /// The name of each room the database holds for `job_id`.
+    fn room_names(store: &mut Store, job_id: Uuid) -> Vec<String> {
+        #[derive(QueryableByName)]
+        struct Name {
+            #[diesel(sql_type = Text)]
+            name: String,
+        }
+        diesel::sql_query("SELECT name FROM room WHERE job_id = ?")
+            .bind::<Text, _>(job_id.to_string())
+            .load::<Name>(&mut store.conn)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.name)
+            .collect()
+    }
+
+    fn table_count(store: &mut Store, table: &str) -> i64 {
+        #[derive(QueryableByName)]
+        struct Count {
+            #[diesel(sql_type = BigInt)]
+            count: i64,
+        }
+        diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"))
+            .load::<Count>(&mut store.conn)
+            .unwrap()
+            .first()
+            .map(|c| c.count)
+            .unwrap_or(0)
+    }
+
     fn summary(
         id: Uuid,
         name: &str,
@@ -409,7 +485,31 @@ mod tests {
     }
 
     /// Writes a cabinet row directly, past the store's own checks.
-    fn insert_cabinet(store: &mut Store, id: u128, job_id: Uuid, spec: &str) -> QueryResult<usize> {
+    fn insert_cabinet(
+        store: &mut Store,
+        id: u128,
+        job_id: Uuid,
+        room_id: Uuid,
+        spec: &str,
+    ) -> QueryResult<usize> {
+        diesel::sql_query(
+            "INSERT INTO cabinet (id, job_id, room_id, template_ref, spec) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind::<Text, _>(Uuid::from_u128(id).to_string())
+        .bind::<Text, _>(job_id.to_string())
+        .bind::<Text, _>(room_id.to_string())
+        .bind::<Text, _>(Uuid::from_u128(9).to_string())
+        .bind::<Text, _>(spec)
+        .execute(&mut store.conn)
+    }
+
+    /// Writes a cabinet row the way an app without rooms saved it.
+    fn insert_roomless_cabinet(
+        store: &mut Store,
+        id: u128,
+        job_id: Uuid,
+        spec: &str,
+    ) -> QueryResult<usize> {
         diesel::sql_query("INSERT INTO cabinet VALUES (?, ?, ?, ?)")
             .bind::<Text, _>(Uuid::from_u128(id).to_string())
             .bind::<Text, _>(job_id.to_string())
@@ -419,6 +519,61 @@ mod tests {
     }
 
     const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
+
+    #[test]
+    fn a_new_job_has_exactly_one_room_named_kitchen() {
+        let mut store = in_memory();
+        let (smith, lee) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        store.create_job(smith, "Smith kitchen", 1_000).unwrap();
+        store.create_job(lee, "Lee vanity", 2_000).unwrap();
+        assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
+        assert_eq!(room_names(&mut store, lee), ["Kitchen"]);
+    }
+
+    #[test]
+    fn deleting_a_job_deletes_its_kitchen_and_cabinets() {
+        let mut store = in_memory();
+        let kitchen = Uuid::from_u128(1);
+        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
+        store
+            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 0)
+            .unwrap();
+
+        diesel::sql_query("DELETE FROM job WHERE id = ?")
+            .bind::<Text, _>(kitchen.to_string())
+            .execute(&mut store.conn)
+            .unwrap();
+
+        assert_eq!(table_count(&mut store, "room"), 0);
+        assert_eq!(table_count(&mut store, "cabinet"), 0);
+    }
+
+    #[test]
+    fn saved_jobs_gain_a_kitchen_holding_their_cabinets() {
+        let (db, mut store) = database_before("20261112000000");
+        let (smith, park) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        for job in [smith, park] {
+            insert(&mut store, &job.to_string(), "quoting", 0).unwrap();
+        }
+        for n in [10, 11] {
+            insert_roomless_cabinet(&mut store, n, smith, SINK_BASE_SPEC).unwrap();
+        }
+        drop(store);
+
+        let mut store = Store::open(&db.0).unwrap();
+        assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
+        assert_eq!(room_names(&mut store, park), ["Kitchen"]);
+        let sink_base = Cabinet {
+            template_ref: Uuid::from_u128(9),
+            spec: serde_json::from_str(SINK_BASE_SPEC).unwrap(),
+        };
+        assert_eq!(
+            store.cabinets(smith).unwrap(),
+            BTreeMap::from([10, 11].map(|n| (EntityId::from_u128(n), sink_base.clone())))
+        );
+        assert_eq!(store.cabinets(park).unwrap(), BTreeMap::new());
+    }
 
     #[test]
     fn an_edited_job_saves_and_moves_to_the_top() {
@@ -584,12 +739,12 @@ mod tests {
     fn saved_cabinets_gain_toe_top_shelves_and_elevation_by_type() {
         let (db, mut store) = database_before("20261111000000");
         let kitchen = Uuid::from_u128(1);
-        store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        insert(&mut store, &kitchen.to_string(), "quoting", 0).unwrap();
         for (n, cabinet_type) in (10..).zip(["base", "wall", "tall", "vanity", "closet"]) {
             let spec = format!(
                 r#"{{"name":"Cabinet","type":"{cabinet_type}","size":{{"width":914000000,"height":876300000,"depth":609600000}}}}"#
             );
-            insert_cabinet(&mut store, n, kitchen, &spec).unwrap();
+            insert_roomless_cabinet(&mut store, n, kitchen, &spec).unwrap();
         }
         drop(store);
 
@@ -635,7 +790,8 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        insert_cabinet(&mut store, 100, kitchen, SINK_BASE_SPEC).unwrap();
+        let room = store.room(kitchen).unwrap().id.uuid();
+        insert_cabinet(&mut store, 100, kitchen, room, SINK_BASE_SPEC).unwrap();
         assert_eq!(store.cabinets(kitchen).unwrap().len(), 1);
 
         let edited = |from, to| SINK_BASE_SPEC.replace(from, to);
@@ -652,7 +808,8 @@ mod tests {
         for (n, spec) in (2..).zip(&refused) {
             let job_id = Uuid::from_u128(n);
             store.create_job(job_id, "Smith kitchen", 0).unwrap();
-            insert_cabinet(&mut store, 100 + n, job_id, spec).unwrap();
+            let room = store.room(job_id).unwrap().id.uuid();
+            insert_cabinet(&mut store, 100 + n, job_id, room, spec).unwrap();
             assert!(
                 matches!(
                     store.cabinets(job_id),
@@ -673,16 +830,17 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
+        let room = store.room(kitchen).unwrap().id.uuid();
         assert!(matches!(
-            insert_cabinet(&mut store, 10, Uuid::from_u128(2), SINK_BASE_SPEC),
+            insert_cabinet(&mut store, 10, Uuid::from_u128(2), room, SINK_BASE_SPEC),
             Err(DatabaseError(ForeignKeyViolation, _))
         ));
         assert!(matches!(
-            insert_cabinet(&mut store, 11, kitchen, r#"{"name":"#),
+            insert_cabinet(&mut store, 11, kitchen, room, r#"{"name":"#),
             Err(DatabaseError(CheckViolation, _))
         ));
         assert!(matches!(
-            insert_cabinet(&mut store, 12, kitchen, SINK_BASE_SPEC),
+            insert_cabinet(&mut store, 12, kitchen, room, SINK_BASE_SPEC),
             Ok(1)
         ));
     }
