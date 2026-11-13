@@ -12,6 +12,10 @@ mod store;
 mod theme;
 mod thumbnail;
 
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -39,14 +43,19 @@ fn main() -> eframe::Result {
         "Kaleidoscope",
         options,
         Box::new(move |cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(Kaleidoscope::new(&cc.egui_ctx, &logo)))
+            Ok(Box::new(Kaleidoscope::new(
+                cc,
+                &logo,
+                store::default_path(),
+            )))
         }),
     )
 }
 
 struct Kaleidoscope {
     logo: egui::TextureHandle,
+    /// The job database, opened after the first frame.
+    db: Option<PathBuf>,
     started: bool,
     view: View,
     jobs: jobs::Jobs,
@@ -54,9 +63,13 @@ struct Kaleidoscope {
 }
 
 impl Kaleidoscope {
-    fn new(ctx: &egui::Context, logo: &egui::IconData) -> Self {
+    /// `db` is `None` when the OS gives the app nowhere to keep data.
+    fn new(cc: &eframe::CreationContext, logo: &egui::IconData, db: Option<PathBuf>) -> Self {
+        let ctx = &cc.egui_ctx;
+        theme::apply(ctx);
         Self {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
+            db,
             started: false,
             view: View::Jobs,
             jobs: jobs::Jobs::default(),
@@ -76,7 +89,7 @@ impl eframe::App for Kaleidoscope {
         // Fonts and the job database load after the first frame, so the window opens without waiting on them.
         if !self.started {
             theme::load_fonts(ui.ctx());
-            self.jobs.open(store::default_path());
+            self.jobs.open(self.db.clone());
             ui.ctx().request_repaint();
             self.started = true;
         }

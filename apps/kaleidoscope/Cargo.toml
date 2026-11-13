@@ -24,6 +24,9 @@ uuid = { workspace = true, features = ["v7"] }
 [lints]
 workspace = true
 
+[dev-dependencies]
+egui_kittest = { workspace = true }
+
 [package.metadata.packager]
 product-name = "Kaleidoscope"
 identifier = "org.litekraft.kaleidoscope"

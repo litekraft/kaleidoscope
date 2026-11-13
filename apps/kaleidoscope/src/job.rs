@@ -104,7 +104,7 @@ impl OpenJob {
     }
 
     fn name(&mut self, ui: &mut Ui, store: &mut Store) {
-        ui.weak("Name");
+        let label = ui.weak("Name");
         let mut field = TextEdit::singleline(&mut self.name)
             .desired_width(f32::INFINITY)
             .show(ui);
@@ -116,7 +116,8 @@ impl OpenJob {
                 .set_char_range(Some(CCursorRange::select_all_str(&self.name)));
             field.state.store(ui.ctx(), field.response.id);
         }
-        if field.response.lost_focus() {
+        let response = field.response.response.labelled_by(label.id);
+        if response.lost_focus() {
             let name = self.name.clone();
             self.run(store, "job.set", json!({ "name": name }));
         }
@@ -125,7 +126,7 @@ impl OpenJob {
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
         let current = self.job().status;
         let mut picked = current;
-        ui.weak("Status");
+        let label = ui.weak("Status");
         ComboBox::from_id_salt("job_status")
             .width(ui.available_width())
             .selected_text(current.label())
@@ -133,7 +134,9 @@ impl OpenJob {
                 for status in Status::ALL {
                     ui.selectable_value(&mut picked, status, status.label());
                 }
-            });
+            })
+            .response
+            .labelled_by(label.id);
         if picked != current {
             self.run(store, "job.set", json!({ "status": picked.key() }));
         }

@@ -45,6 +45,7 @@ Kaleidoscope never needs a network to start or run. It touches the network only 
 - Test behaviour through the public interface (a crate's API, the command registry), not private helpers.
 - Every test must go red when the behaviour it covers breaks. Prove it once: break the code, watch the test fail, restore.
 - Use the real engine. Engine crates are pure, so tests build real documents in memory. Never mock our own code; fake only true OS boundaries (clock, filesystem, network) in the app.
+- UI tests run the whole app in memory with `egui_kittest`. They find widgets by label and click or type into them, never by screen coordinate, so every control carries a label or accessible name; the harness fails any frame where one lacks it.
 - Assert exact results. Lengths are exact, so compare values rather than `is_ok()` or "something changed".
 - Don't test what the compiler already proves: types, field assignment, derived traits. No tautologies such as `assert!(true)`, asserting a constant, or reading back a value with no code in between.
 - No known-flaky test is committed. Code under test may search heuristically (nesting, toolpath ordering); its tests then assert what must hold on every run, such as no overlaps or every part placed. No sleeps, wall-clock time or dependence on test order.
