@@ -169,7 +169,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-11-02: Job thumbnails are drawings picked by cabinet count
 - **Context:** The job list shows a picture of each job. Drawing a job's own cabinets needs positions, openings and a 2D renderer the app does not have yet, and a picture that changes as cabinets are added already tells jobs apart.
 - **Decision:**
-  - Thumbnails are line drawings rendered ahead of time by `tools/thumbnails` and embedded in the app, each tagged with how many base, wall, tall and vanity cabinets it shows. The generator is a browser page run headless with bun, outside the app and its build.
+  - Thumbnails are line drawings rendered ahead of time and embedded in the app, each tagged with how many base, wall, tall and vanity cabinets it shows. Their generator lives in git history.
   - A job shows a thumbnail closest to its own counts, read in the job list query. Its ID picks among the closest by rendezvous hashing, so jobs with the same cabinets look different and a job keeps its thumbnail while it remains among the closest. The pick is computed on display and never stored.
   - Images are lossless WebP, the smallest lossless format for flat line art, decoded by the pure-Rust `image-webp`. They are drawn in black ink, white paper and one accent colour, and the app recolours those three to the theme.
 - **Consequences:**

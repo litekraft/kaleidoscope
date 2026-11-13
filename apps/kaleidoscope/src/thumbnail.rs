@@ -1,4 +1,4 @@
-//! Job thumbnails: line drawings of cabinets and kitchens, made ahead of time by `tools/thumbnails`, each showing about as many cabinets of each type as the job it stands for.
+//! Job thumbnails: line drawings of cabinets and kitchens, made ahead of time and embedded with their counts by `catalog`, each showing about as many cabinets of each type as the job it stands for.
 
 mod catalog;
 
