@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Entry point for contributors and AI agents. Read these before doing anything:
+Entry point for contributors and AI agents. Read these before changing code:
 1. `docs/principles.md`: engineering rules.
 2. `docs/architecture.md`: crate layers.
 
