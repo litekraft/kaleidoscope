@@ -48,7 +48,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
   - Contributors and CI need the Diesel CLI. `cargo xtask schema` fails when `schema.rs` no longer matches the migrations.
   - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
-  - Saving a job writes its fields and replaces its cabinets in one transaction. The first table that references cabinets needs saves that write only what changed, since replacing a cabinet row would cascade to it.
+  - Saving a job writes its fields and only the cabinets added, changed or deleted, in one transaction. A changed cabinet is updated in place, so rows in tables that reference cabinets stay until their cabinet is deleted.
   - Sharing a job between installations needs a per-job export, planned when shops ask for it.
 
 ## 2026-10-18: The Library is embedded data, one file per entry
@@ -267,7 +267,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A migration writes each saved cabinet's toe and top by its type, 0 shelves and no openings.
 - **Consequences:**
   - A cabinet keeps its ID through every front edit, and so its place in the run. Swapping it to another template can keep both.
-  - The opening table references cabinets, so saves that write only what changed come first (see the SQLite decision).
+  - The opening table references cabinets, and a cabinet's openings stay through every edit to it (see the SQLite decision).
   - Hinge side arrives with hinge boring. Until then it would change no part and no hardware count, and a single door's pull stays at its right edge in 3D.
   - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
   - Insert entities arrive by migration with the second kind of insert.
