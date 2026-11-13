@@ -147,7 +147,7 @@ struct CabinetCount {
 }
 
 /// One cabinet of one job, as the `cabinet` table holds it.
-#[derive(Queryable, Selectable, Insertable)]
+#[derive(PartialEq, Queryable, Selectable, Insertable, AsChangeset)]
 #[diesel(table_name = cabinet, check_for_backend(Sqlite))]
 struct CabinetRow {
     #[diesel(serialize_as = DbUuid, deserialize_as = DbUuid)]
@@ -272,7 +272,7 @@ impl Store {
             .collect()
     }
 
-    /// Saves a job's fields and replaces its cabinets in one transaction, as changed at `now`, which moves it to the top of the job list.
+    /// Saves a job's fields and its cabinets in one transaction, as changed at `now`, which moves it to the top of the job list. Only cabinets added, changed or deleted are written, so rows that reference a cabinet stay until it is deleted.
     pub fn save_job(
         &mut self,
         id: Uuid,
@@ -281,10 +281,6 @@ impl Store {
         now: i64,
     ) -> Result<(), StoreError> {
         let room = self.room(id)?.id.uuid();
-        let rows: Vec<CabinetRow> = cabinets
-            .iter()
-            .map(|(&cabinet_id, c)| CabinetRow::new(id, room, cabinet_id, c))
-            .collect();
         self.conn.transaction(|conn| {
             let updated = diesel::update(job::table.find(DbUuid::from(id)))
                 .set((
@@ -296,11 +292,33 @@ impl Store {
             if updated == 0 {
                 return Err(diesel::result::Error::NotFound);
             }
-            diesel::delete(cabinet::table.filter(cabinet::job_id.eq(DbUuid::from(id))))
-                .execute(conn)?;
-            if !rows.is_empty() {
+            let mut stored: BTreeMap<Uuid, CabinetRow> = cabinet::table
+                .filter(cabinet::job_id.eq(DbUuid::from(id)))
+                .select(CabinetRow::as_select())
+                .load(conn)?
+                .into_iter()
+                .map(|row| (row.id, row))
+                .collect();
+            let mut added = Vec::new();
+            for (&cabinet_id, c) in cabinets {
+                let row = CabinetRow::new(id, room, cabinet_id, c);
+                match stored.remove(&row.id) {
+                    None => added.push(row),
+                    Some(old) if old != row => {
+                        diesel::update(cabinet::table.find(DbUuid::from(row.id)))
+                            .set(row)
+                            .execute(conn)?;
+                    }
+                    Some(_) => {}
+                }
+            }
+            if !stored.is_empty() {
+                let deleted = stored.into_keys().map(DbUuid::from);
+                diesel::delete(cabinet::table.filter(cabinet::id.eq_any(deleted))).execute(conn)?;
+            }
+            if !added.is_empty() {
                 diesel::insert_into(cabinet::table)
-                    .values(rows)
+                    .values(added)
                     .execute(conn)?;
             }
             Ok(())
@@ -616,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_replaces_only_that_jobs_cabinets_and_moves_it_to_the_top() {
+    fn saving_sets_only_that_jobs_cabinets_and_moves_it_to_the_top() {
         let mut store = in_memory();
         let (kitchen, vanity) = (Uuid::from_u128(1), Uuid::from_u128(2));
         store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
@@ -653,6 +671,177 @@ mod tests {
                 ),
                 summary(vanity, "Lee vanity", Status::Quoting, 3_000, &[("base", 1)]),
             ]
+        );
+    }
+
+    /// A job saved with a sink base (10) and a drawer base (11).
+    fn saved_kitchen() -> (Store, Uuid, BTreeMap<EntityId, Cabinet>) {
+        let mut store = in_memory();
+        let kitchen = Uuid::from_u128(1);
+        store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
+        let cabinets = BTreeMap::from([
+            (EntityId::from_u128(10), cabinet("Sink base", 914)),
+            (EntityId::from_u128(11), cabinet("Drawer base", 457)),
+        ]);
+        store
+            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 1_000)
+            .unwrap();
+        (store, kitchen, cabinets)
+    }
+
+    /// Adds a table, `note`, that references cabinets the way later tables will.
+    fn create_notes(store: &mut Store) {
+        store
+            .conn
+            .batch_execute(
+                "CREATE TABLE note (
+                     cabinet_id TEXT NOT NULL REFERENCES cabinet (id) ON DELETE CASCADE,
+                     text       TEXT NOT NULL
+                 ) STRICT;",
+            )
+            .unwrap();
+    }
+
+    fn add_note(store: &mut Store, cabinet: u128, text: &str) {
+        diesel::sql_query("INSERT INTO note VALUES (?, ?)")
+            .bind::<Text, _>(Uuid::from_u128(cabinet).to_string())
+            .bind::<Text, _>(text)
+            .execute(&mut store.conn)
+            .unwrap();
+    }
+
+    fn notes(store: &mut Store) -> Vec<String> {
+        #[derive(QueryableByName)]
+        struct Note {
+            #[diesel(sql_type = Text)]
+            text: String,
+        }
+        diesel::sql_query("SELECT text FROM note ORDER BY text")
+            .load::<Note>(&mut store.conn)
+            .unwrap()
+            .into_iter()
+            .map(|n| n.text)
+            .collect()
+    }
+
+    #[test]
+    fn rows_referencing_a_cabinet_survive_saves_that_keep_it() {
+        let (mut store, kitchen, mut cabinets) = saved_kitchen();
+        create_notes(&mut store);
+        add_note(&mut store, 10, "sink: check the plumbing");
+        add_note(&mut store, 11, "drawers: soft close");
+
+        let drawers = EntityId::from_u128(11);
+        cabinets.insert(drawers, cabinet("Drawer base", 610));
+        store
+            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 2_000)
+            .unwrap();
+
+        assert_eq!(store.cabinets(kitchen).unwrap(), cabinets);
+        assert_eq!(
+            notes(&mut store),
+            ["drawers: soft close", "sink: check the plumbing"]
+        );
+    }
+
+    /// Records every write to the `cabinet` table from here on, for [`writes`] to read.
+    fn record_writes(store: &mut Store) {
+        store
+            .conn
+            .batch_execute(
+                "CREATE TABLE write (op TEXT NOT NULL, cabinet_id TEXT NOT NULL) STRICT;
+                 CREATE TRIGGER write_insert AFTER INSERT ON cabinet
+                     BEGIN INSERT INTO write VALUES ('insert', NEW.id); END;
+                 CREATE TRIGGER write_update AFTER UPDATE ON cabinet
+                     BEGIN INSERT INTO write VALUES ('update', NEW.id); END;
+                 CREATE TRIGGER write_delete AFTER DELETE ON cabinet
+                     BEGIN INSERT INTO write VALUES ('delete', OLD.id); END;",
+            )
+            .unwrap();
+    }
+
+    /// The writes recorded since the last call, in order, as (operation, cabinet number).
+    fn writes(store: &mut Store) -> Vec<(String, u128)> {
+        #[derive(QueryableByName)]
+        struct Write {
+            #[diesel(sql_type = Text)]
+            op: String,
+            #[diesel(sql_type = Text, deserialize_as = DbUuid)]
+            cabinet_id: Uuid,
+        }
+        let writes = diesel::sql_query("SELECT op, cabinet_id FROM write ORDER BY rowid")
+            .load::<Write>(&mut store.conn)
+            .unwrap()
+            .into_iter()
+            .map(|w| (w.op, w.cabinet_id.as_u128()))
+            .collect();
+        store.conn.batch_execute("DELETE FROM write").unwrap();
+        writes
+    }
+
+    #[test]
+    fn a_save_writes_only_the_cabinets_added_changed_or_deleted() {
+        let (mut store, kitchen, mut cabinets) = saved_kitchen();
+        record_writes(&mut store);
+        let save = |store: &mut Store, cabinets: &BTreeMap<EntityId, Cabinet>, name: &str| {
+            store
+                .save_job(kitchen, &quoting(name), cabinets, 2_000)
+                .unwrap();
+            writes(store)
+        };
+        let expected = |op: &str, n| vec![(op.to_string(), n)];
+
+        cabinets.insert(EntityId::from_u128(12), cabinet("Upper", 762));
+        assert_eq!(
+            save(&mut store, &cabinets, "Smith kitchen"),
+            expected("insert", 12)
+        );
+        cabinets.remove(&EntityId::from_u128(10));
+        assert_eq!(
+            save(&mut store, &cabinets, "Smith kitchen"),
+            expected("delete", 10)
+        );
+        cabinets.insert(EntityId::from_u128(11), cabinet("Drawer base", 610));
+        assert_eq!(
+            save(&mut store, &cabinets, "Smith kitchen"),
+            expected("update", 11)
+        );
+        assert_eq!(save(&mut store, &cabinets, "Smith kitchen and bath"), []);
+        assert_eq!(store.cabinets(kitchen).unwrap(), cabinets);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_job_as_it_stood() {
+        let (mut store, kitchen, saved) = saved_kitchen();
+        let upper = EntityId::from_u128(12);
+        store
+            .conn
+            .batch_execute(&format!(
+                "CREATE TRIGGER refuse BEFORE INSERT ON cabinet WHEN NEW.id = '{}'
+                     BEGIN SELECT RAISE(ABORT, 'refused'); END",
+                upper.uuid()
+            ))
+            .unwrap();
+
+        let edited = BTreeMap::from([
+            (EntityId::from_u128(11), cabinet("Drawer base", 610)),
+            (upper, cabinet("Upper", 762)),
+        ]);
+        assert!(matches!(
+            store.save_job(kitchen, &quoting("Smith kitchen and bath"), &edited, 2_000),
+            Err(StoreError::Query(_))
+        ));
+
+        assert_eq!(store.cabinets(kitchen).unwrap(), saved);
+        assert_eq!(
+            store.jobs().unwrap(),
+            [summary(
+                kitchen,
+                "Smith kitchen",
+                Status::Quoting,
+                1_000,
+                &[("base", 2)]
+            )]
         );
     }
 
