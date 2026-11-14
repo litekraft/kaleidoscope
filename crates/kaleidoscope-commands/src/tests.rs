@@ -502,6 +502,7 @@ fn templates_carry_toe_top_shelves_and_elevation_by_type() {
     );
 }
 
+/// 24" wide, on the floor.
 fn base_cabinet(s: &mut Session) -> EntityId {
     id_of(
         &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
