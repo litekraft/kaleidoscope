@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
-use kaleidoscope_doc::{Entity, EntityId, Op, Value};
+use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Room, Status};
 use serde_json::{Value as Json, json};
 
@@ -64,6 +64,7 @@ fn text(s: &str) -> Value {
 }
 
 const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
+const WALL_TEMPLATE: &str = "01a14f98-58c0-7144-9251-d0c4143aa101";
 
 #[test]
 fn create_set_undo_redo() {
@@ -642,6 +643,224 @@ fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
             "{id} {p} must not change the document"
         );
     }
+}
+
+fn cabinet_parts(s: &mut Session, cab: EntityId) -> Json {
+    s.execute("cabinet.parts", json!({"id": cab})).unwrap()
+}
+
+/// A part as `cabinet.parts` lists it, with sizes in inches.
+fn part(name: &str, count: u32, length: f64, width: f64, band: &str) -> Json {
+    let nm = |inches| Length::from_inches_f64(inches).unwrap().nm();
+    json!({
+        "name": name,
+        "count": count,
+        "length": nm(length),
+        "width": nm(width),
+        "band": band,
+        "notch": null,
+    })
+}
+
+fn notched(mut part: Json, height: f64, depth: f64) -> Json {
+    let nm = |inches| Length::from_inches_f64(inches).unwrap().nm();
+    part["notch"] = json!({"height": nm(height), "depth": nm(depth)});
+    part
+}
+
+/// The worked example in "How the MVP cabinet is built" (`docs/decisions.md`), all but its door.
+#[test]
+fn a_base_with_one_shelf_builds_the_worked_example_with_length_along_the_grain() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    assert_eq!(
+        cabinet_parts(&mut s, cab),
+        json!({
+            "parts": [
+                notched(part("Side", 2, 34.5, 23.25, "front"), 4.0, 3.0),
+                part("Bottom", 1, 22.5, 23.25, "front"),
+                part("Front stretcher", 1, 22.5, 4.0, "front"),
+                part("Rear stretcher", 1, 22.5, 4.0, "none"),
+                part("Back", 1, 30.5, 24.0, "none"),
+                part("Toe kick", 1, 22.5, 4.0, "none"),
+                part("Shelf", 1, 22.4375, 22.75, "front"),
+            ],
+            "warnings": [],
+        })
+    );
+}
+
+#[test]
+fn a_full_top_and_no_toe_build_no_stretchers_toe_kick_or_notch() {
+    let mut s = job_session();
+    let cab = id_of(
+        &s.execute("cabinet.create", json!({"template": WALL_TEMPLATE}))
+            .unwrap(),
+    );
+    assert_eq!(
+        cabinet_parts(&mut s, cab),
+        json!({
+            "parts": [
+                part("Side", 2, 30.0, 11.25, "front"),
+                part("Bottom", 1, 28.5, 11.25, "front"),
+                part("Top", 1, 28.5, 11.25, "front"),
+                part("Back", 1, 30.0, 30.0, "none"),
+                part("Shelf", 2, 28.4375, 10.75, "front"),
+            ],
+            "warnings": [],
+        })
+    );
+}
+
+#[test]
+fn every_type_name_builds_the_same_parts() {
+    let mut s = job_session();
+    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+    for t in listed["templates"].as_array().unwrap() {
+        let cab = id_of(
+            &s.execute("cabinet.create", json!({"template": t["id"]}))
+                .unwrap(),
+        );
+        let parts = cabinet_parts(&mut s, cab);
+        for name in ["base", "wall", "tall", "vanity", "Sink base"] {
+            s.execute(
+                "cabinet.set",
+                json!({"id": cab, "key": "type", "value": text(name)}),
+            )
+            .unwrap();
+            assert_eq!(
+                cabinet_parts(&mut s, cab),
+                parts,
+                "{} typed `{name}`",
+                t["name"]
+            );
+        }
+    }
+}
+
+#[test]
+fn parts_that_work_out_to_zero_or_less_stay_off_with_a_warning() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "size.width", "value": inches(1.5)}),
+    )
+    .unwrap();
+    assert_eq!(
+        s.document().get(cab).unwrap().props["size.width"],
+        inches(1.5)
+    );
+    assert_eq!(
+        cabinet_parts(&mut s, cab),
+        json!({
+            "parts": [
+                notched(part("Side", 2, 34.5, 23.25, "front"), 4.0, 3.0),
+                part("Back", 1, 30.5, 1.5, "none"),
+            ],
+            "warnings": [
+                "Bottom works out to 0\" × 23 1/4\", too small to cut",
+                "Front stretcher works out to 0\" × 4\", too small to cut",
+                "Rear stretcher works out to 0\" × 4\", too small to cut",
+                "Toe kick works out to 0\" × 4\", too small to cut",
+                "Shelf works out to -1/16\" × 22 3/4\", too small to cut",
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_cabinet_with_no_shelves_lists_and_warns_of_none() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    for (key, value) in [("shelves", Value::Int(0)), ("size.width", inches(1.5))] {
+        s.execute(
+            "cabinet.set",
+            json!({"id": cab, "key": key, "value": value}),
+        )
+        .unwrap();
+        let parts = cabinet_parts(&mut s, cab);
+        let names: Vec<&Json> = parts["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| &p["name"])
+            .collect();
+        assert!(!names.contains(&&json!("Shelf")), "after {key}: {parts}");
+        assert!(
+            !parts["warnings"].to_string().contains("Shelf"),
+            "after {key}: {parts}"
+        );
+    }
+}
+
+#[test]
+fn a_top_the_parts_do_not_know_lists_no_top_with_a_warning() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "top", "value": text("open")}),
+    )
+    .unwrap();
+    assert_eq!(
+        cabinet_parts(&mut s, cab),
+        json!({
+            "parts": [
+                notched(part("Side", 2, 34.5, 23.25, "front"), 4.0, 3.0),
+                part("Bottom", 1, 22.5, 23.25, "front"),
+                part("Back", 1, 30.5, 24.0, "none"),
+                part("Toe kick", 1, 22.5, 4.0, "none"),
+                part("Shelf", 1, 22.4375, 22.75, "front"),
+            ],
+            "warnings": ["Top \"open\" is unknown, so no top or stretchers are listed"],
+        })
+    );
+}
+
+#[test]
+fn cabinet_parts_stores_and_journals_nothing() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let (before, revision, journal) = (s.document().clone(), s.revision(), s.journal.clone());
+    cabinet_parts(&mut s, cab);
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.journal, journal);
+    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+#[test]
+fn cabinet_parts_needs_a_readable_cabinet() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
+    let missing: EntityId = MISSING.parse().unwrap();
+    let bad = |msg: String| {
+        Err(CommandError::BadParams {
+            id: "cabinet.parts".into(),
+            msg,
+        })
+    };
+    assert_eq!(
+        s.execute("cabinet.parts", json!({"id": zone})),
+        bad(format!("{zone} is a zone, not a cabinet"))
+    );
+    assert_eq!(
+        s.execute("cabinet.parts", json!({"id": missing})),
+        Err(CommandError::Doc(DocError::NotFound(missing)))
+    );
+    s.apply_remote(&[Op::Set {
+        id: cab,
+        key: "size.width".into(),
+        old: Some(inches(24.0)),
+        new: Some(text("wide")),
+    }])
+    .unwrap();
+    assert_eq!(
+        s.execute("cabinet.parts", json!({"id": cab})),
+        bad(format!("cabinet {cab} has a value that cannot be read"))
+    );
 }
 
 #[test]
