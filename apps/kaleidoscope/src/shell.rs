@@ -48,9 +48,18 @@ pub fn side_panel(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {
 }
 
 pub fn work_area(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    work_ground(ui, SPACE_4, add_contents);
+}
+
+/// The work area edge to edge, for a view that fills it with its own picture.
+pub fn canvas(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
+    work_ground(ui, 0.0, add_contents);
+}
+
+fn work_ground(ui: &mut Ui, margin: f32, add_contents: impl FnOnce(&mut Ui)) {
     let frame = Frame::central_panel(ui.style())
         .fill(ui.visuals().extreme_bg_color)
-        .inner_margin(SPACE_4 as i8);
+        .inner_margin(margin as i8);
     egui::CentralPanel::default()
         .frame(frame)
         .show(ui, add_contents);

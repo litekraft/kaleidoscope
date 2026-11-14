@@ -7,6 +7,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, CursorIcon, Label, Layout, Rect, Response, RichText, Role,
     Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
+use eframe::egui_wgpu::RenderState;
 
 use crate::job::OpenJob;
 use crate::shell;
@@ -49,9 +50,9 @@ impl Jobs {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle) {
+    pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle, render_state: Option<&RenderState>) {
         if let (Some(job), Some(store)) = (&mut self.open, &mut self.store) {
-            if !job.ui(ui, store, logo) {
+            if !job.ui(ui, store, logo, render_state) {
                 self.open = None;
                 self.refresh();
             }

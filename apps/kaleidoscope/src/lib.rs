@@ -8,6 +8,7 @@ mod shell;
 mod store;
 mod theme;
 mod thumbnail;
+mod view3d;
 
 #[cfg(test)]
 mod tests;
@@ -51,10 +52,10 @@ impl Kaleidoscope {
 }
 
 impl eframe::App for Kaleidoscope {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         shell::top_bar(ui, &mut self.view);
         match self.view {
-            View::Jobs => self.jobs.ui(ui, &self.logo),
+            View::Jobs => self.jobs.ui(ui, &self.logo, frame.wgpu_render_state()),
             View::Machine => machine::ui(ui),
             View::Library => library::ui(ui, &mut self.category),
         }

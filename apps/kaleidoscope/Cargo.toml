@@ -8,7 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+bytemuck = { workspace = true }
 eframe = { workspace = true }
+glam = { workspace = true }
 image-webp = { workspace = true }
 kaleidoscope-commands = { workspace = true }
 kaleidoscope-core = { workspace = true }
