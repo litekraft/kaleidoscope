@@ -1,4 +1,4 @@
-//! A cabinet's carcass parts, calculated from its own values on every call and never stored (see "How the MVP cabinet is built" in `docs/decisions.md`).
+//! The parts a cabinet's spec builds: its box, toe kick and shelves (see "How the MVP cabinet is built" in `docs/decisions.md`).
 
 use kaleidoscope_core::Length;
 use serde::Serialize;
@@ -16,9 +16,9 @@ const STRETCHER_WIDTH: Length = inches(4, 1);
 const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);
 
-/// The parts of a cabinet's box, in the order of "How the MVP cabinet is built", and why any part stayed off the list.
+/// A cabinet's parts in the decision's order, and why any part stayed off the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Carcass {
+pub struct Parts {
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
 }
@@ -50,8 +50,7 @@ pub struct Notch {
 }
 
 impl Spec {
-    /// Reads the toe and top, never the type, so a shop's own type name builds the same way.
-    pub fn carcass(&self) -> Carcass {
+    pub fn parts(&self) -> Parts {
         let Size {
             width: w,
             height: h,
@@ -63,29 +62,29 @@ impl Spec {
         } = self.toe;
         let wi = w - T - T;
         let di = d - T;
-        let mut carcass = Carcass {
+        let mut parts = Parts {
             parts: Vec::new(),
             warnings: Vec::new(),
         };
         let has_toe = k > Length::ZERO;
-        carcass.add(Part {
+        parts.add(Part {
             notch: (has_toe && s > Length::ZERO).then_some(Notch {
                 height: k,
                 depth: s,
             }),
             ..Part::new("Side", 2, h, di, Band::Front)
         });
-        carcass.add(Part::new("Bottom", 1, wi, di, Band::Front));
+        parts.add(Part::new("Bottom", 1, wi, di, Band::Front));
         match self.top.as_str() {
             STRETCHERS => {
-                carcass.add(Part::new(
+                parts.add(Part::new(
                     "Front stretcher",
                     1,
                     wi,
                     STRETCHER_WIDTH,
                     Band::Front,
                 ));
-                carcass.add(Part::new(
+                parts.add(Part::new(
                     "Rear stretcher",
                     1,
                     wi,
@@ -93,17 +92,17 @@ impl Spec {
                     Band::None,
                 ));
             }
-            FULL_TOP => carcass.add(Part::new("Top", 1, wi, di, Band::Front)),
-            other => carcass.warnings.push(format!(
-                "Top {other:?} is unknown, so no top or stretchers are listed"
+            FULL_TOP => parts.add(Part::new("Top", 1, wi, di, Band::Front)),
+            other => parts.warnings.push(format!(
+                "Top `{other}` is unknown, so no top or stretchers are listed"
             )),
         }
-        carcass.add(Part::new("Back", 1, h - k, w, Band::None));
+        parts.add(Part::new("Back", 1, h - k, w, Band::None));
         if has_toe {
-            carcass.add(Part::new("Toe kick", 1, wi, k, Band::None));
+            parts.add(Part::new("Toe kick", 1, wi, k, Band::None));
         }
         if self.shelves > 0 {
-            carcass.add(Part::new(
+            parts.add(Part::new(
                 "Shelf",
                 self.shelves.into(),
                 wi - SHELF_SIDE_GAP,
@@ -111,12 +110,11 @@ impl Spec {
                 Band::Front,
             ));
         }
-        carcass
+        parts
     }
 }
 
-impl Carcass {
-    /// A part that works out to zero or less stays off the list with a warning.
+impl Parts {
     fn add(&mut self, part: Part) {
         if part.length > Length::ZERO && part.width > Length::ZERO {
             self.parts.push(part);

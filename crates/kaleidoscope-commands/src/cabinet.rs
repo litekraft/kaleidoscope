@@ -163,7 +163,7 @@ fn parts(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             msg: format!("cabinet {} has a value that cannot be read", p.id),
         }
     })?;
-    Ok(json!(cabinet.spec.carcass()))
+    Ok(json!(cabinet.spec.parts()))
 }
 
 /// `Err` if `id` is missing or not a cabinet.

@@ -649,9 +649,12 @@ fn cabinet_parts(s: &mut Session, cab: EntityId) -> Json {
     s.execute("cabinet.parts", json!({"id": cab})).unwrap()
 }
 
+fn nm(inches: f64) -> i64 {
+    Length::from_inches_f64(inches).unwrap().nm()
+}
+
 /// A part as `cabinet.parts` lists it, with sizes in inches.
 fn part(name: &str, count: u32, length: f64, width: f64, band: &str) -> Json {
-    let nm = |inches| Length::from_inches_f64(inches).unwrap().nm();
     json!({
         "name": name,
         "count": count,
@@ -663,7 +666,6 @@ fn part(name: &str, count: u32, length: f64, width: f64, band: &str) -> Json {
 }
 
 fn notched(mut part: Json, height: f64, depth: f64) -> Json {
-    let nm = |inches| Length::from_inches_f64(inches).unwrap().nm();
     part["notch"] = json!({"height": nm(height), "depth": nm(depth)});
     part
 }
@@ -773,25 +775,40 @@ fn parts_that_work_out_to_zero_or_less_stay_off_with_a_warning() {
 fn a_cabinet_with_no_shelves_lists_and_warns_of_none() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    for (key, value) in [("shelves", Value::Int(0)), ("size.width", inches(1.5))] {
-        s.execute(
-            "cabinet.set",
-            json!({"id": cab, "key": key, "value": value}),
-        )
-        .unwrap();
-        let parts = cabinet_parts(&mut s, cab);
-        let names: Vec<&Json> = parts["parts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| &p["name"])
-            .collect();
-        assert!(!names.contains(&&json!("Shelf")), "after {key}: {parts}");
-        assert!(
-            !parts["warnings"].to_string().contains("Shelf"),
-            "after {key}: {parts}"
-        );
-    }
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "shelves", "value": {"int": 0}}),
+    )
+    .unwrap();
+    assert_eq!(
+        cabinet_parts(&mut s, cab),
+        json!({
+            "parts": [
+                notched(part("Side", 2, 34.5, 23.25, "front"), 4.0, 3.0),
+                part("Bottom", 1, 22.5, 23.25, "front"),
+                part("Front stretcher", 1, 22.5, 4.0, "front"),
+                part("Rear stretcher", 1, 22.5, 4.0, "none"),
+                part("Back", 1, 30.5, 24.0, "none"),
+                part("Toe kick", 1, 22.5, 4.0, "none"),
+            ],
+            "warnings": [],
+        })
+    );
+
+    s.execute(
+        "cabinet.set",
+        json!({"id": cab, "key": "size.width", "value": inches(1.5)}),
+    )
+    .unwrap();
+    assert_eq!(
+        cabinet_parts(&mut s, cab)["warnings"],
+        json!([
+            "Bottom works out to 0\" × 23 1/4\", too small to cut",
+            "Front stretcher works out to 0\" × 4\", too small to cut",
+            "Rear stretcher works out to 0\" × 4\", too small to cut",
+            "Toe kick works out to 0\" × 4\", too small to cut",
+        ])
+    );
 }
 
 #[test]
@@ -813,7 +830,7 @@ fn a_top_the_parts_do_not_know_lists_no_top_with_a_warning() {
                 part("Toe kick", 1, 22.5, 4.0, "none"),
                 part("Shelf", 1, 22.4375, 22.75, "front"),
             ],
-            "warnings": ["Top \"open\" is unknown, so no top or stretchers are listed"],
+            "warnings": ["Top `open` is unknown, so no top or stretchers are listed"],
         })
     );
 }
