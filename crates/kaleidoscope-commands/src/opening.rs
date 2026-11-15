@@ -16,7 +16,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Add Opening",
         menu: &[],
         shortcut: None,
-        params: r#"{"cabinet": uuid, "kind": string, "doors": 1 | 2, "height"?: nm} (adds it at the bottom; no height takes an equal share)"#,
+        params: r#"{"cabinet": uuid, "kind": "drawer" | "doors" | string, "doors": 1 | 2, "height"?: nm} (adds it at the bottom; no height takes an equal share)"#,
         enabled: always,
         run: add,
         journal: true,
@@ -26,7 +26,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         label: "Edit Opening",
         menu: &[],
         shortcut: None,
-        params: r#"{"id": uuid, "kind"?: string, "doors"?: 1 | 2, "height"?: nm | null} (a null height takes an equal share)"#,
+        params: r#"{"id": uuid, "kind"?: "drawer" | "doors" | string, "doors"?: 1 | 2, "height"?: nm | null} (a null height takes an equal share)"#,
         enabled: always,
         run: set,
         journal: true,
@@ -87,12 +87,12 @@ struct SetParams {
     id: EntityId,
     kind: Option<String>,
     doors: Option<u8>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "nullable")]
     height: Option<Option<Length>>,
 }
 
 /// Tells `"height": null`, an equal share, from leaving the height as it is.
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Length>>, D::Error> {
+fn nullable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Length>>, D::Error> {
     Option::deserialize(d).map(Some)
 }
 

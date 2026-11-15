@@ -20,7 +20,7 @@ use kaleidoscope_model::{
 };
 use uuid::Uuid;
 
-use self::columns::{DbJson, DbStatus, DbUuid};
+use self::columns::{DbJson, DbPosition, DbStatus, DbUuid};
 use self::schema::{cabinet, job, opening, room};
 
 const FILE: &str = "kaleidoscope.db";
@@ -182,6 +182,13 @@ impl CabinetRow {
         };
         (EntityId::from_uuid(self.id), cabinet)
     }
+
+    fn of_job(conn: &mut SqliteConnection, job_id: Uuid) -> QueryResult<Vec<CabinetRow>> {
+        cabinet::table
+            .filter(cabinet::job_id.eq(DbUuid::from(job_id)))
+            .select(CabinetRow::as_select())
+            .load(conn)
+    }
 }
 
 /// One opening of one cabinet, as the `opening` table holds it.
@@ -192,7 +199,8 @@ struct OpeningRow {
     id: Uuid,
     #[diesel(serialize_as = DbUuid, deserialize_as = DbUuid)]
     cabinet_id: Uuid,
-    position: String,
+    #[diesel(serialize_as = DbPosition, deserialize_as = DbPosition)]
+    position: Position,
     #[diesel(serialize_as = DbJson<OpeningSpec>, deserialize_as = DbJson<OpeningSpec>)]
     spec: OpeningSpec,
 }
@@ -202,25 +210,18 @@ impl OpeningRow {
         OpeningRow {
             id: id.uuid(),
             cabinet_id: o.cabinet.uuid(),
-            position: o.position.as_str().into(),
+            position: o.position.clone(),
             spec: o.spec.clone(),
         }
     }
 
-    /// `Err` if `opening.set` would refuse the opening, such as one edited outside the app.
-    fn into_opening(self) -> Result<(EntityId, Opening), StoreError> {
-        let id = EntityId::from_uuid(self.id);
-        let position = Position::parse(&self.position)
-            .ok_or_else(|| unreadable(format!("opening {id}: bad position `{}`", self.position)))?;
-        self.spec
-            .check()
-            .map_err(|e| unreadable(format!("opening {id}: {e}")))?;
+    fn into_opening(self) -> (EntityId, Opening) {
         let opening = Opening {
             cabinet: EntityId::from_uuid(self.cabinet_id),
-            position,
+            position: self.position,
             spec: self.spec,
         };
-        Ok((id, opening))
+        (EntityId::from_uuid(self.id), opening)
     }
 
     /// The openings of every cabinet in the job `job_id`.
@@ -230,6 +231,36 @@ impl OpeningRow {
             .filter(cabinet::job_id.eq(DbUuid::from(job_id)))
             .select(OpeningRow::as_select())
             .load(conn)
+    }
+}
+
+/// What a save writes to one table so it holds `rows`: the rows to insert, the rows to update in place, and the IDs of the rows to delete.
+struct Changes<Row> {
+    added: Vec<Row>,
+    changed: Vec<(Uuid, Row)>,
+    deleted: Vec<DbUuid>,
+}
+
+impl<Row: PartialEq> Changes<Row> {
+    /// From the rows the table holds for a job and the rows it should hold, each keyed by ID.
+    fn between(
+        stored: impl IntoIterator<Item = (Uuid, Row)>,
+        rows: impl IntoIterator<Item = (Uuid, Row)>,
+    ) -> Self {
+        let mut stored: BTreeMap<Uuid, Row> = stored.into_iter().collect();
+        let (mut added, mut changed) = (Vec::new(), Vec::new());
+        for (id, row) in rows {
+            match stored.remove(&id) {
+                None => added.push(row),
+                Some(old) if old != row => changed.push((id, row)),
+                Some(_) => {}
+            }
+        }
+        Changes {
+            added,
+            changed,
+            deleted: stored.into_keys().map(DbUuid::from).collect(),
+        }
     }
 }
 
@@ -285,7 +316,7 @@ impl Store {
         Ok(())
     }
 
-    /// A job with its fields, its room and its cabinets.
+    /// A job with its fields, its room, its cabinets and their openings.
     pub fn job(&mut self, id: Uuid) -> Result<Job, StoreError> {
         let (name, status) = job::table
             .find(DbUuid::from(id))
@@ -299,10 +330,7 @@ impl Store {
             },
             room: self.room(id)?,
             cabinets: self.cabinets(id)?,
-            openings: OpeningRow::of_job(&mut self.conn, id)?
-                .into_iter()
-                .map(OpeningRow::into_opening)
-                .collect::<Result<_, _>>()?,
+            openings: self.openings(id)?,
         })
     }
 
@@ -321,10 +349,7 @@ impl Store {
 
     /// A job's cabinets, keyed by their entity IDs. A cabinet that `cabinet.set` would refuse, such as one edited outside the app, is an error.
     fn cabinets(&mut self, job_id: Uuid) -> Result<BTreeMap<EntityId, Cabinet>, StoreError> {
-        cabinet::table
-            .filter(cabinet::job_id.eq(DbUuid::from(job_id)))
-            .select(CabinetRow::as_select())
-            .load(&mut self.conn)?
+        CabinetRow::of_job(&mut self.conn, job_id)?
             .into_iter()
             .map(|row| {
                 let (id, cabinet) = row.into_cabinet();
@@ -332,6 +357,21 @@ impl Store {
                     .check()
                     .map(|()| (id, cabinet))
                     .map_err(|e| unreadable(format!("cabinet {id}: {e}")))
+            })
+            .collect()
+    }
+
+    /// A job's openings, keyed by their entity IDs. An opening that `opening.set` would refuse, such as one edited outside the app, is an error.
+    fn openings(&mut self, job_id: Uuid) -> Result<BTreeMap<EntityId, Opening>, StoreError> {
+        OpeningRow::of_job(&mut self.conn, job_id)?
+            .into_iter()
+            .map(|row| {
+                let (id, opening) = row.into_opening();
+                opening
+                    .spec
+                    .check()
+                    .map(|()| (id, opening))
+                    .map_err(|e| unreadable(format!("opening {id}: {e}")))
             })
             .collect()
     }
@@ -350,59 +390,44 @@ impl Store {
             if updated == 0 {
                 return Err(diesel::result::Error::NotFound);
             }
-            let mut stored: BTreeMap<Uuid, CabinetRow> = cabinet::table
-                .filter(cabinet::job_id.eq(DbUuid::from(id)))
-                .select(CabinetRow::as_select())
-                .load(conn)?
-                .into_iter()
-                .map(|row| (row.id, row))
-                .collect();
-            let mut added = Vec::new();
-            for (&cabinet_id, c) in &job.cabinets {
-                let row = CabinetRow::new(id, room, cabinet_id, c);
-                match stored.remove(&row.id) {
-                    None => added.push(row),
-                    Some(old) if old != row => {
-                        diesel::update(cabinet::table.find(DbUuid::from(row.id)))
-                            .set(row)
-                            .execute(conn)?;
-                    }
-                    Some(_) => {}
-                }
-            }
-            if !stored.is_empty() {
-                let deleted = stored.into_keys().map(DbUuid::from);
-                diesel::delete(cabinet::table.filter(cabinet::id.eq_any(deleted))).execute(conn)?;
-            }
-            if !added.is_empty() {
-                diesel::insert_into(cabinet::table)
-                    .values(added)
+            let cabinets = Changes::between(
+                CabinetRow::of_job(conn, id)?.into_iter().map(|r| (r.id, r)),
+                job.cabinets
+                    .iter()
+                    .map(|(&c, cabinet)| (c.uuid(), CabinetRow::new(id, room, c, cabinet))),
+            );
+            for (cabinet_id, row) in cabinets.changed {
+                diesel::update(cabinet::table.find(DbUuid::from(cabinet_id)))
+                    .set(row)
                     .execute(conn)?;
             }
-            let mut stored: BTreeMap<Uuid, OpeningRow> = OpeningRow::of_job(conn, id)?
-                .into_iter()
-                .map(|row| (row.id, row))
-                .collect();
-            let mut added = Vec::new();
-            for (&opening_id, o) in &job.openings {
-                let row = OpeningRow::new(opening_id, o);
-                match stored.remove(&row.id) {
-                    None => added.push(row),
-                    Some(old) if old != row => {
-                        diesel::update(opening::table.find(DbUuid::from(row.id)))
-                            .set(row)
-                            .execute(conn)?;
-                    }
-                    Some(_) => {}
-                }
+            if !cabinets.deleted.is_empty() {
+                diesel::delete(cabinet::table.filter(cabinet::id.eq_any(cabinets.deleted)))
+                    .execute(conn)?;
             }
-            if !stored.is_empty() {
-                let deleted = stored.into_keys().map(DbUuid::from);
-                diesel::delete(opening::table.filter(opening::id.eq_any(deleted))).execute(conn)?;
+            if !cabinets.added.is_empty() {
+                diesel::insert_into(cabinet::table)
+                    .values(cabinets.added)
+                    .execute(conn)?;
             }
-            if !added.is_empty() {
+            let openings = Changes::between(
+                OpeningRow::of_job(conn, id)?.into_iter().map(|r| (r.id, r)),
+                job.openings
+                    .iter()
+                    .map(|(&o, opening)| (o.uuid(), OpeningRow::new(o, opening))),
+            );
+            for (opening_id, row) in openings.changed {
+                diesel::update(opening::table.find(DbUuid::from(opening_id)))
+                    .set(row)
+                    .execute(conn)?;
+            }
+            if !openings.deleted.is_empty() {
+                diesel::delete(opening::table.filter(opening::id.eq_any(openings.deleted)))
+                    .execute(conn)?;
+            }
+            if !openings.added.is_empty() {
                 diesel::insert_into(opening::table)
-                    .values(added)
+                    .values(openings.added)
                     .execute(conn)?;
             }
             Ok(())

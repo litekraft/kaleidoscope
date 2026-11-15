@@ -372,8 +372,8 @@ fn a_job_reopens_with_its_cabinets_and_openings() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
     base_cabinet(&mut s);
-    add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
-    add_opening(&mut s, cab, &front("doors", 2, None));
+    add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
+    add_opening(&mut s, cab, &opening_spec("doors", 2, None));
     let job = Job::read(s.document()).unwrap();
     assert_eq!(job.cabinets.len(), 2);
     assert_eq!(job.openings.len(), 2);
@@ -398,7 +398,7 @@ fn a_cabinet_broken_by_a_remote_edit_is_reported() {
 fn an_opening_broken_by_a_remote_edit_is_reported() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    let id = add_opening(&mut s, cab, &front("drawer", 1, None));
+    let id = add_opening(&mut s, cab, &opening_spec("drawer", 1, None));
     s.apply_remote(&[Op::Set {
         id,
         key: "share".into(),
@@ -847,7 +847,7 @@ fn job_session_counting_down() -> Session {
     Session::open(job.document().unwrap(), ids)
 }
 
-fn front(kind: &str, doors: u8, height: Option<f64>) -> OpeningSpec {
+fn opening_spec(kind: &str, doors: u8, height: Option<f64>) -> OpeningSpec {
     OpeningSpec {
         kind: kind.into(),
         doors,
@@ -877,15 +877,15 @@ fn stack(s: &Session, cab: EntityId) -> Vec<(EntityId, OpeningSpec)> {
 fn opening_add_puts_each_opening_at_the_bottom_of_its_cabinet() {
     let mut s = job_session_counting_down();
     let (cab, other) = (base_cabinet(&mut s), base_cabinet(&mut s));
-    let fronts = [
-        front("drawer", 1, Some(6.0)),
-        front("drawer", 1, None),
-        front("doors", 2, None),
+    let specs = [
+        opening_spec("drawer", 1, Some(6.0)),
+        opening_spec("drawer", 1, None),
+        opening_spec("doors", 2, None),
     ];
     let mut added = Vec::new();
-    for spec in &fronts {
+    for spec in &specs {
         added.push((add_opening(&mut s, cab, spec), spec.clone()));
-        add_opening(&mut s, other, &front("doors", 1, None));
+        add_opening(&mut s, other, &opening_spec("doors", 1, None));
     }
     assert_eq!(stack(&s, cab), added);
     assert_eq!(stack(&s, other).len(), 3);
@@ -903,7 +903,7 @@ fn openings_keep_the_order_they_were_added_in_however_many_there_are() {
     let cab = base_cabinet(&mut s);
     let added: Vec<(EntityId, OpeningSpec)> = (1..=200)
         .map(|n| {
-            let spec = front("drawer", 1, Some(f64::from(n) / 32.0));
+            let spec = opening_spec("drawer", 1, Some(f64::from(n) / 32.0));
             (add_opening(&mut s, cab, &spec), spec)
         })
         .collect();
@@ -943,7 +943,7 @@ fn opening_add_takes_any_kind_and_refuses_values_that_break_the_opening() {
 
     let tip_out = OpeningSpec {
         height: Some(MAX_LENGTH),
-        ..front("tip-out", 2, None)
+        ..opening_spec("tip-out", 2, None)
     };
     let id = add_opening(&mut s, cab, &tip_out);
     assert_eq!(stack(&s, cab), [(id, tip_out)]);
@@ -953,8 +953,8 @@ fn opening_add_takes_any_kind_and_refuses_values_that_break_the_opening() {
 fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    let top = add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
-    let bottom = add_opening(&mut s, cab, &front("doors", 1, None));
+    let top = add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
+    let bottom = add_opening(&mut s, cab, &opening_spec("doors", 1, None));
     let mut set = |p: Json| s.execute("opening.set", p).unwrap();
     set(json!({"id": bottom, "doors": 2}));
     set(json!({"id": top, "height": null}));
@@ -963,15 +963,15 @@ fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
     assert_eq!(
         stack(&s, cab),
         [
-            (top, front("drawer", 1, None)),
-            (bottom, front("drawer", 2, Some(12.0))),
+            (top, opening_spec("drawer", 1, None)),
+            (bottom, opening_spec("drawer", 2, Some(12.0))),
         ]
     );
 
     let steps = [
-        (bottom, front("doors", 2, None)),
-        (top, front("drawer", 1, Some(6.0))),
-        (bottom, front("doors", 1, None)),
+        (bottom, opening_spec("doors", 2, None)),
+        (top, opening_spec("drawer", 1, Some(6.0))),
+        (bottom, opening_spec("doors", 1, None)),
     ];
     for (id, spec) in steps {
         assert_eq!(s.undo_label(), Some("Edit opening"));
@@ -989,7 +989,7 @@ fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
 fn opening_set_refuses_values_that_break_the_opening_and_changes_nothing() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    let id = add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
+    let id = add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
     let cases = [
         json!({"id": id, "doors": 0}),
         json!({"id": id, "doors": 3}),
@@ -1020,9 +1020,9 @@ fn opening_set_refuses_values_that_break_the_opening_and_changes_nothing() {
 fn deleting_a_cabinet_deletes_its_openings_and_one_undo_restores_both() {
     let mut s = job_session();
     let (cab, kept) = (base_cabinet(&mut s), base_cabinet(&mut s));
-    add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
-    add_opening(&mut s, cab, &front("doors", 2, None));
-    let other = add_opening(&mut s, kept, &front("doors", 1, None));
+    add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
+    add_opening(&mut s, cab, &opening_spec("doors", 2, None));
+    let other = add_opening(&mut s, kept, &opening_spec("doors", 1, None));
     let before = s.document().clone();
 
     let deleted = s.execute("entity.delete", json!({"id": cab})).unwrap();
@@ -1038,13 +1038,13 @@ fn deleting_a_cabinet_deletes_its_openings_and_one_undo_restores_both() {
 fn deleting_an_opening_leaves_the_rest_in_order_and_adding_still_goes_to_the_bottom() {
     let mut s = job_session_counting_down();
     let cab = base_cabinet(&mut s);
-    let [top, middle, bottom] = [6.0, 9.0, 12.0].map(|h| front("drawer", 1, Some(h)));
+    let [top, middle, bottom] = [6.0, 9.0, 12.0].map(|h| opening_spec("drawer", 1, Some(h)));
     let top = (add_opening(&mut s, cab, &top), top);
     let middle = add_opening(&mut s, cab, &middle);
     let bottom = (add_opening(&mut s, cab, &bottom), bottom);
     s.execute("entity.delete", json!({"id": middle})).unwrap();
     s.execute("entity.delete", json!({"id": bottom.0})).unwrap();
-    let doors = front("doors", 2, None);
+    let doors = opening_spec("doors", 2, None);
     let added = (add_opening(&mut s, cab, &doors), doors);
     assert_eq!(stack(&s, cab), [top, added]);
 }
@@ -1053,7 +1053,7 @@ fn deleting_an_opening_leaves_the_rest_in_order_and_adding_still_goes_to_the_bot
 fn generic_entity_commands_leave_openings_to_opening_commands() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
-    let id = add_opening(&mut s, cab, &front("drawer", 1, None));
+    let id = add_opening(&mut s, cab, &opening_spec("drawer", 1, None));
     let before = s.document().clone();
     let cases = [
         ("entity.create", json!({"kind": "opening", "parent": cab})),

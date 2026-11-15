@@ -119,14 +119,12 @@ impl Opening {
             .collect()
     }
 
-    /// The openings of `cabinet` in `doc`, top to bottom. `Err` names one that cannot be read.
+    /// The openings of `cabinet` in `doc`, top to bottom. `Err` names an opening in `doc` that cannot be read.
     pub fn stack(doc: &Document, cabinet: EntityId) -> Result<Vec<(EntityId, Opening)>, EntityId> {
-        let mut stack = doc
-            .children(cabinet)
-            .filter_map(|id| doc.get(id).map(|e| (id, e)))
-            .filter(|(_, e)| e.kind == OPENING)
-            .map(|(id, e)| Opening::read(doc, e).map(|o| (id, o)).ok_or(id))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut stack: Vec<_> = Opening::all(doc)?
+            .into_iter()
+            .filter(|(_, o)| o.cabinet == cabinet)
+            .collect();
         // Stable, so openings that share a position, as two people adding at once can, stay in ID order.
         stack.sort_by(|(_, a), (_, b)| a.position.cmp(&b.position));
         Ok(stack)
@@ -158,23 +156,24 @@ impl Opening {
         })
     }
 
-    /// The entity's properties: its position and its spec's fields, with `share` in place of a height it lacks.
+    /// The entity's properties: its position and its spec's fields as stored.
     pub fn props(&self) -> BTreeMap<String, Value> {
-        let OpeningSpec {
+        let StoredSpec {
             kind,
             doors,
             height,
-        } = &self.spec;
-        let mut props = BTreeMap::from([
-            (POSITION.into(), Value::Text(self.position.as_str().into())),
-            (KIND.into(), Value::Text(kind.clone())),
-            (DOORS.into(), Value::Int((*doors).into())),
-        ]);
-        match height {
-            Some(height) => props.insert(HEIGHT.into(), Value::Length(*height)),
-            None => props.insert(SHARE.into(), Value::Int(EQUAL_SHARE)),
-        };
-        props
+            share,
+        } = self.spec.clone().into();
+        [
+            (POSITION, Value::Text(self.position.as_str().into())),
+            (KIND, Value::Text(kind)),
+            (DOORS, Value::Int(doors.into())),
+        ]
+        .into_iter()
+        .chain(height.map(|h| (HEIGHT, Value::Length(h))))
+        .chain(share.map(|n| (SHARE, Value::Int(n))))
+        .map(|(key, value)| (key.into(), value))
+        .collect()
     }
 
     /// The operations that turn the opening entity `id` in `doc` into `self`. Empty when nothing differs.

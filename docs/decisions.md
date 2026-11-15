@@ -42,7 +42,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets, openings) load by their parent's ID. It is synchronous, so the egui app needs no async runtime.
   - The database schema is the native format: the migrations in `apps/kaleidoscope/migrations/`, embedded in the app, run at startup and recorded in Diesel's `__diesel_schema_migrations` table. A released migration never changes.
   - Tables are `STRICT`. Diesel reads their `INTEGER` columns as `i32`, so `src/store/schema.patch` maps the 64-bit ones (timestamps) to `BigInt`.
-  - Domain types (`Uuid`, `Status`, a cabinet's `Spec`) cross into SQL through wrappers in the store, so engine crates stay free of database code.
+  - Domain types (`Uuid`, `Status`, an opening's `Position`, the cabinet and opening specs) cross into SQL through wrappers in the store, so engine crates stay free of database code.
   - SQLite is bundled through `libsqlite3-sys`, compiled from SQLite's C source.
 - **Consequences:**
   - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
