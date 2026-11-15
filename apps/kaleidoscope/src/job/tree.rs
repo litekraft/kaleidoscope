@@ -34,15 +34,28 @@ impl Tree {
         self.selection = None;
     }
 
-    /// The tree of the room's `placed` cabinets, as [`kaleidoscope_model::layout`] numbers them.
-    pub fn ui(&mut self, ui: &mut Ui, placed: &[Placed<'_>]) {
+    /// The tree of the room named `kitchen` and its `placed` cabinets, as [`kaleidoscope_model::layout`] numbers them.
+    pub fn ui(&mut self, ui: &mut Ui, kitchen: &str, placed: &[Placed<'_>]) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let runs: Vec<(Run, Vec<&Placed<'_>>)> = Run::ALL
             .into_iter()
             .map(|run| (run, placed.iter().filter(|c| c.run == run).collect()))
             .filter(|(_, cabinets): &(Run, Vec<_>)| !cabinets.is_empty())
             .collect();
-        if !self.row(ui, Node::Kitchen, 0, "Kitchen", !runs.is_empty()) {
+        let has_run = |run| runs.iter().any(|&(r, _)| r == run);
+        // An undo can take away the selected node, or everything under a folded one.
+        self.selection = self.selection.filter(|&node| match node {
+            Node::Kitchen => true,
+            Node::Run(run) => has_run(run),
+            Node::Cabinet(id) => placed.iter().any(|c| c.id == id),
+        });
+        self.folded.retain(|&node| match node {
+            Node::Kitchen => !runs.is_empty(),
+            Node::Run(run) => has_run(run),
+            Node::Cabinet(_) => false,
+        });
+
+        if !self.row(ui, Node::Kitchen, 0, kitchen, !runs.is_empty()) {
             return;
         }
         for (run, cabinets) in runs {
@@ -56,7 +69,14 @@ impl Tree {
     }
 
     /// One node's row, `depth` levels below Kitchen. A node with children carries an arrow that folds them away without selecting it. Returns whether its children show.
-    fn row(&mut self, ui: &mut Ui, node: Node, depth: usize, label: &str, parent: bool) -> bool {
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        node: Node,
+        depth: usize,
+        label: &str,
+        has_children: bool,
+    ) -> bool {
         let (rect, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), ui.spacing().interact_size.y),
             Sense::hover(),
@@ -68,7 +88,7 @@ impl Tree {
             vec2(INDENT, rect.height()),
         );
         // The arrow is the later widget, so it takes clicks over the row it sits in.
-        let fold = parent.then(|| ui.interact(arrow, id.with("arrow"), Sense::click()));
+        let fold = has_children.then(|| ui.interact(arrow, id.with("arrow"), Sense::click()));
 
         if response.clicked() {
             self.selection = Some(node);
@@ -76,14 +96,14 @@ impl Tree {
         if fold.as_ref().is_some_and(Response::clicked) && !self.folded.remove(&node) {
             self.folded.insert(node);
         }
-        let open = parent && !self.folded.contains(&node);
+        let open = has_children && !self.folded.contains(&node);
         let selected = self.selection == Some(node);
 
         response.widget_info(|| WidgetInfo::labeled(Role::TreeItem, ui.is_enabled(), label));
         ui.ctx().accesskit_node_builder(id, |n| {
             n.set_level(depth + 1);
             n.set_selected(selected);
-            if parent {
+            if has_children {
                 n.set_expanded(open);
             }
         });
@@ -108,7 +128,6 @@ impl Tree {
     }
 }
 
-/// Fills a selected row with the selection's tint and outline, and a hovered one with the hover fill.
 fn paint(ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
     let visuals = ui.visuals();
     if selected {
@@ -131,7 +150,6 @@ fn paint(ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
     }
 }
 
-/// A small triangle pointing down when open and right when folded.
 fn paint_arrow(ui: &Ui, rect: Rect, open: bool) {
     let c = rect.center();
     let points = if open {

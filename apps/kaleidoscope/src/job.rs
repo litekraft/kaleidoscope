@@ -95,15 +95,15 @@ impl OpenJob {
                 open = false;
             }
             ui.add_space(SPACE_2);
-            let cabinets = self.job().cabinets;
+            let job = self.job();
             egui::Panel::top("job_tree")
                 .frame(Frame::new())
                 .resizable(true)
                 .default_size(TREE_HEIGHT)
                 .show(ui, |ui| {
-                    ScrollArea::vertical()
-                        .auto_shrink(false)
-                        .show(ui, |ui| self.tree.ui(ui, &layout(&cabinets)));
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        self.tree.ui(ui, &job.room.name, &layout(&job.cabinets))
+                    });
                 });
             egui::CentralPanel::default()
                 .frame(Frame::new())
