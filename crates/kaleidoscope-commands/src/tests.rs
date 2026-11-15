@@ -622,6 +622,125 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
     assert_eq!(s.undo_label(), Some("Create zone"));
 }
 
+fn toe_heights(s: &Session, cabs: &[EntityId]) -> Vec<Value> {
+    cabs.iter()
+        .map(|&id| s.document().get(id).unwrap().props["toe.height"].clone())
+        .collect()
+}
+
+#[test]
+fn cabinet_set_many_sets_every_cabinet_as_one_undo_step() {
+    let mut s = job_session();
+    let cabs = [(); 3].map(|_| base_cabinet(&mut s));
+    s.execute(
+        "cabinet.set_many",
+        json!({"ids": cabs, "key": "toe.height", "value": inches(3.0)}),
+    )
+    .unwrap();
+    assert_eq!(toe_heights(&s, &cabs), vec![inches(3.0); 3]);
+    assert_eq!(s.undo_label(), Some("Set toe.height"));
+
+    s.undo().unwrap();
+    assert_eq!(toe_heights(&s, &cabs), vec![inches(4.0); 3]);
+    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+#[test]
+fn cabinet_set_many_leaves_a_cabinet_already_holding_the_value_out_of_its_undo_step() {
+    let mut s = job_session();
+    let [changed, kept] = [(); 2].map(|_| base_cabinet(&mut s));
+    s.execute(
+        "cabinet.set",
+        json!({"id": kept, "key": "toe.height", "value": inches(3.0)}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.set_many",
+        json!({"ids": [changed, kept], "key": "toe.height", "value": inches(3.0)}),
+    )
+    .unwrap();
+
+    // Another user changes the cabinet this edit left alone, so undoing the edit has nothing there to conflict with.
+    s.apply_remote(&[Op::Set {
+        id: kept,
+        key: "toe.height".into(),
+        old: Some(inches(3.0)),
+        new: Some(inches(2.0)),
+    }])
+    .unwrap();
+
+    s.undo().unwrap();
+    assert_eq!(
+        toe_heights(&s, &[changed, kept]),
+        [inches(4.0), inches(2.0)]
+    );
+}
+
+#[test]
+fn cabinet_set_many_that_changes_nothing_adds_no_undo_step() {
+    let mut s = job_session();
+    let cabs = [(); 2].map(|_| base_cabinet(&mut s));
+    for ids in [json!(cabs), json!([])] {
+        s.execute(
+            "cabinet.set_many",
+            json!({"ids": ids, "key": "toe.height", "value": inches(4.0)}),
+        )
+        .unwrap();
+        assert_eq!(s.undo_label(), Some("Create Base cabinet"), "{ids}");
+    }
+}
+
+#[test]
+fn cabinet_set_many_sets_a_cabinet_listed_twice_once() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set_many",
+        json!({"ids": [cab, cab], "key": "toe.height", "value": inches(3.0)}),
+    )
+    .unwrap();
+    s.undo().unwrap();
+    assert_eq!(toe_heights(&s, &[cab]), [inches(4.0)]);
+}
+
+#[test]
+fn cabinet_set_many_refuses_a_bad_value_property_or_id_and_changes_nothing() {
+    let mut s = job_session();
+    let [cab, other] = [(); 2].map(|_| base_cabinet(&mut s));
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
+    let missing: EntityId = MISSING.parse().unwrap();
+    let bad = |msg: String| {
+        Err(CommandError::BadParams {
+            id: "cabinet.set_many".into(),
+            msg,
+        })
+    };
+    let cases = [
+        (
+            json!({"ids": [cab, other], "key": "toe.height", "value": {"length": -1}}),
+            bad("`toe.height` must be zero or more".into()),
+        ),
+        (
+            json!({"ids": [cab, other], "key": "colour", "value": {"text": "red"}}),
+            bad("no cabinet property `colour`".into()),
+        ),
+        (
+            json!({"ids": [cab, zone, other], "key": "toe.height", "value": inches(3.0)}),
+            bad(format!("{zone} is a zone, not a cabinet")),
+        ),
+        (
+            json!({"ids": [cab, missing, other], "key": "toe.height", "value": inches(3.0)}),
+            Err(CommandError::Doc(DocError::NotFound(missing))),
+        ),
+    ];
+    let before = s.document().clone();
+    for (p, expected) in cases {
+        assert_eq!(s.execute("cabinet.set_many", p.clone()), expected, "{p}");
+        assert_eq!(s.document(), &before, "{p} must not change the document");
+    }
+    assert_eq!(s.undo_label(), Some("Create zone"));
+}
+
 #[test]
 fn cabinet_needs_a_template_from_the_library() {
     for template in ["base", "01a14f98-58bf-75ce-a7b2-000000000000", ""] {

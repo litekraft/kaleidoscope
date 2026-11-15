@@ -1,5 +1,7 @@
 //! Cabinets and the Library templates they start from.
 
+use std::collections::BTreeSet;
+
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
 use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, Room, property};
@@ -38,6 +40,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "key": string, "value": value} (keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set,
+        journal: true,
+    },
+    CommandSpec {
+        id: "cabinet.set_many",
+        label: "Set Property on Cabinets",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"ids": [uuid], "key": string, "value": value} (one undo step; keys and kinds from cabinet.templates)"#,
+        enabled: always,
+        run: set_many,
         journal: true,
     },
     CommandSpec {
@@ -125,27 +137,49 @@ struct SetParams {
 
 fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: SetParams = params("cabinet.set", p)?;
+    set_on(s, "cabinet.set", [p.id], p.key, p.value)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetManyParams {
+    ids: BTreeSet<EntityId>,
+    key: String,
+    value: Value,
+}
+
+fn set_many(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: SetManyParams = params("cabinet.set_many", p)?;
+    set_on(s, "cabinet.set_many", p.ids, p.key, p.value)
+}
+
+/// Sets `key` on every cabinet in `ids` as one undo step, or changes nothing if any value or ID is refused.
+fn set_on(
+    s: &mut Session,
+    command: &str,
+    ids: impl IntoIterator<Item = EntityId>,
+    key: String,
+    value: Value,
+) -> Result<Json, CommandError> {
     let bad = |msg: String| CommandError::BadParams {
-        id: "cabinet.set".into(),
+        id: command.into(),
         msg,
     };
-    let cabinet = cabinet_entity(s, "cabinet.set", p.id)?;
-    let property =
-        property(&p.key).ok_or_else(|| bad(format!("no cabinet property `{}`", p.key)))?;
-    property.check(&p.value).map_err(bad)?;
-    let old = cabinet.props.get(&p.key).cloned();
-    if old.as_ref() == Some(&p.value) {
-        return Ok(json!({}));
+    let property = property(&key).ok_or_else(|| bad(format!("no cabinet property `{key}`")))?;
+    property.check(&value).map_err(bad)?;
+    let mut ops = Vec::new();
+    for id in ids {
+        let old = cabinet_entity(s, command, id)?.props.get(&key).cloned();
+        if old.as_ref() != Some(&value) {
+            ops.push(Op::Set {
+                id,
+                key: key.clone(),
+                old,
+                new: Some(value.clone()),
+            });
+        }
     }
-    s.commit(
-        format!("Set {}", p.key),
-        vec![Op::Set {
-            id: p.id,
-            key: p.key,
-            old,
-            new: Some(p.value),
-        }],
-    )?;
+    s.commit(format!("Set {key}"), ops)?;
     Ok(json!({}))
 }
 
