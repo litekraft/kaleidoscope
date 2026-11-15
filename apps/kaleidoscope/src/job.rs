@@ -2,12 +2,17 @@
 
 use std::collections::BTreeMap;
 
+use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
-use eframe::egui::{Button, ComboBox, Key, KeyboardShortcut, Modifiers, ScrollArea, TextEdit, Ui};
+use eframe::egui::{
+    Align, Button, ComboBox, CornerRadius, Key, KeyboardShortcut, Modifiers, Rect, Response, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
+use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_library::cabinet_templates;
+use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
 use kaleidoscope_model::{Cabinet, Job, Spec, Status};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
@@ -15,10 +20,13 @@ use uuid::Uuid;
 use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
-use crate::theme::{SPACE_2, SPACE_3};
+use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
 const NEW_NAME: &str = "Untitled job";
+/// A template tile holds its drawing over two lines of name.
+const TILE_HEIGHT: f32 = 88.0;
+const TILE_DRAWING_HEIGHT: f32 = 40.0;
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -143,26 +151,8 @@ impl OpenJob {
     }
 
     fn add_cabinet(&mut self, ui: &mut Ui, store: &mut Store) {
-        let templates = match cabinet_templates() {
-            Ok(templates) => templates,
-            Err(e) => {
-                ui.colored_label(ui.visuals().error_fg_color, e.to_string());
-                return;
-            }
-        };
-        let picked = ui
-            .menu_button("Add cabinet", |ui| {
-                let mut picked = None;
-                for template in templates {
-                    if ui.button(&template.name).clicked() {
-                        picked = Some(template.id);
-                    }
-                }
-                picked
-            })
-            .inner
-            .flatten();
-        if let Some(template) = picked {
+        ui.weak("Add a cabinet");
+        if let Some(template) = template_tiles(ui, cabinet_templates()) {
             self.run(store, "cabinet.create", json!({ "template": template }));
         }
     }
@@ -211,6 +201,79 @@ impl OpenJob {
     }
 }
 
+/// A tile per template, two to a row, or the message from a Library that cannot load. Returns the template whose tile was clicked.
+fn template_tiles(
+    ui: &mut Ui,
+    templates: Result<&[CabinetTemplate], LibraryError>,
+) -> Option<Uuid> {
+    let templates = match templates {
+        Ok(templates) => templates,
+        Err(e) => {
+            ui.colored_label(ui.visuals().error_fg_color, e.to_string());
+            return None;
+        }
+    };
+    let width = ((ui.available_width() - SPACE_2) / 2.0).floor();
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(SPACE_2);
+        for template in templates {
+            if template_tile(ui, template, width).clicked() {
+                picked = Some(template.id);
+            }
+        }
+    });
+    picked
+}
+
+/// A template's front drawn to scale, with its toe, over its name.
+fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &template.name));
+    let painter = ui.painter_at(rect);
+    let ink = theme::drawing(ui).ink;
+    let stroke = Stroke::new(ui.visuals().widgets.noninteractive.bg_stroke.width, ink);
+
+    let area = Rect::from_min_size(
+        rect.min + Vec2::splat(SPACE_2),
+        vec2(width - 2.0 * SPACE_2, TILE_DRAWING_HEIGHT),
+    );
+    let size = vec2(inches(template.width), inches(template.height));
+    let scale = (area.size() / size).min_elem();
+    let front = Rect::from_min_size(
+        pos2(
+            area.center().x - size.x * scale / 2.0,
+            area.bottom() - size.y * scale,
+        ),
+        size * scale,
+    );
+    if front.is_finite() {
+        painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+        let toe = front.bottom() - inches(template.toe_height) * scale;
+        if toe < front.bottom() {
+            painter.hline(front.x_range(), toe, stroke);
+        }
+    }
+
+    let mut name = LayoutJob::simple(
+        template.name.clone(),
+        TextStyle::Small.resolve(ui.style()),
+        ink,
+        area.width(),
+    );
+    name.halign = Align::Center;
+    painter.galley(
+        pos2(area.center().x, area.bottom() + SPACE_1),
+        painter.layout_job(name),
+        ink,
+    );
+    shell::tile_outline(ui, rect, response)
+}
+
+fn inches(length: Length) -> f32 {
+    length.as_inches_f64() as f32
+}
+
 fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
     ScrollArea::vertical().show(ui, |ui| {
         for cabinet in cabinets.values() {
@@ -234,7 +297,8 @@ fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
 mod tests {
     use std::path::Path;
 
-    use kaleidoscope_core::Length;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
     use kaleidoscope_doc::{Op, Value};
 
     use super::*;
@@ -297,6 +361,24 @@ mod tests {
             Some(reopened.saved.room.id),
             "the cabinet reopens in the job's Kitchen"
         );
+    }
+
+    /// The app embeds a Library that loads, so a broken one reaches the tiles only here.
+    #[test]
+    fn a_library_that_cannot_load_shows_its_message_in_place_of_the_tiles() {
+        let error = LibraryError {
+            entry: "base",
+            msg: "missing field `width`".into(),
+        };
+        let tiles = Harness::new_ui(|ui| {
+            template_tiles(ui, Err(error.clone()));
+        });
+        assert!(
+            tiles
+                .query_by_label("Library entry `base`: missing field `width`")
+                .is_some()
+        );
+        assert_eq!(tiles.query_all_by_role(Role::Button).count(), 0);
     }
 
     #[test]

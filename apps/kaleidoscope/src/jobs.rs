@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Label, Layout, Rect, Response, RichText, Role,
-    Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Color32, CornerRadius, Label, Layout, Rect, Response, RichText, Role, Sense,
+    TextEdit, TextureHandle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 
@@ -184,20 +184,10 @@ fn tile(
         });
         rect
     });
-    let visuals = ui.visuals();
-    let response = scope.response;
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &job.name));
-    let stroke = if response.hovered() || response.has_focus() {
-        Stroke::new(
-            visuals.widgets.noninteractive.bg_stroke.width,
-            visuals.selection.stroke.color,
-        )
-    } else {
-        visuals.widgets.noninteractive.bg_stroke
-    };
-    ui.painter()
-        .rect_stroke(scope.inner, CornerRadius::ZERO, stroke, StrokeKind::Inside);
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    scope
+        .response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, true, &job.name));
+    shell::tile_outline(ui, scope.inner, scope.response)
 }
 
 /// The UTC calendar date of Unix time `ms`, as YYYY-MM-DD.

@@ -6,6 +6,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use kaleidoscope_library::cabinet_templates;
 
 use crate::{Kaleidoscope, LOGO_PNG};
 
@@ -73,25 +74,38 @@ fn a_new_job_is_named_by_typing_and_listed_with_its_status() {
     assert!(!shows(&app, "Untitled job"));
 }
 
+/// Cabinets in the job's list named `name`. A template tile shares its template's name, so only the list's labels count.
+fn cabinets(app: &Harness<'_, Kaleidoscope>, name: &str) -> usize {
+    app.query_all_by_role_and_label(Role::Label, name).count()
+}
+
 #[test]
-fn a_cabinet_from_a_template_undoes_redoes_and_reopens_with_its_job() {
+fn each_template_tile_click_adds_one_cabinet_as_one_undo_step() {
     let mut app = app();
     click(&mut app, "New job");
     press(&mut app, Modifiers::NONE, Key::Enter);
     assert!(shows(&app, "Pick a template to add a cabinet"));
-    click(&mut app, "Add cabinet");
+    for template in cabinet_templates().unwrap() {
+        app.get_by_role_and_label(Role::Button, &template.name);
+    }
+
     click(&mut app, "Base cabinet");
-    assert!(shows(&app, "Base cabinet"));
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Wall cabinet");
+    assert_eq!(cabinets(&app, "Base cabinet"), 2);
+    assert_eq!(cabinets(&app, "Wall cabinet"), 1);
     assert!(!shows(&app, "Pick a template to add a cabinet"));
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert!(shows(&app, "Pick a template to add a cabinet"));
-    assert!(!shows(&app, "Base cabinet"));
+    assert_eq!(cabinets(&app, "Base cabinet"), 2);
+    assert_eq!(cabinets(&app, "Wall cabinet"), 0);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(cabinets(&app, "Base cabinet"), 1);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert!(shows(&app, "Base cabinet"));
+    assert_eq!(cabinets(&app, "Base cabinet"), 2);
 
     click(&mut app, "‹ Jobs");
     click(&mut app, "Untitled job");
-    assert!(shows(&app, "Base cabinet"));
-    assert!(!shows(&app, "Pick a template to add a cabinet"));
+    assert_eq!(cabinets(&app, "Base cabinet"), 2);
+    assert_eq!(cabinets(&app, "Wall cabinet"), 0);
 }
