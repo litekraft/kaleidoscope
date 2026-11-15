@@ -2,14 +2,15 @@
 
 A milestone is done when its end-to-end test passes.
 
-## M0: Foundations (now)
+## M0: Foundations
 - [x] Project docs and engineering principles
-- [x] Cargo workspace, lints, CI on macOS, Windows and Linux
+- [x] Cargo workspace, lints and CI
 - [ ] App opens on macOS, Windows and Linux, with installers built by CI
-- [ ] Box nomenclature, parts list, cabinetry foundation.
-- [ ] Command registry skeleton
+- [x] Box nomenclature, parts list, cabinetry foundation
+- [x] Command registry skeleton
 
-## M1: A project becomes boxes
+## M1: A job becomes boxes (now)
+The [Road to MVP](https://github.com/litekraft/kaleidoscope/issues/16) maps its first slice.
 - [ ] Room editor, cabinet editor, parts editor
 - [ ] Materials and hardware library
 - [ ] Parametric cabinetry

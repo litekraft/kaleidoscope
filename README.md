@@ -4,9 +4,9 @@
 
 Kaleidoscope is a shop partner for cabinet and furniture makers of every size, from a one-person garage shop to a production floor. Design a kitchen, vanity, closet, built-in or storage box, then go straight to cut lists, nested sheets and machine-ready toolpaths. It runs natively on macOS, Windows and Linux, is written in Rust, and is free to use, study and improve.
 
-> **Status: pre-alpha.** We are laying foundations. Nothing is usable yet, and generated G-code must not be run on a real machine.
+> **Status: pre-alpha.** Start a job, add cabinets from Library templates and see the kitchen in 3D, built from its real panels. Editing cabinets and the panels and hardware list are next on the [road to the MVP](https://github.com/litekraft/kaleidoscope/issues/16). Machines and G-code come after it, and generated G-code must not be run on a real machine.
 
-![Kaleidoscope start screen, showing the Jobs view with Machine and Library navigation](docs/images/start-screen.webp)
+![The Smith kitchen job: its name, status, template tiles and cabinet list beside a 3D view of five base cabinets under four wall cabinets between two tall cabinets, drawn as birch panels on a floor against a wall](docs/images/kitchen.webp)
 
 ## What we are building
 
@@ -20,7 +20,7 @@ See the [roadmap](ROADMAP.md) for the path from a single cabinet to a full shop 
 
 ## Install
 
-Download the installer for your OS from [Releases](https://github.com/litekraft/kaleidoscope/releases): `.dmg` for macOS (Apple Silicon), setup `.exe` for Windows, `.AppImage` or `.deb` for Linux. Builds are not code-signed yet, so macOS asks you to right-click → Open the first time and Windows SmartScreen asks you to choose "Run anyway".
+Download the installer for your OS from [Releases](https://github.com/litekraft/kaleidoscope/releases): `.dmg` for macOS (Apple Silicon), setup `.exe` for Windows, `.AppImage` or `.deb` for Linux. Builds are not code-signed yet, so macOS asks you to right-click → Open the first time and Windows SmartScreen asks you to choose "Run anyway". The first release is still to come, so until then run it from source as below.
 
 ## Dev getting started
 
