@@ -1,19 +1,20 @@
 //! One open job, edited through its session's commands and saved after every change.
 
-use std::collections::BTreeMap;
+mod tree;
 
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    Align, Button, ComboBox, CornerRadius, Key, KeyboardShortcut, Modifiers, Rect, Response,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2, vec2,
+    self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
+    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
+    vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Cabinet, Job, Spec, Status};
+use kaleidoscope_model::{Job, Status, layout};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -23,10 +24,14 @@ use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
+use self::tree::Tree;
+
 const NEW_NAME: &str = "Untitled job";
 /// A template tile holds its drawing over two lines of name.
 const TILE_HEIGHT: f32 = 88.0;
 const TILE_DRAWING_HEIGHT: f32 = 40.0;
+/// The tree's share of the side panel until dragged, with the job's fields under it.
+const TREE_HEIGHT: f32 = 240.0;
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -40,6 +45,7 @@ pub struct OpenJob {
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
     error: Option<String>,
+    tree: Tree,
     view: View3d,
 }
 
@@ -54,6 +60,7 @@ impl OpenJob {
             saved,
             rename: false,
             error: None,
+            tree: Tree::default(),
             view: View3d::default(),
         })
     }
@@ -87,18 +94,31 @@ impl OpenJob {
             {
                 open = false;
             }
-            ui.add_space(SPACE_3);
-            self.name(ui, store);
             ui.add_space(SPACE_2);
-            self.status(ui, store);
-            ui.add_space(SPACE_3);
-            self.add_cabinet(ui, store);
-            if let Some(error) = &self.error {
-                ui.add_space(SPACE_2);
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            ui.add_space(SPACE_3);
-            cabinet_list(ui, &self.job().cabinets);
+            let cabinets = self.job().cabinets;
+            egui::Panel::top("job_tree")
+                .frame(Frame::new())
+                .resizable(true)
+                .default_size(TREE_HEIGHT)
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.tree.ui(ui, &layout(&cabinets)));
+                });
+            egui::CentralPanel::default()
+                .frame(Frame::new())
+                .show(ui, |ui| {
+                    ui.add_space(SPACE_3);
+                    self.name(ui, store);
+                    ui.add_space(SPACE_2);
+                    self.status(ui, store);
+                    ui.add_space(SPACE_3);
+                    self.add_cabinet(ui, store);
+                    if let Some(error) = &self.error {
+                        ui.add_space(SPACE_2);
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                });
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
         let cabinets = self.job().cabinets;
@@ -157,10 +177,15 @@ impl OpenJob {
         }
     }
 
-    /// A focused text field keeps Cmd+Z for its own text.
+    /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
         if ui.memory(|m| m.focused().is_some()) {
             return;
+        }
+        if !Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.tree.select_nothing();
         }
         // Redo first, since Cmd+Z also matches Cmd+Shift+Z.
         for (shortcut, command) in [(REDO, "edit.redo"), (UNDO, "edit.undo")] {
@@ -273,32 +298,15 @@ fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
 }
 
-fn cabinet_list(ui: &mut Ui, cabinets: &BTreeMap<EntityId, Cabinet>) {
-    ScrollArea::vertical().show(ui, |ui| {
-        for cabinet in cabinets.values() {
-            let Spec {
-                name,
-                cabinet_type,
-                size,
-                ..
-            } = &cabinet.spec;
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(name);
-                ui.weak(cabinet_type);
-            });
-            shell::size_label(ui, [size.width, size.height, size.depth]);
-            ui.add_space(SPACE_2);
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::Path;
 
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use kaleidoscope_doc::{Op, Value};
+    use kaleidoscope_model::Cabinet;
 
     use super::*;
 

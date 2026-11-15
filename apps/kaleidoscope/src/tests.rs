@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use kaleidoscope_library::cabinet_templates;
 
 use crate::{Kaleidoscope, LOGO_PNG};
@@ -74,9 +74,100 @@ fn a_new_job_is_named_by_typing_and_listed_with_its_status() {
     assert!(!shows(&app, "Untitled job"));
 }
 
-/// Cabinets in the job's list named `name`. A template tile shares its template's name, so only the list's labels count.
-fn cabinets(app: &Harness<'_, Kaleidoscope>, name: &str) -> usize {
-    app.query_all_by_role_and_label(Role::Label, name).count()
+/// The object tree as it reads, each node indented two spaces for each level below Kitchen.
+fn tree(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
+    app.query_all_by_role(Role::TreeItem)
+        .map(|node| {
+            let node = node.accesskit_node();
+            let depth = node.data().level().unwrap_or_default().saturating_sub(1);
+            format!("{}{}", "  ".repeat(depth), node.label().unwrap_or_default())
+        })
+        .collect()
+}
+
+#[test]
+fn the_tree_reads_kitchen_then_each_run_and_its_cabinets_numbered_in_creation_order() {
+    let mut app = app();
+    click(&mut app, "New job");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(tree(&app), ["Kitchen"]);
+
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Wall cabinet");
+    click(&mut app, "Base cabinet");
+    assert_eq!(
+        tree(&app),
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base cabinet",
+            "    3 Base cabinet",
+            "  Wall run",
+            "    2 Wall cabinet",
+        ]
+    );
+}
+
+fn select(app: &mut Harness<'_, Kaleidoscope>, node: &str) {
+    app.get_by_role_and_label(Role::TreeItem, node).click();
+    app.run();
+}
+
+fn selected(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
+    app.query_all_by_role(Role::TreeItem)
+        .map(|node| node.accesskit_node())
+        .filter(|node| node.is_selected() == Some(true))
+        .filter_map(|node| node.label())
+        .collect()
+}
+
+#[test]
+fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
+    let mut app = app();
+    click(&mut app, "New job");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Wall cabinet");
+    assert_eq!(selected(&app), [""; 0]);
+
+    for node in ["1 Base cabinet", "Kitchen", "Wall run", "2 Wall cabinet"] {
+        select(&mut app, node);
+        assert_eq!(selected(&app), [node]);
+    }
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&app), [""; 0]);
+
+    select(&mut app, "Base run");
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Untitled job");
+    assert_eq!(selected(&app), [""; 0], "a job opens with nothing selected");
+}
+
+#[test]
+fn an_arrow_folds_a_node_without_selecting_it() {
+    let mut app = app();
+    click(&mut app, "New job");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Wall cabinet");
+    select(&mut app, "Wall run");
+
+    click(&mut app, "Fold Base run");
+    assert_eq!(
+        tree(&app),
+        ["Kitchen", "  Base run", "  Wall run", "    2 Wall cabinet"]
+    );
+    click(&mut app, "Fold Kitchen");
+    assert_eq!(tree(&app), ["Kitchen"]);
+    click(&mut app, "Unfold Kitchen");
+    assert_eq!(
+        tree(&app),
+        ["Kitchen", "  Base run", "  Wall run", "    2 Wall cabinet"],
+        "Base run stays folded"
+    );
+    click(&mut app, "Unfold Base run");
+    assert_eq!(tree(&app)[2], "    1 Base cabinet");
+    assert_eq!(selected(&app), ["Wall run"]);
 }
 
 #[test]
@@ -89,23 +180,29 @@ fn each_template_tile_click_adds_one_cabinet_as_one_undo_step() {
         app.get_by_role_and_label(Role::Button, &template.name);
     }
 
+    let two_bases = [
+        "Kitchen",
+        "  Base run",
+        "    1 Base cabinet",
+        "    2 Base cabinet",
+    ];
     click(&mut app, "Base cabinet");
     click(&mut app, "Base cabinet");
     click(&mut app, "Wall cabinet");
-    assert_eq!(cabinets(&app, "Base cabinet"), 2);
-    assert_eq!(cabinets(&app, "Wall cabinet"), 1);
+    assert_eq!(
+        tree(&app),
+        [&two_bases[..], &["  Wall run", "    3 Wall cabinet"]].concat()
+    );
     assert!(!shows(&app, "Pick a template to add a cabinet"));
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(cabinets(&app, "Base cabinet"), 2);
-    assert_eq!(cabinets(&app, "Wall cabinet"), 0);
+    assert_eq!(tree(&app), two_bases);
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(cabinets(&app, "Base cabinet"), 1);
+    assert_eq!(tree(&app), two_bases[..3]);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(cabinets(&app, "Base cabinet"), 2);
+    assert_eq!(tree(&app), two_bases);
 
     click(&mut app, "‹ Jobs");
     click(&mut app, "Untitled job");
-    assert_eq!(cabinets(&app, "Base cabinet"), 2);
-    assert_eq!(cabinets(&app, "Wall cabinet"), 0);
+    assert_eq!(tree(&app), two_bases);
 }
