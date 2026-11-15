@@ -194,14 +194,20 @@ impl OpenJob {
             .err()
             .map(|e| e.to_string());
         match Job::read(self.session.document()) {
-            Ok(job) if job != self.saved => match store.save_job(&job, now_ms()) {
-                Ok(()) => self.saved = job,
-                Err(e) => self.error = Some(e.to_string()),
-            },
-            Ok(_) => {}
-            Err(e) => self.error = Some(format!("{e}, so the job is not saved")),
+            Ok(job) => {
+                self.name = job.fields.name.clone();
+                if job != self.saved {
+                    match store.save_job(&job, now_ms()) {
+                        Ok(()) => self.saved = job,
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                }
+            }
+            Err(e) => {
+                self.name = self.saved.fields.name.clone();
+                self.error = Some(format!("{e}, so the job is not saved"));
+            }
         }
-        self.name = self.job().fields.name;
     }
 }
 

@@ -105,14 +105,15 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - One job is one document, edited through one session.
   - The job's own fields live on a single top-level entity of kind `job`, created with the session and outside its undo history. Its ID is the job's ID in the store. Its fields are `name` and `status`, and the store also records when the job was created and last changed.
-  - The model's `Job` value holds everything the document carries: the job's fields, its room and its cabinets. It turns into the document and back, the store loads and saves it whole, and the open job saves whenever it differs from the last one saved. A new kind joins `Job` and the store, and the job view stays as it is.
   - `job.set` edits it. The generic entity commands refuse the `job` kind, and `entity.delete` refuses the job entity.
+  - The model's `Job` value holds everything the document carries: the job's fields, its room and its cabinets. It turns into the document and back. The store loads it and saves its fields and cabinets, and the open job saves it whenever it differs from the last one saved.
   - Creating, listing, opening and deleting jobs belong to the app's store, not the command registry: they touch the filesystem and are not undo steps.
 - **Consequences:**
   - Renaming a job undoes, saves and syncs like any other edit.
   - The job list reads names from the store without loading whole documents.
   - An MCP server runs inside the app process, sharing its store and open session.
   - Customer and other job fields arrive as new `job` properties.
+  - A new kind joins `Job` and the store, and the job view stays as it is.
 
 ## 2026-10-18: Job status is a fixed list
 - **Context:** Shops track where each job stands. Unlike cabinet type or finish, the app itself acts on a job's stage: the job list shows it, and sorting, filtering and reports by stage need every job to use the same values.

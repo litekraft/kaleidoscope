@@ -42,7 +42,7 @@ fn job_session() -> Session {
     Session::open(job.document().unwrap(), counting_ids())
 }
 
-fn job(s: &Session) -> JobFields {
+fn fields(s: &Session) -> JobFields {
     JobFields::find(s.document()).unwrap().1
 }
 
@@ -1038,7 +1038,7 @@ fn job_set_renames_and_sets_status_as_undo_steps() {
         .unwrap();
     s.execute("job.set", json!({"status": "on_hold"})).unwrap();
     assert_eq!(
-        job(&s),
+        fields(&s),
         JobFields {
             name: "Smith kitchen and bath".into(),
             status: Status::OnHold,
@@ -1047,10 +1047,10 @@ fn job_set_renames_and_sets_status_as_undo_steps() {
 
     assert_eq!(s.undo_label(), Some("Set job status"));
     s.undo().unwrap();
-    assert_eq!(job(&s).status, Status::Quoting);
+    assert_eq!(fields(&s).status, Status::Quoting);
     assert_eq!(s.undo_label(), Some("Rename job"));
     s.undo().unwrap();
-    assert_eq!(job(&s).name, "Smith kitchen");
+    assert_eq!(fields(&s).name, "Smith kitchen");
     assert!(!s.can_undo());
 }
 

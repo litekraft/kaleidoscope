@@ -9,7 +9,7 @@ pub const JOB: &str = "job";
 const NAME: &str = "name";
 const STATUS: &str = "status";
 
-/// Everything a job's document holds: its fields, its room and its cabinets. The store loads and saves it whole (see `docs/decisions.md`, a job is one document).
+/// Everything a job's document holds: its fields, its room and its cabinets (see `docs/decisions.md`, a job is one document).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     /// The job entity's ID, which is also the job's ID in the store.
@@ -23,11 +23,9 @@ impl Job {
     /// A document holding the job's entity, its room under it and its cabinets in the room.
     pub fn document(&self) -> Result<Document, DocError> {
         let mut doc = Document::new();
-        let mut entity = Entity::new(JOB);
-        entity.props = self.fields.props();
         doc.apply(&Op::Insert {
             id: self.id,
-            entity,
+            entity: self.fields.entity(),
         })?;
         doc.apply(&Op::Insert {
             id: self.room.id,
@@ -82,6 +80,13 @@ pub struct JobFields {
 }
 
 impl JobFields {
+    /// The top-level job entity holding these fields.
+    fn entity(&self) -> Entity {
+        let mut entity = Entity::new(JOB);
+        entity.props = self.props();
+        entity
+    }
+
     /// The document's job entity and its fields, or `None` if it has no readable job.
     pub fn find(doc: &Document) -> Option<(EntityId, JobFields)> {
         let (id, entity) = doc

@@ -38,8 +38,8 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         id: "job.set".into(),
         msg,
     };
-    let (id, job) = JobFields::find(s.document()).ok_or_else(|| bad("no job is open".into()))?;
-    let mut edited = job.clone();
+    let (id, fields) = JobFields::find(s.document()).ok_or_else(|| bad("no job is open".into()))?;
+    let mut edited = fields.clone();
     if let Some(name) = p.name {
         let name = name.trim();
         if name.is_empty() {
@@ -56,7 +56,7 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             ))
         })?;
     }
-    let label = match (edited.name != job.name, edited.status != job.status) {
+    let label = match (edited.name != fields.name, edited.status != fields.status) {
         (true, false) => "Rename job",
         (false, true) => "Set job status",
         _ => "Edit job",

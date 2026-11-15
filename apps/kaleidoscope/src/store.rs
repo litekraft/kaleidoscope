@@ -230,7 +230,7 @@ impl Store {
         Ok(())
     }
 
-    /// A job with its room and cabinets, as its document holds them.
+    /// A job with its fields, its room and its cabinets.
     pub fn job(&mut self, id: Uuid) -> Result<Job, StoreError> {
         let (name, status) = job::table
             .find(DbUuid::from(id))
@@ -279,13 +279,13 @@ impl Store {
     }
 
     /// Saves a job in one transaction, as changed at `now`, which moves it to the top of the job list. Its fields are written, and only the cabinets added, changed or deleted, so rows that reference a cabinet stay until it is deleted.
-    pub fn save_job(&mut self, saved: &Job, now: i64) -> Result<(), StoreError> {
-        let (id, room) = (saved.id.uuid(), saved.room.id.uuid());
+    pub fn save_job(&mut self, job: &Job, now: i64) -> Result<(), StoreError> {
+        let (id, room) = (job.id.uuid(), job.room.id.uuid());
         self.conn.transaction(|conn| {
             let updated = diesel::update(job::table.find(DbUuid::from(id)))
                 .set((
-                    job::name.eq(&saved.fields.name),
-                    job::status.eq(DbStatus::from(saved.fields.status)),
+                    job::name.eq(&job.fields.name),
+                    job::status.eq(DbStatus::from(job.fields.status)),
                     job::updated_at.eq(now),
                 ))
                 .execute(conn)?;
@@ -300,7 +300,7 @@ impl Store {
                 .map(|row| (row.id, row))
                 .collect();
             let mut added = Vec::new();
-            for (&cabinet_id, c) in &saved.cabinets {
+            for (&cabinet_id, c) in &job.cabinets {
                 let row = CabinetRow::new(id, room, cabinet_id, c);
                 match stored.remove(&row.id) {
                     None => added.push(row),
@@ -583,8 +583,9 @@ mod tests {
             cabinets: BTreeMap::from([(cab, Cabinet::from_template(template))]),
             ..loaded
         };
-        assert_eq!(Job::read(session.document()), Ok(edited.clone()));
-        store.save_job(&edited, 2_000).unwrap();
+        let read = Job::read(session.document()).unwrap();
+        assert_eq!(read, edited);
+        store.save_job(&read, 2_000).unwrap();
 
         assert_eq!(store.job(id).unwrap(), edited);
     }
