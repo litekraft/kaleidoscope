@@ -14,15 +14,18 @@ commands:
   layers   check crate dependencies against the layers in docs/architecture.md
   schema   check that the app's Diesel schema file matches its migrations (needs diesel_cli)
   package  build the desktop installers for this OS into target/packages (needs cargo-packager)
+  shot     render the app to PNG with no window, for PR screenshots (`cargo xtask shot --help`)
   ci       fmt --check, clippy -D warnings, test, layers, schema (stops at the first failure)
 ";
 
 fn main() -> ExitCode {
-    let result = match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let result = match args.next().as_deref() {
         Some("ids") => ids_cmd(),
         Some("layers") => layers_cmd(),
         Some("schema") => schema_cmd(),
         Some("package") => package_cmd(),
+        Some("shot") => shot_cmd(args),
         Some("ci") => ci_cmd(),
         Some("-h" | "--help" | "help") | None => {
             print!("{USAGE}");
@@ -150,6 +153,21 @@ fn package_cmd() -> Result<(), String> {
         os => return Err(format!("no installer formats for `{os}`")),
     };
     run(&["packager", "--release", "-p", "kaleidoscope", "-f", formats])
+}
+
+/// Runs in the caller's directory, so relative `--shot` paths land where the caller expects.
+fn shot_cmd(args: impl Iterator<Item = String>) -> Result<(), String> {
+    let here = std::env::current_dir().map_err(|e| format!("current directory: {e}"))?;
+    let status = cargo(&["run", "-q", "-p", "kaleidoscope", "--example", "shot", "--"])
+        .current_dir(here)
+        .args(args)
+        .status()
+        .map_err(|e| format!("cargo run: failed to start: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("shot: {status}"))
+    }
 }
 
 fn ci_cmd() -> Result<(), String> {

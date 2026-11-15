@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
-use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Room, Status};
+use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Room, Status, layout};
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
@@ -502,11 +502,39 @@ fn templates_carry_toe_top_shelves_and_elevation_by_type() {
     );
 }
 
+/// 24" wide, on the floor.
 fn base_cabinet(s: &mut Session) -> EntityId {
     id_of(
         &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
             .unwrap(),
     )
+}
+
+/// 30" wide, 54" off the floor.
+fn wall_cabinet(s: &mut Session) -> EntityId {
+    id_of(
+        &s.execute("cabinet.create", json!({"template": WALL_TEMPLATE}))
+            .unwrap(),
+    )
+}
+
+#[test]
+fn removing_a_cabinet_closes_its_gap_and_resizing_one_shifts_the_rest_of_its_run() {
+    let mut s = job_session();
+    let [first, removed, third] = [(); 3].map(|_| base_cabinet(&mut s));
+    let [resized, next] = [(); 2].map(|_| wall_cabinet(&mut s));
+    s.execute("entity.delete", json!({"id": removed})).unwrap();
+    s.execute(
+        "cabinet.set",
+        json!({"id": resized, "key": "size.width", "value": inches(36.0)}),
+    )
+    .unwrap();
+    let places = layout(&Cabinet::all(s.document()).unwrap());
+    let left = |id| Value::Length(places[&id].left);
+    assert_eq!(
+        [first, third, resized, next].map(left),
+        [inches(0.0), inches(24.0), inches(0.0), inches(36.0)]
+    );
 }
 
 #[test]

@@ -48,7 +48,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
   - Contributors and CI need the Diesel CLI. `cargo xtask schema` fails when `schema.rs` no longer matches the migrations.
   - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
-  - Saving a job writes its fields and replaces its cabinets in one transaction. The first table that references cabinets needs saves that write only what changed, since replacing a cabinet row would cascade to it.
+  - Saving a job writes its fields and only the cabinets added, changed or deleted, in one transaction. A changed cabinet is updated in place, so rows in tables that reference cabinets stay until their cabinet is deleted.
   - Sharing a job between installations needs a per-job export, planned when shops ask for it.
 
 ## 2026-10-18: The Library is embedded data, one file per entry
@@ -169,7 +169,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 ## 2026-11-02: Job thumbnails are drawings picked by cabinet count
 - **Context:** The job list shows a picture of each job. Drawing a job's own cabinets needs positions, openings and a 2D renderer the app does not have yet, and a picture that changes as cabinets are added already tells jobs apart.
 - **Decision:**
-  - Thumbnails are line drawings rendered ahead of time by `tools/thumbnails` and embedded in the app, each tagged with how many base, wall, tall and vanity cabinets it shows. The generator is a browser page run headless with bun, outside the app and its build.
+  - Thumbnails are line drawings rendered ahead of time and embedded in the app, each tagged with how many base, wall, tall and vanity cabinets it shows. Their generator lives in git history.
   - A job shows a thumbnail closest to its own counts, read in the job list query. Its ID picks among the closest by rendezvous hashing, so jobs with the same cabinets look different and a job keeps its thumbnail while it remains among the closest. The pick is computed on display and never stored.
   - Images are lossless WebP, the smallest lossless format for flat line art, decoded by the pure-Rust `image-webp`. They are drawn in black ink, white paper and one accent colour, and the app recolours those three to the theme.
 - **Consequences:**
@@ -267,7 +267,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A migration writes each saved cabinet's toe and top by its type, 0 shelves and no openings.
 - **Consequences:**
   - A cabinet keeps its ID through every front edit, and so its place in the run. Swapping it to another template can keep both.
-  - The opening table references cabinets, so saves that write only what changed come first (see the SQLite decision).
+  - The opening table references cabinets, and a cabinet's openings stay through every edit to it (see the SQLite decision).
   - Hinge side arrives with hinge boring. Until then it would change no part and no hardware count, and a single door's pull stays at its right edge in 3D.
   - False fronts, share weights and reordering openings build on the stored openings without reshaping them.
   - Insert entities arrive by migration with the second kind of insert.
@@ -345,13 +345,13 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Reset view, at the top right of the view, and the Home key return to the opening view. `F` frames the selection, and double-clicking a cabinet frames it.
   - The camera keeps the floor and wall in frame as the kitchen grows or shrinks, easing over about a third of a second. Dragging, panning or zooming hands the camera to the shop until Reset view. Selecting never moves it.
   - Cabinets glide to a new size and place over about a quarter of a second, taking the rest of their run with them. A new cabinet opens out from its left edge. Only the picture glides: the model holds the new value at once, and adding or removing a front shows at once.
-  - The view draws in egui's own render pass through a paint callback, with a 32-bit depth buffer and 4× MSAA. Parts are instanced boxes, and a click picks with a ray against each cabinet's box.
+  - The view draws into its own texture, with a 32-bit depth buffer and 4× MSAA, and egui shows the texture as an image. Parts are instanced boxes, and a click picks with a ray against each cabinet's box.
 - **Consequences:**
   - Birch and warm white stand for every cabinet until materials and finishes arrive, which bring each cabinet its own colours.
   - A pull's place is only for the picture and changes no part. Stored offsets replace the rule with the handle editor and its drilling (see what hardware an MVP cabinet lists).
   - Hinge side moves a single door's pull when it arrives (see what a shop sets on an MVP cabinet).
   - The orbit limits suit one straight wall. Islands and L- and U-shaped layouts bring views from every side.
-  - 4× MSAA covers the whole window on every screen, at about 32 bytes per physical pixel. An offscreen texture keeps it to the 3D view if that proves too much for a shop's machine.
+  - The view's texture, depth buffer and 4× MSAA take about 36 bytes per physical pixel of the view, and the window itself needs no depth buffer or MSAA. Whatever draws the app draws the view as well, such as `cargo xtask shot` and UI tests that render.
 
 ## 2026-11-09: What the MVP panels and hardware list shows
 - **Context:** The list is what a shop carries from the screen to the saw and to its suppliers. The MVP has no nesting or labels. Selecting a cabinet shows that cabinet alone, so a list across cabinets earns its place with totals: how many of each panel to cut and which cabinets they go to.

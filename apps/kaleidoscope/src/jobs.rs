@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, CursorIcon, Label, Layout, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, pos2, vec2,
+    self, Align, Color32, CornerRadius, CursorIcon, Label, Layout, Rect, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
+use eframe::egui_wgpu::RenderState;
 
 use crate::job::OpenJob;
 use crate::shell;
@@ -49,9 +50,9 @@ impl Jobs {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle) {
+    pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle, render_state: Option<&RenderState>) {
         if let (Some(job), Some(store)) = (&mut self.open, &mut self.store) {
-            if !job.ui(ui, store, logo) {
+            if !job.ui(ui, store, logo, render_state) {
                 self.open = None;
                 self.refresh();
             }
@@ -81,8 +82,9 @@ impl Jobs {
                     self.create();
                 }
                 if !self.list.is_empty() {
-                    ui.add(TextEdit::singleline(&mut self.search).desired_width(SEARCH_WIDTH));
-                    ui.weak("Search");
+                    let field =
+                        ui.add(TextEdit::singleline(&mut self.search).desired_width(SEARCH_WIDTH));
+                    field.labelled_by(ui.weak("Search").id);
                 }
             });
         });
@@ -184,6 +186,7 @@ fn tile(
     });
     let visuals = ui.visuals();
     let response = scope.response;
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &job.name));
     let stroke = if response.hovered() || response.has_focus() {
         Stroke::new(
             visuals.widgets.noninteractive.bg_stroke.width,
