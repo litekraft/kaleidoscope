@@ -15,7 +15,7 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Cabinet, Job, KITCHEN, Room, Spec, Status};
+use kaleidoscope_model::{Cabinet, Job, JobFields, KITCHEN, Room, Spec, Status};
 use uuid::Uuid;
 
 use self::columns::{DbSpec, DbStatus, DbUuid};
@@ -230,19 +230,25 @@ impl Store {
         Ok(())
     }
 
+    /// A job with its room and cabinets, as its document holds them.
     pub fn job(&mut self, id: Uuid) -> Result<Job, StoreError> {
         let (name, status) = job::table
             .find(DbUuid::from(id))
             .select((job::name, job::status))
             .first::<(String, DbStatus)>(&mut self.conn)?;
         Ok(Job {
-            name,
-            status: status.into(),
+            id: EntityId::from_uuid(id),
+            fields: JobFields {
+                name,
+                status: status.into(),
+            },
+            room: self.room(id)?,
+            cabinets: self.cabinets(id)?,
         })
     }
 
     /// The job's room, where its cabinets stand: its Kitchen, since a job has one.
-    pub fn room(&mut self, job_id: Uuid) -> Result<Room, StoreError> {
+    fn room(&mut self, job_id: Uuid) -> Result<Room, StoreError> {
         let row = room::table
             .filter(room::job_id.eq(DbUuid::from(job_id)))
             .order(room::id)
@@ -255,7 +261,7 @@ impl Store {
     }
 
     /// A job's cabinets, keyed by their entity IDs. A cabinet that `cabinet.set` would refuse, such as one edited outside the app, is an error.
-    pub fn cabinets(&mut self, job_id: Uuid) -> Result<BTreeMap<EntityId, Cabinet>, StoreError> {
+    fn cabinets(&mut self, job_id: Uuid) -> Result<BTreeMap<EntityId, Cabinet>, StoreError> {
         cabinet::table
             .filter(cabinet::job_id.eq(DbUuid::from(job_id)))
             .select(CabinetRow::as_select())
@@ -272,20 +278,14 @@ impl Store {
             .collect()
     }
 
-    /// Saves a job's fields and its cabinets in one transaction, as changed at `now`, which moves it to the top of the job list. Only cabinets added, changed or deleted are written, so rows that reference a cabinet stay until it is deleted.
-    pub fn save_job(
-        &mut self,
-        id: Uuid,
-        fields: &Job,
-        cabinets: &BTreeMap<EntityId, Cabinet>,
-        now: i64,
-    ) -> Result<(), StoreError> {
-        let room = self.room(id)?.id.uuid();
+    /// Saves a job in one transaction, as changed at `now`, which moves it to the top of the job list. Its fields are written, and only the cabinets added, changed or deleted, so rows that reference a cabinet stay until it is deleted.
+    pub fn save_job(&mut self, saved: &Job, now: i64) -> Result<(), StoreError> {
+        let (id, room) = (saved.id.uuid(), saved.room.id.uuid());
         self.conn.transaction(|conn| {
             let updated = diesel::update(job::table.find(DbUuid::from(id)))
                 .set((
-                    job::name.eq(&fields.name),
-                    job::status.eq(DbStatus::from(fields.status)),
+                    job::name.eq(&saved.fields.name),
+                    job::status.eq(DbStatus::from(saved.fields.status)),
                     job::updated_at.eq(now),
                 ))
                 .execute(conn)?;
@@ -300,7 +300,7 @@ impl Store {
                 .map(|row| (row.id, row))
                 .collect();
             let mut added = Vec::new();
-            for (&cabinet_id, c) in cabinets {
+            for (&cabinet_id, c) in &saved.cabinets {
                 let row = CabinetRow::new(id, room, cabinet_id, c);
                 match stored.remove(&row.id) {
                     None => added.push(row),
@@ -379,8 +379,11 @@ mod tests {
     use diesel::sql_types::{BigInt, Text};
 
     use super::*;
+    use kaleidoscope_commands::Session;
     use kaleidoscope_core::Length;
+    use kaleidoscope_library::cabinet_templates;
     use kaleidoscope_model::{Size, Toe};
+    use serde_json::json;
 
     /// A database file of its own, deleted when the test ends.
     struct TempDb(PathBuf);
@@ -480,10 +483,18 @@ mod tests {
         );
     }
 
-    fn quoting(name: &str) -> Job {
-        Job {
+    fn quoting(name: &str) -> JobFields {
+        JobFields {
             name: name.into(),
             status: Status::Quoting,
+        }
+    }
+
+    /// The job `id` as the store holds it, with `cabinets` in place of its own.
+    fn with_cabinets(store: &mut Store, id: Uuid, cabinets: BTreeMap<EntityId, Cabinet>) -> Job {
+        Job {
+            cabinets,
+            ..store.job(id).unwrap()
         }
     }
 
@@ -546,6 +557,39 @@ mod tests {
     const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
 
     #[test]
+    fn a_job_edited_through_its_document_saves_and_loads_back() {
+        let mut store = in_memory();
+        let id = Uuid::from_u128(1);
+        store.create_job(id, "Smith kitchen", 1_000).unwrap();
+        let loaded = store.job(id).unwrap();
+        let cab = EntityId::from_u128(10);
+        let mut session = Session::open(loaded.document().unwrap(), Box::new(move || cab));
+        let template = cabinet_templates().unwrap().first().unwrap();
+
+        session
+            .execute(
+                "job.set",
+                json!({"name": "Smith kitchen and bath", "status": "build"}),
+            )
+            .unwrap();
+        session
+            .execute("cabinet.create", json!({"template": template.id}))
+            .unwrap();
+        let edited = Job {
+            fields: JobFields {
+                name: "Smith kitchen and bath".into(),
+                status: Status::Build,
+            },
+            cabinets: BTreeMap::from([(cab, Cabinet::from_template(template))]),
+            ..loaded
+        };
+        assert_eq!(Job::read(session.document()), Ok(edited.clone()));
+        store.save_job(&edited, 2_000).unwrap();
+
+        assert_eq!(store.job(id).unwrap(), edited);
+    }
+
+    #[test]
     fn a_new_job_has_exactly_one_room_named_kitchen() {
         let mut store = in_memory();
         let (smith, lee) = (Uuid::from_u128(1), Uuid::from_u128(2));
@@ -561,9 +605,8 @@ mod tests {
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
         let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 0)
-            .unwrap();
+        let job = with_cabinets(&mut store, kitchen, cabinets);
+        store.save_job(&job, 0).unwrap();
 
         diesel::sql_query("DELETE FROM job WHERE id = ?")
             .bind::<Text, _>(kitchen.to_string())
@@ -594,10 +637,10 @@ mod tests {
             spec: serde_json::from_str(SINK_BASE_SPEC).unwrap(),
         };
         assert_eq!(
-            store.cabinets(smith).unwrap(),
+            store.job(smith).unwrap().cabinets,
             BTreeMap::from([10, 11].map(|n| (EntityId::from_u128(n), sink_base.clone())))
         );
-        assert_eq!(store.cabinets(park).unwrap(), BTreeMap::new());
+        assert_eq!(store.job(park).unwrap().cabinets, BTreeMap::new());
     }
 
     #[test]
@@ -607,12 +650,13 @@ mod tests {
         store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
         store.create_job(vanity, "Lee vanity", 2_000).unwrap();
         let edited = Job {
-            name: "Smith kitchen and bath".into(),
-            status: Status::Build,
+            fields: JobFields {
+                name: "Smith kitchen and bath".into(),
+                status: Status::Build,
+            },
+            ..store.job(kitchen).unwrap()
         };
-        store
-            .save_job(kitchen, &edited, &BTreeMap::new(), 3_000)
-            .unwrap();
+        store.save_job(&edited, 3_000).unwrap();
 
         assert_eq!(store.job(kitchen).unwrap(), edited);
         assert_eq!(
@@ -630,14 +674,14 @@ mod tests {
         let missing = Uuid::from_u128(1);
         let not_found = |r| matches!(r, Err(StoreError::Query(diesel::result::Error::NotFound)));
         assert!(not_found(store.job(missing).map(drop)));
-        let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
-        assert!(not_found(store.save_job(
-            missing,
-            &quoting("Smith kitchen"),
-            &cabinets,
-            0
-        )));
-        assert_eq!(store.cabinets(missing).unwrap(), BTreeMap::new());
+        let job = Job {
+            id: EntityId::from_uuid(missing),
+            fields: quoting("Smith kitchen"),
+            room: Room::kitchen(EntityId::from_u128(2)),
+            cabinets: BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]),
+        };
+        assert!(not_found(store.save_job(&job, 0)));
+        assert_eq!(table_count(&mut store, "cabinet"), 0);
     }
 
     #[test]
@@ -647,25 +691,24 @@ mod tests {
         store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
         store.create_job(vanity, "Lee vanity", 2_000).unwrap();
         let vanity_cabinets = BTreeMap::from([(EntityId::from_u128(20), cabinet("Vanity", 762))]);
-        store
-            .save_job(vanity, &quoting("Lee vanity"), &vanity_cabinets, 3_000)
-            .unwrap();
+        let vanity_job = with_cabinets(&mut store, vanity, vanity_cabinets);
+        store.save_job(&vanity_job, 3_000).unwrap();
         let (sink, drawers) = (EntityId::from_u128(10), EntityId::from_u128(11));
         let first = BTreeMap::from([
             (sink, cabinet("Sink base", 914)),
             (drawers, cabinet("Drawer base", 457)),
         ]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &first, 4_000)
-            .unwrap();
+        let first = with_cabinets(&mut store, kitchen, first);
+        store.save_job(&first, 4_000).unwrap();
 
-        let edited = BTreeMap::from([(drawers, cabinet("Drawer base", 610))]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &edited, 5_000)
-            .unwrap();
+        let edited = Job {
+            cabinets: BTreeMap::from([(drawers, cabinet("Drawer base", 610))]),
+            ..first
+        };
+        store.save_job(&edited, 5_000).unwrap();
 
-        assert_eq!(store.cabinets(kitchen).unwrap(), edited);
-        assert_eq!(store.cabinets(vanity).unwrap(), vanity_cabinets);
+        assert_eq!(store.job(kitchen).unwrap(), edited);
+        assert_eq!(store.job(vanity).unwrap(), vanity_job);
         assert_eq!(
             store.jobs().unwrap(),
             [
@@ -682,7 +725,7 @@ mod tests {
     }
 
     /// A job saved with a sink base (10) and a drawer base (11).
-    fn saved_kitchen() -> (Store, Uuid, BTreeMap<EntityId, Cabinet>) {
+    fn saved_kitchen() -> (Store, Job) {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
@@ -690,10 +733,9 @@ mod tests {
             (EntityId::from_u128(10), cabinet("Sink base", 914)),
             (EntityId::from_u128(11), cabinet("Drawer base", 457)),
         ]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 1_000)
-            .unwrap();
-        (store, kitchen, cabinets)
+        let job = with_cabinets(&mut store, kitchen, cabinets);
+        store.save_job(&job, 1_000).unwrap();
+        (store, job)
     }
 
     /// Adds a table, `note`, that references cabinets the way later tables will.
@@ -723,18 +765,17 @@ mod tests {
 
     #[test]
     fn rows_referencing_a_cabinet_survive_saves_that_keep_it() {
-        let (mut store, kitchen, mut cabinets) = saved_kitchen();
+        let (mut store, mut job) = saved_kitchen();
         create_notes(&mut store);
         add_note(&mut store, 10, "sink: check the plumbing");
         add_note(&mut store, 11, "drawers: soft close");
 
-        let drawers = EntityId::from_u128(11);
-        cabinets.insert(drawers, cabinet("Drawer base", 610));
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 2_000)
-            .unwrap();
+        job.fields = quoting("Smith kitchen and bath");
+        job.cabinets
+            .insert(EntityId::from_u128(11), cabinet("Drawer base", 610));
+        store.save_job(&job, 2_000).unwrap();
 
-        assert_eq!(store.cabinets(kitchen).unwrap(), cabinets);
+        assert_eq!(store.job(job.id.uuid()).unwrap(), job);
         assert_eq!(
             notes(&mut store),
             ["drawers: soft close", "sink: check the plumbing"]
@@ -778,38 +819,30 @@ mod tests {
 
     #[test]
     fn a_save_writes_only_the_cabinets_added_changed_or_deleted() {
-        let (mut store, kitchen, mut cabinets) = saved_kitchen();
+        let (mut store, mut job) = saved_kitchen();
         record_writes(&mut store);
-        let save = |store: &mut Store, cabinets: &BTreeMap<EntityId, Cabinet>, name: &str| {
-            store
-                .save_job(kitchen, &quoting(name), cabinets, 2_000)
-                .unwrap();
+        let save = |store: &mut Store, job: &Job| {
+            store.save_job(job, 2_000).unwrap();
             writes(store)
         };
         let expected = |op: &str, n| vec![(op.to_string(), n)];
 
-        cabinets.insert(EntityId::from_u128(12), cabinet("Upper", 762));
-        assert_eq!(
-            save(&mut store, &cabinets, "Smith kitchen"),
-            expected("insert", 12)
-        );
-        cabinets.remove(&EntityId::from_u128(10));
-        assert_eq!(
-            save(&mut store, &cabinets, "Smith kitchen"),
-            expected("delete", 10)
-        );
-        cabinets.insert(EntityId::from_u128(11), cabinet("Drawer base", 610));
-        assert_eq!(
-            save(&mut store, &cabinets, "Smith kitchen"),
-            expected("update", 11)
-        );
-        assert_eq!(save(&mut store, &cabinets, "Smith kitchen and bath"), []);
-        assert_eq!(store.cabinets(kitchen).unwrap(), cabinets);
+        job.cabinets
+            .insert(EntityId::from_u128(12), cabinet("Upper", 762));
+        assert_eq!(save(&mut store, &job), expected("insert", 12));
+        job.cabinets.remove(&EntityId::from_u128(10));
+        assert_eq!(save(&mut store, &job), expected("delete", 10));
+        job.cabinets
+            .insert(EntityId::from_u128(11), cabinet("Drawer base", 610));
+        assert_eq!(save(&mut store, &job), expected("update", 11));
+        job.fields = quoting("Smith kitchen and bath");
+        assert_eq!(save(&mut store, &job), []);
+        assert_eq!(store.job(job.id.uuid()).unwrap(), job);
     }
 
     #[test]
     fn a_failed_save_leaves_the_job_as_it_stood() {
-        let (mut store, kitchen, saved) = saved_kitchen();
+        let (mut store, saved) = saved_kitchen();
         let upper = EntityId::from_u128(12);
         store
             .conn
@@ -820,20 +853,24 @@ mod tests {
             ))
             .unwrap();
 
-        let edited = BTreeMap::from([
-            (EntityId::from_u128(11), cabinet("Drawer base", 610)),
-            (upper, cabinet("Upper", 762)),
-        ]);
+        let edited = Job {
+            fields: quoting("Smith kitchen and bath"),
+            cabinets: BTreeMap::from([
+                (EntityId::from_u128(11), cabinet("Drawer base", 610)),
+                (upper, cabinet("Upper", 762)),
+            ]),
+            ..saved.clone()
+        };
         assert!(matches!(
-            store.save_job(kitchen, &quoting("Smith kitchen and bath"), &edited, 2_000),
+            store.save_job(&edited, 2_000),
             Err(StoreError::Query(_))
         ));
 
-        assert_eq!(store.cabinets(kitchen).unwrap(), saved);
+        assert_eq!(store.job(saved.id.uuid()).unwrap(), saved);
         assert_eq!(
             store.jobs().unwrap(),
             [summary(
-                kitchen,
+                saved.id.uuid(),
                 "Smith kitchen",
                 Status::Quoting,
                 1_000,
@@ -862,12 +899,10 @@ mod tests {
         ]);
         let vanity_cabinets =
             BTreeMap::from([(EntityId::from_u128(20), typed("Vanity", "vanity"))]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &kitchen_cabinets, 4_000)
-            .unwrap();
-        store
-            .save_job(vanity, &quoting("Lee vanity"), &vanity_cabinets, 5_000)
-            .unwrap();
+        let kitchen_job = with_cabinets(&mut store, kitchen, kitchen_cabinets);
+        store.save_job(&kitchen_job, 4_000).unwrap();
+        let vanity_job = with_cabinets(&mut store, vanity, vanity_cabinets);
+        store.save_job(&vanity_job, 5_000).unwrap();
 
         assert_eq!(
             store.jobs().unwrap(),
@@ -898,9 +933,8 @@ mod tests {
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
         let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
-        store
-            .save_job(kitchen, &quoting("Smith kitchen"), &cabinets, 0)
-            .unwrap();
+        let job = with_cabinets(&mut store, kitchen, cabinets);
+        store.save_job(&job, 0).unwrap();
         let stored: Vec<String> = cabinet::table
             .select(cabinet::spec)
             .load(&mut store.conn)
@@ -934,7 +968,7 @@ mod tests {
         }
         drop(store);
 
-        let cabinets = Store::open(&db.0).unwrap().cabinets(kitchen).unwrap();
+        let cabinets = Store::open(&db.0).unwrap().job(kitchen).unwrap().cabinets;
         let inches = |v| Length::from_inches_f64(v).unwrap();
         let carried: Vec<_> = cabinets
             .values()
@@ -976,9 +1010,9 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        let room = store.room(kitchen).unwrap().id.uuid();
+        let room = store.job(kitchen).unwrap().room.id.uuid();
         insert_cabinet(&mut store, 100, kitchen, room, SINK_BASE_SPEC).unwrap();
-        assert_eq!(store.cabinets(kitchen).unwrap().len(), 1);
+        assert_eq!(store.job(kitchen).unwrap().cabinets.len(), 1);
 
         let edited = |from, to| SINK_BASE_SPEC.replace(from, to);
         let refused = [
@@ -994,11 +1028,11 @@ mod tests {
         for (n, spec) in (2..).zip(&refused) {
             let job_id = Uuid::from_u128(n);
             store.create_job(job_id, "Smith kitchen", 0).unwrap();
-            let room = store.room(job_id).unwrap().id.uuid();
+            let room = store.job(job_id).unwrap().room.id.uuid();
             insert_cabinet(&mut store, 100 + n, job_id, room, spec).unwrap();
             assert!(
                 matches!(
-                    store.cabinets(job_id),
+                    store.job(job_id),
                     Err(StoreError::Query(
                         diesel::result::Error::DeserializationError(_)
                     ))
@@ -1016,7 +1050,7 @@ mod tests {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        let room = store.room(kitchen).unwrap().id.uuid();
+        let room = store.job(kitchen).unwrap().room.id.uuid();
         assert!(matches!(
             insert_cabinet(&mut store, 10, Uuid::from_u128(2), room, SINK_BASE_SPEC),
             Err(DatabaseError(ForeignKeyViolation, _))

@@ -24,11 +24,9 @@ const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 
 pub struct OpenJob {
-    id: Uuid,
     session: Session,
     /// What the store holds, so only real changes are written.
     saved: Job,
-    saved_cabinets: BTreeMap<EntityId, Cabinet>,
     /// The name field's text, committed as one edit when the field loses focus.
     name: String,
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
@@ -40,18 +38,12 @@ pub struct OpenJob {
 impl OpenJob {
     pub fn open(store: &mut Store, id: Uuid) -> Result<Self, String> {
         let saved = store.job(id).map_err(|e| e.to_string())?;
-        let room = store.room(id).map_err(|e| e.to_string())?;
-        let cabinets = store.cabinets(id).map_err(|e| e.to_string())?;
-        let doc = saved
-            .document(EntityId::from_uuid(id), &room, &cabinets)
-            .map_err(|e| e.to_string())?;
+        let doc = saved.document().map_err(|e| e.to_string())?;
         let session = Session::open(doc, Box::new(|| EntityId::from_uuid(Uuid::now_v7())));
         Ok(OpenJob {
-            id,
             session,
-            name: saved.name.clone(),
+            name: saved.fields.name.clone(),
             saved,
-            saved_cabinets: cabinets,
             rename: false,
             error: None,
             view: View3d::default(),
@@ -98,10 +90,10 @@ impl OpenJob {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
             ui.add_space(SPACE_3);
-            cabinet_list(ui, &self.cabinets());
+            cabinet_list(ui, &self.job().cabinets);
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
-        let cabinets = self.cabinets();
+        let cabinets = self.job().cabinets;
         shell::canvas(ui, |ui| {
             self.view.ui(ui, render_state, &cabinets);
             if cabinets.is_empty() {
@@ -132,7 +124,7 @@ impl OpenJob {
     }
 
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
-        let current = self.job().status;
+        let current = self.job().fields.status;
         let mut picked = current;
         let label = ui.weak("Status");
         ComboBox::from_id_salt("job_status")
@@ -189,12 +181,9 @@ impl OpenJob {
         }
     }
 
+    /// The job as its document holds it, or as last saved while the document cannot be read.
     fn job(&self) -> Job {
-        Job::find(self.session.document()).map_or_else(|| self.saved.clone(), |(_, job)| job)
-    }
-
-    fn cabinets(&self) -> BTreeMap<EntityId, Cabinet> {
-        Cabinet::all(self.session.document()).unwrap_or_else(|_| self.saved_cabinets.clone())
+        Job::read(self.session.document()).unwrap_or_else(|_| self.saved.clone())
     }
 
     /// Runs a command, saves the job if it changed and shows its fields as they now are.
@@ -204,25 +193,15 @@ impl OpenJob {
             .execute(command, params)
             .err()
             .map(|e| e.to_string());
-        let job = self.job();
-        match Cabinet::all(self.session.document()) {
-            Ok(cabinets) if job != self.saved || cabinets != self.saved_cabinets => {
-                match store.save_job(self.id, &job, &cabinets, now_ms()) {
-                    Ok(()) => {
-                        self.saved = job.clone();
-                        self.saved_cabinets = cabinets;
-                    }
-                    Err(e) => self.error = Some(e.to_string()),
-                }
-            }
+        match Job::read(self.session.document()) {
+            Ok(job) if job != self.saved => match store.save_job(&job, now_ms()) {
+                Ok(()) => self.saved = job,
+                Err(e) => self.error = Some(e.to_string()),
+            },
             Ok(_) => {}
-            Err(id) => {
-                self.error = Some(format!(
-                    "cabinet {id} cannot be read, so the job is not saved"
-                ))
-            }
+            Err(e) => self.error = Some(format!("{e}, so the job is not saved")),
         }
-        self.name = job.name;
+        self.name = self.job().fields.name;
     }
 }
 
@@ -250,10 +229,11 @@ mod tests {
     use std::path::Path;
 
     use kaleidoscope_core::Length;
+    use kaleidoscope_doc::{Op, Value};
 
     use super::*;
 
-    /// Runs `command` as the UI does, then reads back what the store holds.
+    /// Runs `command` as the UI does, then reads back the cabinets the store holds.
     fn run(
         job: &mut OpenJob,
         store: &mut Store,
@@ -262,7 +242,7 @@ mod tests {
     ) -> BTreeMap<EntityId, Cabinet> {
         job.run(store, command, params);
         assert_eq!(job.error, None, "{command}");
-        store.cabinets(job.id).unwrap()
+        store.job(job.saved.id.uuid()).unwrap().cabinets
     }
 
     #[test]
@@ -304,13 +284,45 @@ mod tests {
             BTreeMap::from([(id, wide.clone())])
         );
 
-        let reopened = OpenJob::open(&mut store, job.id).unwrap();
-        assert_eq!(reopened.cabinets(), BTreeMap::from([(id, wide)]));
-        let kitchen = store.room(job.id).unwrap().id;
+        let reopened = OpenJob::open(&mut store, job.saved.id.uuid()).unwrap();
+        assert_eq!(reopened.job().cabinets, BTreeMap::from([(id, wide)]));
         assert_eq!(
             reopened.session.document().get(id).unwrap().parent,
-            Some(kitchen),
+            Some(reopened.saved.room.id),
             "the cabinet reopens in the job's Kitchen"
         );
+    }
+
+    #[test]
+    fn a_job_holding_a_cabinet_that_cannot_be_read_is_reported_and_not_saved() {
+        let mut store = Store::open(Path::new(":memory:")).unwrap();
+        let mut job = OpenJob::create(&mut store).unwrap();
+        let template = cabinet_templates().unwrap().first().unwrap();
+        run(
+            &mut job,
+            &mut store,
+            "cabinet.create",
+            json!({ "template": template.id }),
+        );
+        let saved = store.job(job.saved.id.uuid()).unwrap();
+        let (&id, _) = saved.cabinets.first_key_value().unwrap();
+        job.session
+            .apply_remote(&[Op::Set {
+                id,
+                key: "size.width".into(),
+                old: Some(Value::Length(template.width)),
+                new: Some(Value::Text("wide".into())),
+            }])
+            .unwrap();
+
+        job.run(&mut store, "job.set", json!({ "name": "Smith kitchen" }));
+
+        assert_eq!(
+            job.error,
+            Some(format!(
+                "cabinet {id} cannot be read, so the job is not saved"
+            ))
+        );
+        assert_eq!(store.job(saved.id.uuid()).unwrap(), saved);
     }
 }
