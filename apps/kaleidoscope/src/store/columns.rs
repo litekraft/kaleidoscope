@@ -1,12 +1,16 @@
 //! Domain types as SQLite column values. They are wrappers here because engine crates stay free of database code.
 
+use std::fmt;
+
 use diesel::backend::Backend;
 use diesel::deserialize::{self, FromSql, FromSqlRow};
 use diesel::expression::AsExpression;
 use diesel::serialize::{self, IsNull, Output, ToSql};
 use diesel::sql_types::Text;
 use diesel::sqlite::Sqlite;
-use kaleidoscope_model::{Spec, Status};
+use kaleidoscope_model::{OpeningSpec, Spec, Status};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 /// Stored as a hyphenated UUID.
@@ -75,35 +79,41 @@ impl FromSql<Text, Sqlite> for DbStatus {
     }
 }
 
-/// Stored as a JSON object.
+/// A spec, stored as a JSON object.
 #[derive(Debug, Clone, AsExpression, FromSqlRow)]
 #[diesel(sql_type = Text)]
-pub struct DbSpec(Spec);
+pub struct DbJson<T>(T);
 
-impl From<Spec> for DbSpec {
-    fn from(spec: Spec) -> Self {
-        DbSpec(spec)
+impl<T> From<T> for DbJson<T> {
+    fn from(value: T) -> Self {
+        DbJson(value)
     }
 }
 
-impl From<DbSpec> for Spec {
-    fn from(spec: DbSpec) -> Self {
+impl From<DbJson<Spec>> for Spec {
+    fn from(spec: DbJson<Spec>) -> Self {
         spec.0
     }
 }
 
-impl ToSql<Text, Sqlite> for DbSpec {
+impl From<DbJson<OpeningSpec>> for OpeningSpec {
+    fn from(spec: DbJson<OpeningSpec>) -> Self {
+        spec.0
+    }
+}
+
+impl<T: Serialize + fmt::Debug> ToSql<Text, Sqlite> for DbJson<T> {
     fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
         out.set_value(serde_json::to_string(&self.0)?);
         Ok(IsNull::No)
     }
 }
 
-impl FromSql<Text, Sqlite> for DbSpec {
+impl<T: DeserializeOwned> FromSql<Text, Sqlite> for DbJson<T> {
     fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
         let text = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
         serde_json::from_str(&text)
-            .map(DbSpec)
-            .map_err(|e| format!("bad cabinet spec: {e}").into())
+            .map(DbJson)
+            .map_err(|e| format!("bad spec: {e}").into())
     }
 }

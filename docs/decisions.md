@@ -18,7 +18,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Consequences:**
   - Local undo, history, action recording, crash recovery and future sync all come from one operation log.
   - Networking, a server, presence and conflict policy are deferred. A central server ordering operations, with last-writer-wins per property, is the expected first model. A CRDT library (e.g., Automerge, Loro) stays an option if offline editing becomes important.
-  - Child ordering (e.g., cabinets along a wall) will use fractional indexing when it is needed.
+  - Siblings that need an order, such as the openings in a cabinet's front, keep it by fractional indexing.
 
 ## 2026-10-18: Installers with cargo-packager, unsigned for now
 - **Context:** Shops install desktop apps the way their OS expects: a `.dmg` on macOS, a setup `.exe` on Windows, an `.AppImage` or `.deb` on Linux. We want that from day one without per-OS build scripts.
@@ -37,9 +37,9 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - One SQLite database per installation holds settings, the shop's machines and every job.
   - It lives in a `store` module in the app, so engine crates stay free of filesystem calls.
-  - Each kind of thing the shop works with has its own table (`job` first, then rooms and cabinets), keyed by its UUIDv7 as `TEXT`. Its columns hold its links and what lists read without opening a job (a job's name and status); a cabinet's parameters live in a JSON spec (see the cabinet spec decision). Lengths are integer nanometres. Undo history lasts for the session.
+  - Each kind of thing the shop works with has its own table (`job` first, then rooms, cabinets and openings), keyed by its UUIDv7 as `TEXT`. Its columns hold its links and what lists read without opening a job (a job's name and status); a cabinet's parameters live in a JSON spec (see the cabinet spec decision). Lengths are integer nanometres. Undo history lasts for the session.
   - Every committed transaction is written immediately. There is no Save button.
-  - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets) load by their parent's ID. It is synchronous, so the egui app needs no async runtime.
+  - The store uses Diesel: queries are checked at compile time against `src/store/schema.rs`, and related tables (job, rooms, cabinets, openings) load by their parent's ID. It is synchronous, so the egui app needs no async runtime.
   - The database schema is the native format: the migrations in `apps/kaleidoscope/migrations/`, embedded in the app, run at startup and recorded in Diesel's `__diesel_schema_migrations` table. A released migration never changes.
   - Tables are `STRICT`. Diesel reads their `INTEGER` columns as `i32`, so `src/store/schema.patch` maps the 64-bit ones (timestamps) to `BigInt`.
   - Domain types (`Uuid`, `Status`, a cabinet's `Spec`) cross into SQL through wrappers in the store, so engine crates stay free of database code.
@@ -48,7 +48,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - A database recording a migration the app does not know, most likely from a newer Kaleidoscope, is reported and left untouched.
   - Contributors and CI need the Diesel CLI. `cargo xtask schema` fails when `schema.rs` no longer matches the migrations.
   - The operation log can be persisted later for undo across restarts and crash recovery without changing the model.
-  - Saving a job writes its fields and only the cabinets added, changed or deleted, in one transaction. A changed cabinet is updated in place, so rows in tables that reference cabinets stay until their cabinet is deleted.
+  - Saving a job writes its fields and only the cabinets and openings added, changed or deleted, in one transaction. A changed cabinet is updated in place, so rows in tables that reference cabinets stay until their cabinet is deleted.
   - Sharing a job between installations needs a per-job export, planned when shops ask for it.
 
 ## 2026-10-18: The Library is embedded data, one file per entry
@@ -95,7 +95,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 
 ## 2026-10-18: Typed commands own their entity kinds
 - **Context:** `entity.create` and `entity.set` edit any entity with any value. A cabinet's checks (a width is a positive length, `template_ref` is set) would hold only for `cabinet.*` commands if the generic ones could still reach cabinets.
-- **Decision:** Once a kind has typed commands, the generic `entity.create` and `entity.set` refuse it. Cabinets are created and edited only through `cabinet.*`. `entity.delete` stays generic. A job and its room come and go with the job, so every generic command refuses them.
+- **Decision:** Once a kind has typed commands, the generic `entity.create` and `entity.set` refuse it. Cabinets are created and edited only through `cabinet.*`, and openings only through `opening.*`. `entity.delete` stays generic, and deleting a cabinet deletes its openings with it. A job and its room come and go with the job, so every generic command refuses them.
 - **Consequences:**
   - A kind's checks live in its typed commands and the model, and hold for every local edit.
   - Each kind that gains typed commands joins the refused list in `entity.rs`. The generic commands remain for kinds without their own yet.
@@ -106,7 +106,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - One job is one document, edited through one session.
   - The job's own fields live on a single top-level entity of kind `job`, created with the session and outside its undo history. Its ID is the job's ID in the store. Its fields are `name` and `status`, and the store also records when the job was created and last changed.
   - `job.set` edits it. The generic entity commands refuse the `job` kind, and `entity.delete` refuses the job entity.
-  - The model's `Job` value holds everything the document carries: the job's fields, its room and its cabinets. It turns into the document and back. The store loads it and saves its fields and cabinets, and the open job saves it whenever it differs from the last one saved.
+  - The model's `Job` value holds everything the document carries: the job's fields, its room, its cabinets and their openings. It turns into the document and back. The store loads it and saves its fields, cabinets and openings, and the open job saves it whenever it differs from the last one saved.
   - Creating, listing, opening and deleting jobs belong to the app's store, not the command registry: they touch the filesystem and are not undo steps.
 - **Consequences:**
   - Renaming a job undoes, saves and syncs like any other edit.
@@ -129,7 +129,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - Each drawer, set of one or two doors, or false front is one `opening` entity under its cabinet, with a stable ID. Its `kind` is a choice property (drawer, doors, false front).
   - An opening stores intent: a fixed `height` or a `share`, a whole-number weight. Fixed heights come off first, and the shares split what is left on the 1/32" grid (see the lengths decision).
-  - Openings are ordered top to bottom by fractional indexing (see the operation log decision).
+  - Openings are ordered top to bottom by fractional indexing (see the operation log decision). Each holds a `position` key of digits `0-9A-Za-z` that sorts as plain text, in the app and in SQL alike, and a new opening takes a key after the bottom one.
+  - The `opening` table holds each opening's `cabinet_id`, its `position` and a JSON `spec` of the rest: `{"kind": …, "doors": …, "height": …}`, with `"share"` in place of `height`. The spec changes shape only by migration, as a cabinet's does (see the cabinet spec decision), and the store test `an_opening_is_stored_with_its_position_and_a_readable_json_spec` pins it.
 - **Consequences:**
   - Resizing a cabinet re-splits its shares without rewriting any opening.
   - A drawer or door keeps its identity when openings are reordered, so part edits can key on it.

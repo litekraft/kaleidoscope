@@ -1,9 +1,9 @@
-//! Generic entity editing for kinds without typed commands. Kinds with typed commands (jobs, cabinets) are refused here, so their checks always hold, and so is the room that comes with each job.
+//! Generic entity editing for kinds without typed commands. Kinds with typed commands (jobs, cabinets, openings) are refused here, so their checks always hold, and so is the room that comes with each job.
 
 use std::collections::BTreeMap;
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
-use kaleidoscope_model::{CABINET, JOB, ROOM};
+use kaleidoscope_model::{CABINET, JOB, OPENING, ROOM};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -72,6 +72,7 @@ const ROOM_COMES_WITH_THE_JOB: &str = "a job's room comes and goes with the job"
 fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
     let msg = match kind {
         CABINET => "cabinets are created and edited with the cabinet.* commands",
+        OPENING => "openings are added and edited with the opening.* commands",
         JOB => "a job comes with its document and is edited with job.set",
         ROOM => ROOM_COMES_WITH_THE_JOB,
         _ => return Ok(()),

@@ -1839,6 +1839,7 @@ dependencies = [
  "kaleidoscope-library",
  "kaleidoscope-model",
  "libsqlite3-sys",
+ "serde",
  "serde_json",
  "uuid",
 ]

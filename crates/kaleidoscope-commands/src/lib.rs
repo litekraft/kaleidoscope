@@ -7,6 +7,7 @@ mod edit;
 mod entity;
 mod job;
 mod meta;
+mod opening;
 mod registry;
 mod report;
 

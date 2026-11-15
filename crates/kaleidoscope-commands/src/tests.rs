@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_model::{
-    Cabinet, Job, JobFields, PROPERTIES, PropertyKind, ReadError, Room, Status, layout,
+    Cabinet, Job, JobFields, MAX_LENGTH, Opening, OpeningSpec, PROPERTIES, PropertyKind, ReadError,
+    Room, Status, layout,
 };
 use serde_json::{Value as Json, json};
 
@@ -38,6 +39,7 @@ fn job_session() -> Session {
         },
         room: Room::kitchen(KITCHEN_ID),
         cabinets: BTreeMap::new(),
+        openings: BTreeMap::new(),
     };
     Session::open(job.document().unwrap(), counting_ids())
 }
@@ -366,12 +368,15 @@ fn every_cabinet_property_reads_back_from_the_document() {
 }
 
 #[test]
-fn a_job_reopens_with_its_cabinets() {
+fn a_job_reopens_with_its_cabinets_and_openings() {
     let mut s = job_session();
+    let cab = base_cabinet(&mut s);
     base_cabinet(&mut s);
-    base_cabinet(&mut s);
+    add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
+    add_opening(&mut s, cab, &front("doors", 2, None));
     let job = Job::read(s.document()).unwrap();
     assert_eq!(job.cabinets.len(), 2);
+    assert_eq!(job.openings.len(), 2);
     assert_eq!(&job.document().unwrap(), s.document());
 }
 
@@ -387,6 +392,38 @@ fn a_cabinet_broken_by_a_remote_edit_is_reported() {
     }])
     .unwrap();
     assert_eq!(Job::read(s.document()), Err(ReadError::Cabinet(cab)));
+}
+
+#[test]
+fn an_opening_broken_by_a_remote_edit_is_reported() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let id = add_opening(&mut s, cab, &front("drawer", 1, None));
+    s.apply_remote(&[Op::Set {
+        id,
+        key: "share".into(),
+        old: Some(Value::Int(1)),
+        new: Some(Value::Int(2)),
+    }])
+    .unwrap();
+    assert_eq!(Job::read(s.document()), Err(ReadError::Opening(id)));
+    let before = s.document().clone();
+    let unreadable = Err(CommandError::BadParams {
+        id: "opening.add".into(),
+        msg: format!("opening {id} has a value that cannot be read"),
+    });
+    assert_eq!(
+        s.execute(
+            "opening.add",
+            json!({"cabinet": cab, "kind": "drawer", "doors": 1})
+        ),
+        unreadable
+    );
+    assert!(
+        s.execute("opening.set", json!({"id": id, "doors": 2}))
+            .is_err()
+    );
+    assert_eq!(s.document(), &before);
 }
 
 #[test]
@@ -795,6 +832,249 @@ fn generic_entity_commands_leave_cabinets_to_cabinet_commands() {
             s.document(),
             &before,
             "{id} {p} must not change the document"
+        );
+    }
+}
+
+/// A session on the job "Smith kitchen" whose IDs count down, so an order by ID runs opposite to creation order.
+fn job_session_counting_down() -> Session {
+    let job = Job::read(job_session().document()).unwrap();
+    let mut next = u128::from(u32::MAX);
+    let ids = Box::new(move || {
+        next -= 1;
+        EntityId::from_u128(next)
+    });
+    Session::open(job.document().unwrap(), ids)
+}
+
+fn front(kind: &str, doors: u8, height: Option<f64>) -> OpeningSpec {
+    OpeningSpec {
+        kind: kind.into(),
+        doors,
+        height: height.map(|h| Length::from_inches_f64(h).unwrap()),
+    }
+}
+
+/// Adds an opening to the bottom of `cab` and returns its ID. A `None` height takes an equal share.
+fn add_opening(s: &mut Session, cab: EntityId, spec: &OpeningSpec) -> EntityId {
+    let mut p = json!({"cabinet": cab, "kind": spec.kind, "doors": spec.doors});
+    if let Some(height) = spec.height {
+        p["height"] = json!(height);
+    }
+    id_of(&s.execute("opening.add", p).unwrap())
+}
+
+/// `cab`'s openings top to bottom.
+fn stack(s: &Session, cab: EntityId) -> Vec<(EntityId, OpeningSpec)> {
+    Opening::stack(s.document(), cab)
+        .unwrap()
+        .into_iter()
+        .map(|(id, o)| (id, o.spec))
+        .collect()
+}
+
+#[test]
+fn opening_add_puts_each_opening_at_the_bottom_of_its_cabinet() {
+    let mut s = job_session_counting_down();
+    let (cab, other) = (base_cabinet(&mut s), base_cabinet(&mut s));
+    let fronts = [
+        front("drawer", 1, Some(6.0)),
+        front("drawer", 1, None),
+        front("doors", 2, None),
+    ];
+    let mut added = Vec::new();
+    for spec in &fronts {
+        added.push((add_opening(&mut s, cab, spec), spec.clone()));
+        add_opening(&mut s, other, &front("doors", 1, None));
+    }
+    assert_eq!(stack(&s, cab), added);
+    assert_eq!(stack(&s, other).len(), 3);
+    assert_eq!(s.undo_label(), Some("Add opening"));
+
+    s.undo().unwrap();
+    s.undo().unwrap();
+    added.pop();
+    assert_eq!(stack(&s, cab), added);
+}
+
+#[test]
+fn openings_keep_the_order_they_were_added_in_however_many_there_are() {
+    let mut s = job_session_counting_down();
+    let cab = base_cabinet(&mut s);
+    let added: Vec<(EntityId, OpeningSpec)> = (1..=200)
+        .map(|n| {
+            let spec = front("drawer", 1, Some(f64::from(n) / 32.0));
+            (add_opening(&mut s, cab, &spec), spec)
+        })
+        .collect();
+    assert_eq!(stack(&s, cab), added);
+}
+
+#[test]
+fn opening_add_takes_any_kind_and_refuses_values_that_break_the_opening() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
+    let cases = [
+        json!({"cabinet": cab, "kind": "doors", "doors": 0}),
+        json!({"cabinet": cab, "kind": "doors", "doors": 3}),
+        json!({"cabinet": cab, "kind": "doors", "doors": -1}),
+        json!({"cabinet": cab, "kind": "drawer", "doors": 1, "height": 0}),
+        json!({"cabinet": cab, "kind": "drawer", "doors": 1, "height": -25_400_000}),
+        json!({"cabinet": cab, "kind": "drawer", "doors": 1, "height": 5_000_000_001_i64}),
+        json!({"cabinet": cab, "kind": "drawer", "doors": 1, "height": "6\""}),
+        json!({"cabinet": cab, "kind": "drawer", "doors": 1, "share": 2}),
+        json!({"cabinet": cab, "kind": 2, "doors": 1}),
+        json!({"cabinet": cab, "kind": "drawer"}),
+        json!({"cabinet": cab, "doors": 1}),
+        json!({"kind": "drawer", "doors": 1}),
+        json!({"cabinet": zone, "kind": "drawer", "doors": 1}),
+        json!({"cabinet": MISSING, "kind": "drawer", "doors": 1}),
+    ];
+    let before = s.document().clone();
+    for p in cases {
+        assert!(
+            s.execute("opening.add", p.clone()).is_err(),
+            "{p} should fail"
+        );
+        assert_eq!(s.document(), &before, "{p} must not change the document");
+    }
+    assert_eq!(s.undo_label(), Some("Create zone"));
+
+    let tip_out = OpeningSpec {
+        height: Some(MAX_LENGTH),
+        ..front("tip-out", 2, None)
+    };
+    let id = add_opening(&mut s, cab, &tip_out);
+    assert_eq!(stack(&s, cab), [(id, tip_out)]);
+}
+
+#[test]
+fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let top = add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
+    let bottom = add_opening(&mut s, cab, &front("doors", 1, None));
+    let mut set = |p: Json| s.execute("opening.set", p).unwrap();
+    set(json!({"id": bottom, "doors": 2}));
+    set(json!({"id": top, "height": null}));
+    set(json!({"id": bottom, "kind": "drawer", "height": nm(12.0)}));
+    set(json!({"id": top, "kind": "drawer", "doors": 1}));
+    assert_eq!(
+        stack(&s, cab),
+        [
+            (top, front("drawer", 1, None)),
+            (bottom, front("drawer", 2, Some(12.0))),
+        ]
+    );
+
+    let steps = [
+        (bottom, front("doors", 2, None)),
+        (top, front("drawer", 1, Some(6.0))),
+        (bottom, front("doors", 1, None)),
+    ];
+    for (id, spec) in steps {
+        assert_eq!(s.undo_label(), Some("Edit opening"));
+        s.undo().unwrap();
+        let undone = stack(&s, cab);
+        assert!(
+            undone.contains(&(id, spec.clone())),
+            "undo restores {spec:?}"
+        );
+    }
+    assert_eq!(s.undo_label(), Some("Add opening"));
+}
+
+#[test]
+fn opening_set_refuses_values_that_break_the_opening_and_changes_nothing() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let id = add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
+    let cases = [
+        json!({"id": id, "doors": 0}),
+        json!({"id": id, "doors": 3}),
+        json!({"id": id, "height": 0}),
+        json!({"id": id, "height": -25_400_000}),
+        json!({"id": id, "height": 5_000_000_001_i64}),
+        json!({"id": id, "height": {"length": 152_400_000}}),
+        json!({"id": id, "kind": 2}),
+        json!({"id": id, "share": 1}),
+        json!({"id": id, "position": "a"}),
+        json!({"id": id, "cabinet": cab}),
+        json!({"id": cab, "doors": 2}),
+        json!({"id": MISSING, "doors": 2}),
+        json!({"doors": 2}),
+    ];
+    let before = s.document().clone();
+    for p in cases {
+        assert!(
+            s.execute("opening.set", p.clone()).is_err(),
+            "{p} should fail"
+        );
+        assert_eq!(s.document(), &before, "{p} must not change the document");
+    }
+    assert_eq!(s.undo_label(), Some("Add opening"));
+}
+
+#[test]
+fn deleting_a_cabinet_deletes_its_openings_and_one_undo_restores_both() {
+    let mut s = job_session();
+    let (cab, kept) = (base_cabinet(&mut s), base_cabinet(&mut s));
+    add_opening(&mut s, cab, &front("drawer", 1, Some(6.0)));
+    add_opening(&mut s, cab, &front("doors", 2, None));
+    let other = add_opening(&mut s, kept, &front("doors", 1, None));
+    let before = s.document().clone();
+
+    let deleted = s.execute("entity.delete", json!({"id": cab})).unwrap();
+    assert_eq!(deleted["deleted"], 3);
+    let left: Vec<EntityId> = Opening::all(s.document()).unwrap().into_keys().collect();
+    assert_eq!(left, [other]);
+    assert_eq!(s.undo_label(), Some("Delete cabinet"));
+    s.undo().unwrap();
+    assert_eq!(s.document(), &before);
+}
+
+#[test]
+fn deleting_an_opening_leaves_the_rest_in_order_and_adding_still_goes_to_the_bottom() {
+    let mut s = job_session_counting_down();
+    let cab = base_cabinet(&mut s);
+    let [top, middle, bottom] = [6.0, 9.0, 12.0].map(|h| front("drawer", 1, Some(h)));
+    let top = (add_opening(&mut s, cab, &top), top);
+    let middle = add_opening(&mut s, cab, &middle);
+    let bottom = (add_opening(&mut s, cab, &bottom), bottom);
+    s.execute("entity.delete", json!({"id": middle})).unwrap();
+    s.execute("entity.delete", json!({"id": bottom.0})).unwrap();
+    let doors = front("doors", 2, None);
+    let added = (add_opening(&mut s, cab, &doors), doors);
+    assert_eq!(stack(&s, cab), [top, added]);
+}
+
+#[test]
+fn generic_entity_commands_leave_openings_to_opening_commands() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let id = add_opening(&mut s, cab, &front("drawer", 1, None));
+    let before = s.document().clone();
+    let cases = [
+        ("entity.create", json!({"kind": "opening", "parent": cab})),
+        (
+            "entity.set",
+            json!({"id": id, "key": "doors", "value": {"int": 7}}),
+        ),
+        (
+            "entity.set",
+            json!({"id": id, "key": "position", "value": null}),
+        ),
+    ];
+    for (command, p) in cases {
+        assert!(
+            s.execute(command, p.clone()).is_err(),
+            "{command} {p} should fail"
+        );
+        assert_eq!(
+            s.document(),
+            &before,
+            "{command} {p} must not change the document"
         );
     }
 }

@@ -21,6 +21,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    opening (id) {
+        id -> Text,
+        cabinet_id -> Text,
+        position -> Text,
+        spec -> Text,
+    }
+}
+
+diesel::table! {
     room (id) {
         id -> Text,
         job_id -> Text,
@@ -29,6 +38,7 @@ diesel::table! {
 }
 
 diesel::joinable!(cabinet -> job (job_id));
+diesel::joinable!(opening -> cabinet (cabinet_id));
 diesel::joinable!(room -> job (job_id));
 
-diesel::allow_tables_to_appear_in_same_query!(cabinet, job, room,);
+diesel::allow_tables_to_appear_in_same_query!(cabinet, job, opening, room,);
