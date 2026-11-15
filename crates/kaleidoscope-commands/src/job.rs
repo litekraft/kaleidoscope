@@ -1,6 +1,6 @@
 //! The job's own fields. Its entity comes with the document and is never created or deleted by commands (see `docs/decisions.md`, a job is one document).
 
-use kaleidoscope_model::{Job, Status};
+use kaleidoscope_model::{JobFields, Status};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -19,7 +19,7 @@ pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
 }];
 
 fn has_job(s: &Session) -> Result<(), String> {
-    match Job::find(s.document()) {
+    match JobFields::find(s.document()) {
         Some(_) => Ok(()),
         None => Err("no job is open".into()),
     }
@@ -38,8 +38,8 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         id: "job.set".into(),
         msg,
     };
-    let (id, job) = Job::find(s.document()).ok_or_else(|| bad("no job is open".into()))?;
-    let mut edited = job.clone();
+    let (id, fields) = JobFields::find(s.document()).ok_or_else(|| bad("no job is open".into()))?;
+    let mut edited = fields.clone();
     if let Some(name) = p.name {
         let name = name.trim();
         if name.is_empty() {
@@ -56,7 +56,7 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             ))
         })?;
     }
-    let label = match (edited.name != job.name, edited.status != job.status) {
+    let label = match (edited.name != fields.name, edited.status != fields.status) {
         (true, false) => "Rename job",
         (false, true) => "Set job status",
         _ => "Edit job",

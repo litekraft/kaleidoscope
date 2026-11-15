@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
-use kaleidoscope_model::{Cabinet, Job, PROPERTIES, PropertyKind, Room, Status, layout};
+use kaleidoscope_model::{
+    Cabinet, Job, JobFields, PROPERTIES, PropertyKind, ReadError, Room, Status, layout,
+};
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, Session, commands};
@@ -29,18 +31,19 @@ const KITCHEN_ID: EntityId = EntityId::from_u128(99);
 /// A session on the job "Smith kitchen", as the app opens it from the store.
 fn job_session() -> Session {
     let job = Job {
-        name: "Smith kitchen".into(),
-        status: Status::Quoting,
+        id: JOB_ID,
+        fields: JobFields {
+            name: "Smith kitchen".into(),
+            status: Status::Quoting,
+        },
+        room: Room::kitchen(KITCHEN_ID),
+        cabinets: BTreeMap::new(),
     };
-    Session::open(
-        job.document(JOB_ID, &Room::kitchen(KITCHEN_ID), &BTreeMap::new())
-            .unwrap(),
-        counting_ids(),
-    )
+    Session::open(job.document().unwrap(), counting_ids())
 }
 
-fn job(s: &Session) -> Job {
-    Job::find(s.document()).unwrap().1
+fn fields(s: &Session) -> JobFields {
+    JobFields::find(s.document()).unwrap().1
 }
 
 fn id_of(result: &Json) -> EntityId {
@@ -367,13 +370,9 @@ fn a_job_reopens_with_its_cabinets() {
     let mut s = job_session();
     base_cabinet(&mut s);
     base_cabinet(&mut s);
-    let (id, job) = Job::find(s.document()).unwrap();
-    let cabinets = Cabinet::all(s.document()).unwrap();
-    assert_eq!(
-        &job.document(id, &Room::kitchen(KITCHEN_ID), &cabinets)
-            .unwrap(),
-        s.document()
-    );
+    let job = Job::read(s.document()).unwrap();
+    assert_eq!(job.cabinets.len(), 2);
+    assert_eq!(&job.document().unwrap(), s.document());
 }
 
 #[test]
@@ -387,7 +386,7 @@ fn a_cabinet_broken_by_a_remote_edit_is_reported() {
         new: Some(text("wide")),
     }])
     .unwrap();
-    assert_eq!(Cabinet::all(s.document()), Err(cab));
+    assert_eq!(Job::read(s.document()), Err(ReadError::Cabinet(cab)));
 }
 
 #[test]
@@ -1039,8 +1038,8 @@ fn job_set_renames_and_sets_status_as_undo_steps() {
         .unwrap();
     s.execute("job.set", json!({"status": "on_hold"})).unwrap();
     assert_eq!(
-        job(&s),
-        Job {
+        fields(&s),
+        JobFields {
             name: "Smith kitchen and bath".into(),
             status: Status::OnHold,
         }
@@ -1048,10 +1047,10 @@ fn job_set_renames_and_sets_status_as_undo_steps() {
 
     assert_eq!(s.undo_label(), Some("Set job status"));
     s.undo().unwrap();
-    assert_eq!(job(&s).status, Status::Quoting);
+    assert_eq!(fields(&s).status, Status::Quoting);
     assert_eq!(s.undo_label(), Some("Rename job"));
     s.undo().unwrap();
-    assert_eq!(job(&s).name, "Smith kitchen");
+    assert_eq!(fields(&s).name, "Smith kitchen");
     assert!(!s.can_undo());
 }
 
