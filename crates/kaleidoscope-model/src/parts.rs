@@ -1,7 +1,9 @@
 //! The parts a cabinet's spec builds: its box, toe kick and shelves (see "How the MVP cabinet is built" in `docs/decisions.md`).
 
+use std::fmt;
+
 use kaleidoscope_core::Length;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::cabinet::{FULL_TOP, STRETCHERS, Size, Spec, Toe};
 
@@ -26,12 +28,46 @@ pub struct Parts {
 /// One or more identical pieces of 3/4" plywood. `length` runs along the grain and `width` across it, so `length` can be the shorter side.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Part {
-    pub name: &'static str,
+    pub name: PartName,
     pub count: u32,
     pub length: Length,
     pub width: Length,
     pub band: Band,
     pub notch: Option<Notch>,
+}
+
+/// Which part of the cabinet a piece is. Declared in the decision's order, which lists keep. Serialized as its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PartName {
+    Side,
+    Bottom,
+    FrontStretcher,
+    RearStretcher,
+    Top,
+    Back,
+    ToeKick,
+    Shelf,
+}
+
+impl fmt::Display for PartName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PartName::Side => "Side",
+            PartName::Bottom => "Bottom",
+            PartName::FrontStretcher => "Front stretcher",
+            PartName::RearStretcher => "Rear stretcher",
+            PartName::Top => "Top",
+            PartName::Back => "Back",
+            PartName::ToeKick => "Toe kick",
+            PartName::Shelf => "Shelf",
+        })
+    }
+}
+
+impl Serialize for PartName {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 /// Which edges carry edge banding. A banded front edge always runs along the part's length.
@@ -72,38 +108,38 @@ impl Spec {
                 height: k,
                 depth: s,
             }),
-            ..Part::new("Side", 2, h, di, Band::Front)
+            ..Part::new(PartName::Side, 2, h, di, Band::Front)
         });
-        parts.add(Part::new("Bottom", 1, wi, di, Band::Front));
+        parts.add(Part::new(PartName::Bottom, 1, wi, di, Band::Front));
         match self.top.as_str() {
             STRETCHERS => {
                 parts.add(Part::new(
-                    "Front stretcher",
+                    PartName::FrontStretcher,
                     1,
                     wi,
                     STRETCHER_WIDTH,
                     Band::Front,
                 ));
                 parts.add(Part::new(
-                    "Rear stretcher",
+                    PartName::RearStretcher,
                     1,
                     wi,
                     STRETCHER_WIDTH,
                     Band::None,
                 ));
             }
-            FULL_TOP => parts.add(Part::new("Top", 1, wi, di, Band::Front)),
+            FULL_TOP => parts.add(Part::new(PartName::Top, 1, wi, di, Band::Front)),
             other => parts.warnings.push(format!(
                 "Top `{other}` is unknown, so no top or stretchers are listed"
             )),
         }
-        parts.add(Part::new("Back", 1, h - k, w, Band::None));
+        parts.add(Part::new(PartName::Back, 1, h - k, w, Band::None));
         if has_toe {
-            parts.add(Part::new("Toe kick", 1, wi, k, Band::None));
+            parts.add(Part::new(PartName::ToeKick, 1, wi, k, Band::None));
         }
         if self.shelves > 0 {
             parts.add(Part::new(
-                "Shelf",
+                PartName::Shelf,
                 self.shelves.into(),
                 wi - SHELF_SIDE_GAP,
                 di - SHELF_FRONT_SETBACK,
@@ -128,7 +164,7 @@ impl Parts {
 }
 
 impl Part {
-    fn new(name: &'static str, count: u32, length: Length, width: Length, band: Band) -> Self {
+    fn new(name: PartName, count: u32, length: Length, width: Length, band: Band) -> Self {
         Part {
             name,
             count,
