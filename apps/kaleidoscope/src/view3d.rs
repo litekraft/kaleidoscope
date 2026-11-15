@@ -35,19 +35,16 @@ struct Scene {
 }
 
 impl Scene {
-    /// Each cabinet's parts at its place along the wall, on a floor and wall that fit them, in the colours of `theme`.
+    /// Every part where the room lays it out, on a floor and wall that fit them, in the colours of `theme`.
     fn new(cabinets: &BTreeMap<EntityId, Cabinet>, aspect: f32, theme: Theme) -> Self {
         let parts: Vec<Instance> = layout(cabinets)
             .into_iter()
-            .filter_map(|(id, place)| Some((cabinets.get(&id)?, place)))
-            .flat_map(|(cabinet, place)| {
-                let at = Vec3::new(inches(place.left), inches(cabinet.spec.elevation), 0.0);
-                cabinet.spec.boxes().into_iter().map(move |b| Instance {
-                    min: (at + Vec3::from(b.min.map(inches))).into(),
-                    size: b.size.map(inches),
-                    face: BIRCH,
-                    edge: shade(BIRCH),
-                })
+            .flat_map(|c| c.part_boxes)
+            .map(|b| Instance {
+                min: b.min.map(inches),
+                size: b.size.map(inches),
+                face: BIRCH,
+                edge: shade(BIRCH),
             })
             .collect();
         let room = room(&parts, theme);
@@ -699,27 +696,17 @@ mod tests {
     }
 
     #[test]
-    fn every_part_draws_as_a_birch_box_at_its_cabinets_place_against_the_wall() {
-        let (base, wall, tall) = (base(), wall(), tall());
-        // The wall cabinet moves past the tall one, which reaches above its bottom.
-        let places = [
-            (&base, [0.0, 0.0, 0.0]),
-            (&wall, [48.0, 54.0, 0.0]),
-            (&tall, [24.0, 0.0, 0.0]),
-        ];
-        let expected: Vec<Instance> = places
+    fn every_part_in_the_room_draws_as_a_birch_box() {
+        let cabinets = kitchen([base(), wall(), tall()]);
+        let boxes: Vec<_> = layout(&cabinets)
             .into_iter()
-            .flat_map(|(cabinet, at)| {
-                cabinet.spec.boxes().into_iter().map(move |b| Instance {
-                    min: std::array::from_fn(|i| at[i] + inches(b.min[i])),
-                    size: b.size.map(inches),
-                    face: BIRCH,
-                    edge: shade(BIRCH),
-                })
-            })
+            .flat_map(|c| c.part_boxes)
+            .map(|b| (b.min.map(inches), b.size.map(inches)))
             .collect();
-        let cabinets = kitchen([base.clone(), wall.clone(), tall.clone()]);
-        assert_eq!(scene(&cabinets).parts, expected);
+        let parts = scene(&cabinets).parts;
+        let drawn: Vec<_> = parts.iter().map(|p| (p.min, p.size)).collect();
+        assert_eq!(drawn, boxes);
+        assert!(parts.iter().all(|p| p.face == BIRCH), "{parts:?}");
     }
 
     #[test]

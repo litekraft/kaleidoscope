@@ -529,11 +529,19 @@ fn removing_a_cabinet_closes_its_gap_and_resizing_one_shifts_the_rest_of_its_run
         json!({"id": resized, "key": "size.width", "value": inches(36.0)}),
     )
     .unwrap();
-    let places = layout(&Cabinet::all(s.document()).unwrap());
-    let left = |id| Value::Length(places[&id].left);
+    let cabinets = Cabinet::all(s.document()).unwrap();
+    let lefts: Vec<_> = layout(&cabinets)
+        .iter()
+        .map(|c| (c.id, Value::Length(c.bounds.min[0])))
+        .collect();
     assert_eq!(
-        [first, third, resized, next].map(left),
-        [inches(0.0), inches(24.0), inches(0.0), inches(36.0)]
+        lefts,
+        [
+            (first, inches(0.0)),
+            (third, inches(24.0)),
+            (resized, inches(0.0)),
+            (next, inches(36.0)),
+        ]
     );
 }
 
@@ -1177,7 +1185,7 @@ fn report_panels_stores_and_journals_nothing() {
 }
 
 #[test]
-fn report_panels_refuses_what_it_cannot_read_and_lists_the_rest() {
+fn report_panels_refuses_what_it_cannot_read_or_number() {
     let mut s = job_session();
     let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
     let broken = base_cabinet(&mut s);
@@ -1211,6 +1219,18 @@ fn report_panels_refuses_what_it_cannot_read_and_lists_the_rest() {
         s.execute("report.panels", json!({"ids": [wall, broken]})),
         bad(format!("cabinet {broken} has a value that cannot be read"))
     );
+    // Numbers count every cabinet in the job, so one that cannot be read stops the rest too.
+    assert_eq!(
+        s.execute("report.panels", json!({"ids": [wall]})),
+        bad(format!("cabinet {broken} has a value that cannot be read"))
+    );
+    s.apply_remote(&[Op::Set {
+        id: broken,
+        key: "size.width".into(),
+        old: Some(text("wide")),
+        new: Some(inches(24.0)),
+    }])
+    .unwrap();
     assert_eq!(
         report_panels(&mut s, &[wall])["lines"][0],
         line("Side", 2, 30.0, 11.25, "Front", &[2])

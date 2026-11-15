@@ -80,7 +80,7 @@ pub enum Band {
     All,
 }
 
-/// Where a part, or one piece of it, sits in its cabinet: a box in the cabinet's own space, with x from its left side, y up from its bottom and z out from the wall.
+/// Where a part, or one piece of it, stands in the room: a box with x along the wall from its left end, y up from the floor and z out from the wall. [`layout`](crate::layout) gives each cabinet's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartBox {
     /// The name of the part on the list.
@@ -101,16 +101,16 @@ type Span = (Length, Length);
 
 impl Spec {
     pub fn parts(&self) -> Parts {
-        self.build().parts
+        self.build([Length::ZERO; 3]).parts
     }
 
-    /// Where each listed part sits, in the list's order. Each piece of a part is its own box, and a notched side is two.
-    pub fn boxes(&self) -> Vec<PartBox> {
-        self.build().boxes
+    /// Where each listed part stands with the cabinet's least corner at `at`, in the list's order. Each piece of a part is its own box, and a notched side is two.
+    pub(crate) fn boxes(&self, at: [Length; 3]) -> Vec<PartBox> {
+        self.build(at).boxes
     }
 
-    /// The list and its boxes, built together so they always agree.
-    fn build(&self) -> Built {
+    /// The list, and its boxes with the cabinet's least corner at `at`, built together so they always agree.
+    fn build(&self, at: [Length; 3]) -> Built {
         let Size {
             width: w,
             height: h,
@@ -126,7 +126,10 @@ impl Spec {
         let between = (T, w - T);
         let in_front = (T, d);
         let at_top = (h - T, h);
-        let mut built = Built::default();
+        let mut built = Built {
+            at,
+            ..Built::default()
+        };
         let has_toe = k > zero;
         let notch = (has_toe && s > zero).then_some(Notch {
             height: k,
@@ -220,20 +223,26 @@ impl Spec {
 struct Built {
     parts: Parts,
     boxes: Vec<PartBox>,
+    /// Where the cabinet's least corner stands.
+    at: [Length; 3],
 }
 
 impl Built {
-    /// Lists `part` with its boxes, each spanning a stretch along x, y and z, or warns when it works out too small to cut. A box left with no room, such as below a notch as deep as its side, is skipped.
+    /// Lists `part` with its boxes, each spanning a stretch along x, y and z of the cabinet, or warns when it works out too small to cut. A box left with no room, such as below a notch as deep as its side, is skipped.
     fn add(&mut self, part: Part, boxes: impl IntoIterator<Item = [Span; 3]>) {
         if part.length > Length::ZERO && part.width > Length::ZERO {
+            let [ax, ay, az] = self.at;
             self.boxes.extend(
                 boxes
                     .into_iter()
                     .filter(|spans| spans.iter().all(|(from, to)| from < to))
-                    .map(|spans| PartBox {
-                        part: part.name,
-                        min: spans.map(|(from, _)| from),
-                        size: spans.map(|(from, to)| to - from),
+                    .map(|[x, y, z]| {
+                        let spans = [(x, ax), (y, ay), (z, az)];
+                        PartBox {
+                            part: part.name,
+                            min: spans.map(|((from, _), at)| at + from),
+                            size: spans.map(|((from, to), _)| to - from),
+                        }
                     }),
             );
             self.parts.parts.push(part);
@@ -261,7 +270,13 @@ impl Part {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use kaleidoscope_doc::EntityId;
+    use kaleidoscope_library::Uuid;
+
     use super::*;
+    use crate::{Bounds, Cabinet, Placed, layout};
 
     fn inches(v: f64) -> Length {
         Length::from_inches_f64(v).unwrap()
@@ -287,6 +302,23 @@ mod tests {
         }
     }
 
+    /// The box of `spec` laid out alone in a room, and its parts' boxes. A lone cabinet on the floor stands at the wall's left end, so the room's space is its own.
+    fn alone(spec: &Spec) -> (Bounds, Vec<PartBox>) {
+        let cabinet = Cabinet {
+            template_ref: Uuid::nil(),
+            spec: spec.clone(),
+        };
+        let cabinets = BTreeMap::from([(EntityId::from_u128(1), cabinet)]);
+        let Placed {
+            bounds, part_boxes, ..
+        } = layout(&cabinets).remove(0);
+        (bounds, part_boxes)
+    }
+
+    fn boxes(spec: &Spec) -> Vec<PartBox> {
+        alone(spec).1
+    }
+
     /// A box of `part` from its least corner to its greatest, in inches.
     fn piece(part: PartName, min: [f64; 3], max: [f64; 3]) -> PartBox {
         PartBox {
@@ -299,7 +331,7 @@ mod tests {
     #[test]
     fn the_worked_example_places_each_part_against_the_back_between_the_sides() {
         assert_eq!(
-            base().boxes(),
+            boxes(&base()),
             [
                 piece(PartName::Side, [0.0, 0.0, 0.75], [0.75, 4.0, 21.0]),
                 piece(PartName::Side, [0.0, 4.0, 0.75], [0.75, 34.5, 24.0]),
@@ -344,7 +376,7 @@ mod tests {
             ..base()
         };
         assert_eq!(
-            wall.boxes(),
+            boxes(&wall),
             [
                 piece(PartName::Side, [0.0, 0.0, 0.75], [0.75, 30.0, 12.0]),
                 piece(PartName::Side, [29.25, 0.0, 0.75], [30.0, 30.0, 12.0]),
@@ -367,7 +399,7 @@ mod tests {
 
     /// Each shelf's underside, in inches.
     fn shelf_heights(spec: &Spec) -> Vec<f64> {
-        spec.boxes()
+        boxes(spec)
             .iter()
             .filter(|b| b.part == PartName::Shelf)
             .map(|b| b.min[1].as_inches_f64())
@@ -421,19 +453,14 @@ mod tests {
     #[test]
     fn no_two_boxes_overlap_and_every_box_sits_inside_its_cabinet() {
         for spec in cabinets() {
-            let Size {
-                width,
-                height,
-                depth,
-            } = spec.size;
-            let boxes = spec.boxes();
+            let (cabinet, boxes) = alone(&spec);
             for (i, a) in boxes.iter().enumerate() {
-                let inside = (a.min.iter().zip(a.size)).zip([width, height, depth]).all(
-                    |((&min, size), outside)| {
-                        Length::ZERO <= min && Length::ZERO < size && min + size <= outside
-                    },
-                );
-                assert!(inside, "{a:?} sticks out of {:?}", spec.size);
+                let inside = (0..3).all(|axis| {
+                    cabinet.min[axis] <= a.min[axis]
+                        && Length::ZERO < a.size[axis]
+                        && a.min[axis] + a.size[axis] <= cabinet.min[axis] + cabinet.size[axis]
+                });
+                assert!(inside, "{a:?} sticks out of {cabinet:?}");
                 for b in boxes.iter().skip(i + 1) {
                     let apart = (0..3).any(|axis| {
                         a.min[axis] + a.size[axis] <= b.min[axis]
@@ -453,7 +480,7 @@ mod tests {
     #[test]
     fn each_piece_on_the_list_is_a_box_of_its_size() {
         for spec in cabinets() {
-            let boxes = spec.boxes();
+            let boxes = boxes(&spec);
             for part in spec.parts().parts {
                 let piece = match part.notch {
                     // Below the notch, then the full depth above it.
@@ -486,8 +513,7 @@ mod tests {
             },
             ..base()
         };
-        let sides: Vec<_> = spec
-            .boxes()
+        let sides: Vec<_> = boxes(&spec)
             .into_iter()
             .filter(|b| b.part == PartName::Side)
             .collect();
