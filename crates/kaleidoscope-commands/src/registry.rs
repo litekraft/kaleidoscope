@@ -53,8 +53,5 @@ pub fn params<T: DeserializeOwned>(id: &str, p: &Json) -> Result<T, CommandError
     } else {
         p.clone()
     };
-    serde_json::from_value(p).map_err(|e| CommandError::BadParams {
-        id: id.to_string(),
-        msg: e.to_string(),
-    })
+    serde_json::from_value(p).map_err(|e| CommandError::bad_params(id, e.to_string()))
 }

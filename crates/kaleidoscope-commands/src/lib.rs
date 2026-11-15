@@ -46,6 +46,16 @@ impl fmt::Display for CommandError {
     }
 }
 
+impl CommandError {
+    /// Refuses `command`'s parameters, saying why.
+    pub(crate) fn bad_params(command: &str, msg: impl Into<String>) -> Self {
+        CommandError::BadParams {
+            id: command.into(),
+            msg: msg.into(),
+        }
+    }
+}
+
 impl std::error::Error for CommandError {}
 
 impl From<DocError> for CommandError {

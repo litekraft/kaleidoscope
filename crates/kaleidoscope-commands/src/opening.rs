@@ -33,15 +33,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-fn bad(command: &str, msg: String) -> CommandError {
-    CommandError::BadParams {
-        id: command.into(),
-        msg,
-    }
-}
-
 fn unreadable(command: &str, id: EntityId) -> CommandError {
-    bad(
+    CommandError::bad_params(
         command,
         format!("opening {id} has a value that cannot be read"),
     )
@@ -65,7 +58,8 @@ fn add(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         doors: p.doors,
         height: p.height,
     };
-    spec.check().map_err(|msg| bad(command, msg))?;
+    spec.check()
+        .map_err(|msg| CommandError::bad_params(command, msg))?;
     let stack = Opening::stack(s.document(), p.cabinet).map_err(|id| unreadable(command, id))?;
     let position = match stack.last() {
         Some((_, bottom)) => bottom.position.after(),
@@ -107,7 +101,7 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: SetParams = params(command, p)?;
     let entity = s.document().get(p.id).ok_or(DocError::NotFound(p.id))?;
     if entity.kind != OPENING {
-        return Err(bad(
+        return Err(CommandError::bad_params(
             command,
             format!("{} is a {}, not an opening", p.id, entity.kind),
         ));
@@ -123,7 +117,10 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     if let Some(height) = p.height {
         opening.spec.height = height;
     }
-    opening.spec.check().map_err(|msg| bad(command, msg))?;
+    opening
+        .spec
+        .check()
+        .map_err(|msg| CommandError::bad_params(command, msg))?;
     let ops = opening.ops_from(s.document(), p.id)?;
     s.commit("Edit opening", ops)?;
     Ok(json!({}))

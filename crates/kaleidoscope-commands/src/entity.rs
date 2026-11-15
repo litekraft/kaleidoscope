@@ -77,10 +77,7 @@ fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
         ROOM => ROOM_COMES_WITH_THE_JOB,
         _ => return Ok(()),
     };
-    Err(CommandError::BadParams {
-        id: id.into(),
-        msg: msg.into(),
-    })
+    Err(CommandError::bad_params(id, msg))
 }
 
 #[derive(Deserialize)]
@@ -128,10 +125,7 @@ fn delete(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         _ => None,
     };
     if let Some(msg) = refused {
-        return Err(CommandError::BadParams {
-            id: "entity.delete".into(),
-            msg: msg.into(),
-        });
+        return Err(CommandError::bad_params("entity.delete", msg));
     }
     let label = format!("Delete {}", root.kind);
     // Collect the subtree parents-first, then delete in reverse so children go before their parents.
