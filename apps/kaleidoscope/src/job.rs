@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::text_selection::CCursorRange;
-use eframe::egui::{
-    Button, ComboBox, Key, KeyboardShortcut, Modifiers, ScrollArea, TextEdit, TextureHandle, Ui,
-};
+use eframe::egui::{Button, ComboBox, Key, KeyboardShortcut, Modifiers, ScrollArea, TextEdit, Ui};
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
 use kaleidoscope_doc::EntityId;
@@ -21,7 +19,6 @@ use crate::theme::{SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
 const NEW_NAME: &str = "Untitled job";
-const LOGO_SIZE: f32 = 240.0;
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -78,7 +75,6 @@ impl OpenJob {
         &mut self,
         ui: &mut Ui,
         store: &mut Store,
-        logo: &TextureHandle,
         render_state: Option<&RenderState>,
     ) -> bool {
         // Undo and redo land before anything draws, so this frame shows their result.
@@ -109,8 +105,7 @@ impl OpenJob {
         shell::canvas(ui, |ui| {
             self.view.ui(ui, render_state, &cabinets);
             if cabinets.is_empty() {
-                let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
-                shell::empty_state(ui, Some(logo), "No cabinets yet");
+                shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
         });
         open

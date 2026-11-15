@@ -52,7 +52,7 @@ impl Jobs {
 
     pub fn ui(&mut self, ui: &mut Ui, logo: &TextureHandle, render_state: Option<&RenderState>) {
         if let (Some(job), Some(store)) = (&mut self.open, &mut self.store) {
-            if !job.ui(ui, store, logo, render_state) {
+            if !job.ui(ui, store, render_state) {
                 self.open = None;
                 self.refresh();
             }

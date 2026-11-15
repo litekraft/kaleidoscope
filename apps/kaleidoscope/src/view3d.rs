@@ -1,17 +1,17 @@
-//! The job's 3D view: each cabinet as a box, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
+//! The job's 3D view: every part of every cabinet as a box, on a floor and against a wall, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
 use std::collections::BTreeMap;
 use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
-use eframe::egui::{Color32, Frame, Rect, TextureId, Ui, Vec2, pos2};
+use eframe::egui::{Color32, Frame, Rect, TextureId, Theme, Ui, Vec2, pos2};
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::Cabinet;
+use kaleidoscope_model::{Cabinet, layout};
 
 use crate::theme::SPACE_4;
 
@@ -28,33 +28,73 @@ struct Instance {
 /// What the view draws for a job's cabinets in a viewport of `aspect`.
 struct Scene {
     view_proj: Mat4,
-    boxes: Vec<Instance>,
+    /// The floor and the wall, drawn with no edges.
+    room: [Instance; 2],
+    /// Every part of every cabinet.
+    parts: Vec<Instance>,
 }
 
 impl Scene {
-    /// Cabinets stand along the wall in ID order, which UUIDv7 IDs make their creation order.
-    fn new(cabinets: &BTreeMap<EntityId, Cabinet>, aspect: f32) -> Self {
-        let mut x = Length::ZERO;
-        let boxes: Vec<Instance> = cabinets
-            .values()
-            .map(|cabinet| {
-                let size = cabinet.spec.size;
-                let min = [inches(x), 0.0, 0.0];
-                x = Length::from_nm(x.nm().saturating_add(size.width.nm()));
-                Instance {
-                    min,
-                    size: [size.width, size.height, size.depth].map(inches),
+    /// Each cabinet's parts at its place along the wall, on a floor and wall that fit them, in the colours of `theme`.
+    fn new(cabinets: &BTreeMap<EntityId, Cabinet>, aspect: f32, theme: Theme) -> Self {
+        let parts: Vec<Instance> = layout(cabinets)
+            .into_iter()
+            .filter_map(|(id, place)| Some((cabinets.get(&id)?, place)))
+            .flat_map(|(cabinet, place)| {
+                let at = Vec3::new(inches(place.left), inches(cabinet.spec.elevation), 0.0);
+                cabinet.spec.boxes().into_iter().map(move |b| Instance {
+                    min: (at + Vec3::from(b.min.map(inches))).into(),
+                    size: b.size.map(inches),
                     face: BIRCH,
                     edge: shade(BIRCH),
-                }
+                })
             })
             .collect();
-        let corners: Vec<Vec3> = boxes.iter().flat_map(Instance::corners).collect();
+        let room = room(&parts, theme);
+        let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
         Scene {
             view_proj: home_view(&corners, aspect),
-            boxes,
+            room,
+            parts,
         }
     }
+}
+
+/// The floor and wall reach this far past the cabinets at each end, and the floor this far in front of them.
+const ROOM_MARGIN: f32 = 14.0;
+/// The wall rises this far above the tallest cabinet.
+const HEADROOM: f32 = 6.0;
+/// The least wall length, wall height and floor depth, so even an empty kitchen reads as a room.
+const SMALLEST_ROOM: Vec3 = Vec3::new(96.0, 102.0, 48.0);
+/// How thick the floor and wall are drawn.
+const SLAB: f32 = 1.0;
+
+/// The floor and the wall behind `parts`, both reaching past every part, in plain warm tones for `theme`.
+fn room(parts: &[Instance], theme: Theme) -> [Instance; 2] {
+    let far = parts
+        .iter()
+        .flat_map(Instance::corners)
+        .fold(Vec3::ZERO, Vec3::max);
+    let reach = (far + Vec3::new(0.0, HEADROOM, ROOM_MARGIN)).max(SMALLEST_ROOM);
+    let length = reach.x + 2.0 * ROOM_MARGIN;
+    let (floor, wall) = match theme {
+        Theme::Light => ([0.79, 0.74, 0.67, 1.0], [0.92, 0.9, 0.87, 1.0]),
+        Theme::Dark => ([0.14, 0.13, 0.12, 1.0], [0.17, 0.16, 0.15, 1.0]),
+    };
+    let slab = |min, size, colour| Instance {
+        min,
+        size,
+        face: colour,
+        edge: colour,
+    };
+    [
+        slab(
+            [-ROOM_MARGIN, -SLAB, -SLAB],
+            [length, SLAB, reach.z + SLAB],
+            floor,
+        ),
+        slab([-ROOM_MARGIN, 0.0, -SLAB], [length, reach.y, SLAB], wall),
+    ]
 }
 
 impl Instance {
@@ -73,7 +113,7 @@ const LENS: f32 = 30.0_f32.to_radians();
 /// The home view, which the view opens on, looks from this far right of straight on and this far up.
 const HOME_RIGHT: f32 = 28.0_f32.to_radians();
 const HOME_UP: f32 = 16.0_f32.to_radians();
-/// How much larger than the cabinets the frame is.
+/// How much larger than the floor and wall the frame is.
 const FRAME_PAD: f32 = 1.08;
 /// The least distance from the eye to any point, in inches, so the near plane never reaches zero.
 const MIN_DEPTH: f32 = 1.0;
@@ -143,7 +183,7 @@ impl View3d {
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
         if self.error.is_none() && rect.width() >= 1.0 && rect.height() >= 1.0 {
-            let scene = Scene::new(cabinets, rect.aspect_ratio());
+            let scene = Scene::new(cabinets, rect.aspect_ratio(), ui.ctx().theme());
             let pixels = (rect.size() * ui.pixels_per_point())
                 .round()
                 .max(Vec2::splat(1.0));
@@ -555,13 +595,15 @@ impl Gpu {
             _pad: [0.0; 2],
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
-        let boxes: &[u8] = bytemuck::cast_slice(&scene.boxes);
-        let needed = boxes.len() as u64;
+        let room: &[u8] = bytemuck::cast_slice(&scene.room);
+        let parts: &[u8] = bytemuck::cast_slice(&scene.parts);
+        let needed = (room.len() + parts.len()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(device, needed.next_power_of_two());
         }
-        if !boxes.is_empty() {
-            queue.write_buffer(&self.instances, 0, boxes);
+        queue.write_buffer(&self.instances, 0, room);
+        if !parts.is_empty() {
+            queue.write_buffer(&self.instances, room.len() as u64, parts);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("view3d"),
@@ -589,18 +631,18 @@ impl Gpu {
                 }),
                 ..Default::default()
             });
-            let count = scene.boxes.len() as u32;
-            if count > 0 {
-                pass.set_bind_group(0, &self.bind, &[]);
-                pass.set_vertex_buffer(1, self.instances.slice(..));
-                pass.set_pipeline(&self.faces);
-                pass.set_vertex_buffer(0, self.face_vertices.slice(..));
-                pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..self.face_index_count, 0, 0..count);
-                pass.set_pipeline(&self.edges);
-                pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
-                pass.draw(0..self.edge_vertex_count, 0..count);
-            }
+            // The room comes first in the buffer, and only the parts after it have edges.
+            let first_part = scene.room.len() as u32;
+            let count = first_part + scene.parts.len() as u32;
+            pass.set_bind_group(0, &self.bind, &[]);
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_pipeline(&self.faces);
+            pass.set_vertex_buffer(0, self.face_vertices.slice(..));
+            pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..self.face_index_count, 0, 0..count);
+            pass.set_pipeline(&self.edges);
+            pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
+            pass.draw(0..self.edge_vertex_count, first_part..count);
         }
         queue.submit([encoder.finish()]);
         let texture = target.texture;
@@ -609,8 +651,8 @@ impl Gpu {
     }
 }
 
-/// Room for a small kitchen's boxes; the buffer doubles past it.
-const INSTANCE_BUFFER_START: u64 = 64 * size_of::<Instance>() as u64;
+/// Room for a small kitchen's parts; the buffer doubles past it.
+const INSTANCE_BUFFER_START: u64 = 256 * size_of::<Instance>() as u64;
 
 fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -627,68 +669,128 @@ mod tests {
 
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
-    use uuid::Uuid;
 
     use super::*;
 
-    fn cabinet(width: f64, height: f64, depth: f64) -> Cabinet {
-        let mut cabinet = Cabinet::from_template(cabinet_templates().unwrap().first().unwrap());
-        cabinet.spec.size.width = Length::from_inches_f64(width).unwrap();
-        cabinet.spec.size.height = Length::from_inches_f64(height).unwrap();
-        cabinet.spec.size.depth = Length::from_inches_f64(depth).unwrap();
-        cabinet
+    fn template(name: &str) -> Cabinet {
+        let templates = cabinet_templates().unwrap();
+        Cabinet::from_template(templates.iter().find(|t| t.name == name).unwrap())
     }
 
-    /// Cabinets keyed by IDs that sort in `order`, as UUIDv7 IDs sort in creation order.
-    fn job(cabinets: &[(u128, Cabinet)]) -> BTreeMap<EntityId, Cabinet> {
-        cabinets
-            .iter()
-            .map(|(order, cabinet)| {
-                (
-                    EntityId::from_uuid(Uuid::from_u128(*order)),
-                    cabinet.clone(),
-                )
-            })
-            .collect()
+    fn base() -> Cabinet {
+        template("Base cabinet")
+    }
+
+    fn wall() -> Cabinet {
+        template("Wall cabinet")
+    }
+
+    fn tall() -> Cabinet {
+        template("Tall cabinet")
+    }
+
+    /// Cabinets keyed by IDs that sort in the order given, as UUIDv7 IDs sort in creation order.
+    fn kitchen(cabinets: impl IntoIterator<Item = Cabinet>) -> BTreeMap<EntityId, Cabinet> {
+        (1..).map(EntityId::from_u128).zip(cabinets).collect()
+    }
+
+    fn scene(cabinets: &BTreeMap<EntityId, Cabinet>) -> Scene {
+        Scene::new(cabinets, 1.6, Theme::Light)
     }
 
     #[test]
-    fn cabinets_stand_side_by_side_in_creation_order() {
-        let cabinets = job(&[
-            (3, cabinet(36.0, 84.0, 24.0)),
-            (1, cabinet(18.0, 34.5, 24.0)),
-            (2, cabinet(30.0, 30.0, 12.0)),
-        ]);
-        let placed: Vec<_> = Scene::new(&cabinets, 1.6)
-            .boxes
-            .iter()
-            .map(|b| (b.min, b.size))
+    fn every_part_draws_as_a_birch_box_at_its_cabinets_place_against_the_wall() {
+        let (base, wall, tall) = (base(), wall(), tall());
+        // The wall cabinet moves past the tall one, which reaches above its bottom.
+        let places = [
+            (&base, [0.0, 0.0, 0.0]),
+            (&wall, [48.0, 54.0, 0.0]),
+            (&tall, [24.0, 0.0, 0.0]),
+        ];
+        let expected: Vec<Instance> = places
+            .into_iter()
+            .flat_map(|(cabinet, at)| {
+                cabinet.spec.boxes().into_iter().map(move |b| Instance {
+                    min: std::array::from_fn(|i| at[i] + inches(b.min[i])),
+                    size: b.size.map(inches),
+                    face: BIRCH,
+                    edge: shade(BIRCH),
+                })
+            })
             .collect();
-        assert_eq!(
-            placed,
-            [
-                ([0.0, 0.0, 0.0], [18.0, 34.5, 24.0]),
-                ([18.0, 0.0, 0.0], [30.0, 30.0, 12.0]),
-                ([48.0, 0.0, 0.0], [36.0, 84.0, 24.0]),
-            ]
-        );
+        let cabinets = kitchen([base.clone(), wall.clone(), tall.clone()]);
+        assert_eq!(scene(&cabinets).parts, expected);
     }
 
     #[test]
     fn edges_are_a_darker_shade_of_their_box() {
-        let scene = Scene::new(&job(&[(1, cabinet(24.0, 34.5, 24.0))]), 1.6);
-        let [Instance { face, edge, .. }] = scene.boxes[..] else {
-            panic!("one box per cabinet");
-        };
-        let shade = edge[0] / face[0];
-        assert!(shade < 0.9, "edge {edge:?} on face {face:?}");
-        for c in 1..3 {
-            assert!(
-                (edge[c] / face[c] - shade).abs() < 1e-6,
-                "the same hue: edge {edge:?} on face {face:?}"
-            );
+        for Instance { face, edge, .. } in scene(&kitchen([base()])).parts {
+            let shade = edge[0] / face[0];
+            assert!(shade < 0.9, "edge {edge:?} on face {face:?}");
+            for c in 1..3 {
+                assert!(
+                    (edge[c] / face[c] - shade).abs() < 1e-6,
+                    "the same hue: edge {edge:?} on face {face:?}"
+                );
+            }
+            assert_eq!(edge[3], face[3]);
         }
-        assert_eq!(edge[3], face[3]);
+    }
+
+    /// The least and greatest corners of `b`.
+    fn extent(b: &Instance) -> (Vec3, Vec3) {
+        let min = Vec3::from(b.min);
+        (min, min + Vec3::from(b.size))
+    }
+
+    /// Kitchens from empty to long, tall and deep.
+    fn kitchens() -> Vec<BTreeMap<EntityId, Cabinet>> {
+        let mut big = tall();
+        big.spec.size.height = Length::from_inches_f64(120.0).unwrap();
+        big.spec.size.depth = Length::from_inches_f64(40.0).unwrap();
+        let long = [base(), wall(), tall(), wall()]
+            .into_iter()
+            .cycle()
+            .take(12);
+        vec![
+            kitchen([]),
+            kitchen([base()]),
+            kitchen(long),
+            kitchen([wall(), big]),
+        ]
+    }
+
+    #[test]
+    fn the_floor_and_wall_reach_past_every_cabinet_standing_on_and_against_them() {
+        for cabinets in kitchens() {
+            let scene = scene(&cabinets);
+            let [floor, wall] = scene.room.each_ref().map(extent);
+            assert_eq!(floor.1.y, 0.0, "the floor's top");
+            assert_eq!(wall.1.z, 0.0, "the wall's face");
+            for part in &scene.parts {
+                let (min, max) = extent(part);
+                assert!(
+                    floor.0.x < min.x && max.x < floor.1.x && max.z < floor.1.z,
+                    "{part:?} off the floor {floor:?}"
+                );
+                assert!(
+                    wall.0.x < min.x && max.x < wall.1.x && max.y < wall.1.y,
+                    "{part:?} past the wall {wall:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_floor_and_wall_darken_in_the_dark_theme_and_the_birch_stays() {
+        let cabinets = kitchen([base(), wall()]);
+        let light = Scene::new(&cabinets, 1.6, Theme::Light);
+        let dark = Scene::new(&cabinets, 1.6, Theme::Dark);
+        let lightness = |b: &Instance| b.face[..3].iter().sum::<f32>();
+        for (light, dark) in light.room.iter().zip(&dark.room) {
+            assert!(lightness(dark) < lightness(light) / 2.0, "{dark:?}");
+        }
+        assert_eq!(light.parts, dark.parts);
     }
 
     /// The direction the view looks through the point `(x, y)` of the viewport, from -1 to 1 across it.
@@ -701,11 +803,7 @@ mod tests {
 
     #[test]
     fn the_home_view_looks_through_a_30_degree_lens_from_28_degrees_right_and_16_up() {
-        let cabinets = job(&[
-            (1, cabinet(18.0, 34.5, 24.0)),
-            (2, cabinet(36.0, 84.0, 24.0)),
-        ]);
-        let scene = Scene::new(&cabinets, 1.6);
+        let scene = scene(&kitchen([base(), tall()]));
         let look = ray(&scene, 0.0, 0.0);
         let right = (-look.x).atan2(-look.z).to_degrees();
         let up = (-look.y).asin().to_degrees();
@@ -718,48 +816,36 @@ mod tests {
     }
 
     #[test]
-    fn the_home_view_fits_every_box_snugly_in_frame() {
-        let base = cabinet(24.0, 34.5, 24.0);
-        let tall = cabinet(30.0, 96.0, 24.0);
-        let wall = cabinet(36.0, 30.0, 12.0);
-        for count in [1, 3, 12] {
-            let cabinets: Vec<_> = (1..)
-                .zip([&base, &tall, &wall].into_iter().cycle().cloned())
-                .take(count)
-                .collect();
-            let cabinets = job(&cabinets);
+    fn the_home_view_fits_the_floor_and_wall_snugly_in_frame() {
+        for cabinets in kitchens() {
             for aspect in [0.5, 1.6, 3.0] {
-                let scene = Scene::new(&cabinets, aspect);
+                let scene = Scene::new(&cabinets, aspect, Theme::Dark);
                 let mut reach = 0.0_f32;
-                for b in &scene.boxes {
-                    for i in 0..8 {
-                        let corner = Vec3::from(b.min)
-                            + Vec3::from(b.size)
-                                * Vec3::new(
-                                    (i & 1) as f32,
-                                    (i >> 1 & 1) as f32,
-                                    (i >> 2 & 1) as f32,
-                                );
-                        let p = scene.view_proj.project_point3(corner);
-                        assert!(
-                            p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
-                            "{count} cabinets at aspect {aspect}: corner {corner} lands at {p}"
-                        );
-                        reach = reach.max(p.x.abs()).max(p.y.abs());
-                    }
+                for corner in scene.room.iter().flat_map(Instance::corners) {
+                    let p = scene.view_proj.project_point3(corner);
+                    assert!(
+                        p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
+                        "{} cabinets at aspect {aspect}: corner {corner} lands at {p}",
+                        cabinets.len()
+                    );
+                    reach = reach.max(p.x.abs()).max(p.y.abs());
                 }
                 assert!(
                     reach > 0.9,
-                    "{count} cabinets at aspect {aspect} fill only {reach} of the frame"
+                    "{} cabinets at aspect {aspect} fill only {reach} of the frame",
+                    cabinets.len()
                 );
             }
         }
     }
 
     #[test]
-    fn a_job_with_no_cabinets_draws_nothing_through_a_sound_view() {
-        let scene = Scene::new(&BTreeMap::new(), 1.6);
-        assert_eq!(scene.boxes, []);
+    fn an_empty_kitchen_draws_the_floor_and_wall_through_a_sound_view() {
+        let scene = scene(&BTreeMap::new());
+        assert_eq!(scene.parts, []);
+        for b in &scene.room {
+            assert!(b.size.iter().all(|&s| s > 0.0), "{b:?}");
+        }
         assert!(scene.view_proj.is_finite(), "{}", scene.view_proj);
         assert!(scene.view_proj.determinant() != 0.0, "{}", scene.view_proj);
     }
