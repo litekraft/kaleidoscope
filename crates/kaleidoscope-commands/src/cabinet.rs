@@ -1,6 +1,6 @@
 //! Cabinets and the Library templates they start from.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
@@ -200,14 +200,26 @@ pub(crate) fn read_cabinet(
     command: &str,
     id: EntityId,
 ) -> Result<Cabinet, CommandError> {
-    Cabinet::read(cabinet_entity(s, command, id)?).ok_or_else(|| CommandError::BadParams {
+    Cabinet::read(cabinet_entity(s, command, id)?).ok_or_else(|| unreadable(command, id))
+}
+
+/// Every cabinet in the job, as numbering and placing them needs. `Err` names one that cannot be read.
+pub(crate) fn read_cabinets(
+    s: &Session,
+    command: &str,
+) -> Result<BTreeMap<EntityId, Cabinet>, CommandError> {
+    Cabinet::all(s.document()).map_err(|id| unreadable(command, id))
+}
+
+fn unreadable(command: &str, id: EntityId) -> CommandError {
+    CommandError::BadParams {
         id: command.into(),
         msg: format!("cabinet {id} has a value that cannot be read"),
-    })
+    }
 }
 
 /// `Err` if `id` is missing or not a cabinet.
-fn cabinet_entity<'a>(
+pub(crate) fn cabinet_entity<'a>(
     s: &'a Session,
     command: &str,
     id: EntityId,
