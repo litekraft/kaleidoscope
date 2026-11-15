@@ -1,0 +1,173 @@
+//! The object tree: Kitchen, then each run that has cabinets, then each cabinet numbered in creation order. One node at most is selected.
+
+use std::collections::HashSet;
+
+use eframe::egui::{
+    CornerRadius, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, TextStyle, TextWrapMode,
+    Ui, WidgetInfo, WidgetText, pos2, vec2,
+};
+use kaleidoscope_doc::EntityId;
+use kaleidoscope_model::{Placed, Run};
+
+use crate::theme::{SPACE_1, SPACE_3};
+
+/// How far each level sits in from the one above it, which is also the width of a node's arrow.
+const INDENT: f32 = SPACE_3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Node {
+    Kitchen,
+    Run(Run),
+    Cabinet(EntityId),
+}
+
+#[derive(Default)]
+pub struct Tree {
+    /// `None` is nothing selected, which is how a job opens.
+    selection: Option<Node>,
+    /// Nodes folded by their arrow. Every node starts open.
+    folded: HashSet<Node>,
+}
+
+impl Tree {
+    pub fn select_nothing(&mut self) {
+        self.selection = None;
+    }
+
+    /// The tree of the room named `kitchen` and its `placed` cabinets, as [`kaleidoscope_model::layout`] numbers them.
+    pub fn ui(&mut self, ui: &mut Ui, kitchen: &str, placed: &[Placed<'_>]) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let runs: Vec<(Run, Vec<&Placed<'_>>)> = Run::ALL
+            .into_iter()
+            .map(|run| (run, placed.iter().filter(|c| c.run == run).collect()))
+            .filter(|(_, cabinets): &(Run, Vec<_>)| !cabinets.is_empty())
+            .collect();
+        let has_run = |run| runs.iter().any(|&(r, _)| r == run);
+        // An undo can take away the selected node, or everything under a folded one.
+        self.selection = self.selection.filter(|&node| match node {
+            Node::Kitchen => true,
+            Node::Run(run) => has_run(run),
+            Node::Cabinet(id) => placed.iter().any(|c| c.id == id),
+        });
+        self.folded.retain(|&node| match node {
+            Node::Kitchen => !runs.is_empty(),
+            Node::Run(run) => has_run(run),
+            Node::Cabinet(_) => false,
+        });
+
+        if !self.row(ui, Node::Kitchen, 0, kitchen, !runs.is_empty()) {
+            return;
+        }
+        for (run, cabinets) in runs {
+            if self.row(ui, Node::Run(run), 1, run.label(), true) {
+                for cabinet in cabinets {
+                    let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
+                    self.row(ui, Node::Cabinet(cabinet.id), 2, &label, false);
+                }
+            }
+        }
+    }
+
+    /// One node's row, `depth` levels below Kitchen. A node with children carries an arrow that folds them away without selecting it. Returns whether its children show.
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        node: Node,
+        depth: usize,
+        label: &str,
+        has_children: bool,
+    ) -> bool {
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), ui.spacing().interact_size.y),
+            Sense::hover(),
+        );
+        let id = ui.make_persistent_id(node);
+        let response = ui.interact(rect, id, Sense::click());
+        let arrow = Rect::from_min_size(
+            rect.min + vec2(depth as f32 * INDENT, 0.0),
+            vec2(INDENT, rect.height()),
+        );
+        // The arrow is the later widget, so it takes clicks over the row it sits in.
+        let fold = has_children.then(|| ui.interact(arrow, id.with("arrow"), Sense::click()));
+
+        if response.clicked() {
+            self.selection = Some(node);
+        }
+        if fold.as_ref().is_some_and(Response::clicked) && !self.folded.remove(&node) {
+            self.folded.insert(node);
+        }
+        let open = has_children && !self.folded.contains(&node);
+        let selected = self.selection == Some(node);
+
+        response.widget_info(|| WidgetInfo::labeled(Role::TreeItem, ui.is_enabled(), label));
+        ui.ctx().accesskit_node_builder(id, |n| {
+            n.set_level(depth + 1);
+            n.set_selected(selected);
+            if has_children {
+                n.set_expanded(open);
+            }
+        });
+        let hovered = response.hovered() || fold.as_ref().is_some_and(Response::hovered);
+        paint(ui, rect, selected, hovered);
+        if let Some(fold) = fold {
+            let verb = if open { "Fold" } else { "Unfold" };
+            fold.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{verb} {label}")));
+            paint_arrow(ui, arrow, open);
+        }
+        let text = Rect::from_min_max(pos2(arrow.right(), rect.top()), rect.max);
+        let galley = WidgetText::from(label).into_galley(
+            ui,
+            Some(TextWrapMode::Truncate),
+            text.width() - SPACE_1,
+            TextStyle::Body,
+        );
+        let top = text.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(text.left(), top), galley, ui.visuals().text_color());
+        open
+    }
+}
+
+fn paint(ui: &Ui, rect: Rect, selected: bool, hovered: bool) {
+    let visuals = ui.visuals();
+    if selected {
+        ui.painter().rect(
+            rect,
+            CornerRadius::ZERO,
+            visuals.selection.bg_fill,
+            Stroke::new(
+                visuals.widgets.noninteractive.bg_stroke.width,
+                visuals.selection.stroke.color,
+            ),
+            StrokeKind::Inside,
+        );
+    } else if hovered {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::ZERO,
+            visuals.widgets.hovered.weak_bg_fill,
+        );
+    }
+}
+
+fn paint_arrow(ui: &Ui, rect: Rect, open: bool) {
+    let c = rect.center();
+    let points = if open {
+        vec![
+            c + vec2(-4.0, -2.0),
+            c + vec2(4.0, -2.0),
+            c + vec2(0.0, 3.0),
+        ]
+    } else {
+        vec![
+            c + vec2(-2.0, -4.0),
+            c + vec2(3.0, 0.0),
+            c + vec2(-2.0, 4.0),
+        ]
+    };
+    ui.painter().add(Shape::convex_polygon(
+        points,
+        ui.visuals().weak_text_color(),
+        Stroke::NONE,
+    ));
+}
