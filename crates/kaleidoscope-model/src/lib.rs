@@ -13,5 +13,5 @@ pub use cabinet::{
 };
 pub use job::{JOB, Job, Status};
 pub use layout::{Place, Run, layout};
-pub use parts::{Band, Notch, Part, PartName, Parts};
+pub use parts::{Band, Notch, Part, PartBox, PartName, Parts};
 pub use room::{KITCHEN, ROOM, Room};

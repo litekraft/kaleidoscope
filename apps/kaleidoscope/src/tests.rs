@@ -78,12 +78,14 @@ fn a_cabinet_from_a_template_undoes_redoes_and_reopens_with_its_job() {
     let mut app = app();
     click(&mut app, "New job");
     press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(shows(&app, "Pick a template to add a cabinet"));
     click(&mut app, "Add cabinet");
     click(&mut app, "Base cabinet");
     assert!(shows(&app, "Base cabinet"));
+    assert!(!shows(&app, "Pick a template to add a cabinet"));
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert!(shows(&app, "No cabinets yet"));
+    assert!(shows(&app, "Pick a template to add a cabinet"));
     assert!(!shows(&app, "Base cabinet"));
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert!(shows(&app, "Base cabinet"));
@@ -91,5 +93,5 @@ fn a_cabinet_from_a_template_undoes_redoes_and_reopens_with_its_job() {
     click(&mut app, "‹ Jobs");
     click(&mut app, "Untitled job");
     assert!(shows(&app, "Base cabinet"));
-    assert!(!shows(&app, "No cabinets yet"));
+    assert!(!shows(&app, "Pick a template to add a cabinet"));
 }

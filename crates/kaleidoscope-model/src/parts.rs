@@ -1,4 +1,4 @@
-//! The parts a cabinet's spec builds: its box, toe kick and shelves (see "How the MVP cabinet is built" in `docs/decisions.md`).
+//! The parts a cabinet's spec builds, its box, toe kick and shelves, and where each sits in the cabinet (see "How the MVP cabinet is built" in `docs/decisions.md`).
 
 use std::fmt;
 
@@ -19,7 +19,7 @@ const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);
 
 /// A cabinet's parts in the decision's order, and why any part stayed off the list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Parts {
     pub parts: Vec<Part>,
     pub warnings: Vec<String>,
@@ -80,6 +80,15 @@ pub enum Band {
     All,
 }
 
+/// Where a part, or one piece of it, sits in its cabinet: a box in the cabinet's own space, with x from its left side, y up from its bottom and z out from the wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartBox {
+    /// The name of the part on the list.
+    pub part: PartName,
+    pub min: [Length; 3],
+    pub size: [Length; 3],
+}
+
 /// A rectangle cut from a side's front bottom corner for the toe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Notch {
@@ -87,8 +96,21 @@ pub struct Notch {
     pub depth: Length,
 }
 
+/// From one length to another along an axis of a cabinet.
+type Span = (Length, Length);
+
 impl Spec {
     pub fn parts(&self) -> Parts {
+        self.build().parts
+    }
+
+    /// Where each listed part sits, in the list's order. Each piece of a part is its own box, and a notched side is two.
+    pub fn boxes(&self) -> Vec<PartBox> {
+        self.build().boxes
+    }
+
+    /// The list and its boxes, built together so they always agree.
+    fn build(&self) -> Built {
         let Size {
             width: w,
             height: h,
@@ -98,66 +120,125 @@ impl Spec {
             height: k,
             setback: s,
         } = self.toe;
+        let zero = Length::ZERO;
         let wi = w - T - T;
         let di = d - T;
-        let mut parts = Parts {
-            parts: Vec::new(),
-            warnings: Vec::new(),
-        };
-        let has_toe = k > Length::ZERO;
-        parts.add(Part {
-            notch: (has_toe && s > Length::ZERO).then_some(Notch {
-                height: k,
-                depth: s,
-            }),
-            ..Part::new(PartName::Side, 2, h, di, Band::Front)
+        let between = (T, w - T);
+        let in_front = (T, d);
+        let at_top = (h - T, h);
+        let mut built = Built::default();
+        let has_toe = k > zero;
+        let notch = (has_toe && s > zero).then_some(Notch {
+            height: k,
+            depth: s,
         });
-        parts.add(Part::new(PartName::Bottom, 1, wi, di, Band::Front));
+        let side = |x: Span| match notch {
+            Some(n) => vec![
+                [x, (zero, n.height), (T, d - n.depth)],
+                [x, (n.height, h), in_front],
+            ],
+            None => vec![[x, (zero, h), in_front]],
+        };
+        built.add(
+            Part {
+                notch,
+                ..Part::new(PartName::Side, 2, h, di, Band::Front)
+            },
+            [(zero, T), (w - T, w)].into_iter().flat_map(side),
+        );
+        built.add(
+            Part::new(PartName::Bottom, 1, wi, di, Band::Front),
+            [[between, (k, k + T), in_front]],
+        );
         match self.top.as_str() {
             STRETCHERS => {
-                parts.add(Part::new(
-                    PartName::FrontStretcher,
-                    1,
-                    wi,
-                    STRETCHER_WIDTH,
-                    Band::Front,
-                ));
-                parts.add(Part::new(
-                    PartName::RearStretcher,
-                    1,
-                    wi,
-                    STRETCHER_WIDTH,
-                    Band::None,
-                ));
+                built.add(
+                    Part::new(
+                        PartName::FrontStretcher,
+                        1,
+                        wi,
+                        STRETCHER_WIDTH,
+                        Band::Front,
+                    ),
+                    [[between, at_top, (d - STRETCHER_WIDTH, d)]],
+                );
+                built.add(
+                    Part::new(PartName::RearStretcher, 1, wi, STRETCHER_WIDTH, Band::None),
+                    [[between, at_top, (T, T + STRETCHER_WIDTH)]],
+                );
             }
-            FULL_TOP => parts.add(Part::new(PartName::Top, 1, wi, di, Band::Front)),
-            other => parts.warnings.push(format!(
+            FULL_TOP => built.add(
+                Part::new(PartName::Top, 1, wi, di, Band::Front),
+                [[between, at_top, in_front]],
+            ),
+            other => built.parts.warnings.push(format!(
                 "Top `{other}` is unknown, so no top or stretchers are listed"
             )),
         }
-        parts.add(Part::new(PartName::Back, 1, h - k, w, Band::None));
+        built.add(
+            Part::new(PartName::Back, 1, h - k, w, Band::None),
+            [[(zero, w), (k, h), (zero, T)]],
+        );
         if has_toe {
-            parts.add(Part::new(PartName::ToeKick, 1, wi, k, Band::None));
+            built.add(
+                Part::new(PartName::ToeKick, 1, wi, k, Band::None),
+                [[between, (zero, k), (d - s - T, d - s)]],
+            );
         }
         if self.shelves > 0 {
-            parts.add(Part::new(
-                PartName::Shelf,
-                self.shelves.into(),
-                wi - SHELF_SIDE_GAP,
-                di - SHELF_FRONT_SETBACK,
-                Band::Front,
-            ));
+            let side_gap = Length::from_nm(SHELF_SIDE_GAP.nm() / 2);
+            let across = (T + side_gap, w - T - side_gap);
+            let deep = (T, d - SHELF_FRONT_SETBACK);
+            built.add(
+                Part::new(
+                    PartName::Shelf,
+                    self.shelves.into(),
+                    wi - SHELF_SIDE_GAP,
+                    di - SHELF_FRONT_SETBACK,
+                    Band::Front,
+                ),
+                self.shelf_heights(k + T, h - T)
+                    .map(|y| [across, (y, y + T), deep]),
+            );
         }
-        parts
+        built
+    }
+
+    /// The underside of each shelf, with equal gaps on the 1/32" grid from `low` up to `high`.
+    fn shelf_heights(&self, low: Length, high: Length) -> impl Iterator<Item = Length> {
+        let n = usize::from(self.shelves);
+        let clear = high - low - Length::from_nm(T.nm() * i64::from(self.shelves));
+        clear.split(n + 1).take(n).scan(low, |y, gap| {
+            let underside = *y + gap;
+            *y = underside + T;
+            Some(underside)
+        })
     }
 }
 
-impl Parts {
-    fn add(&mut self, part: Part) {
+#[derive(Default)]
+struct Built {
+    parts: Parts,
+    boxes: Vec<PartBox>,
+}
+
+impl Built {
+    /// Lists `part` with its boxes, each spanning a stretch along x, y and z, or warns when it works out too small to cut. A box left with no room, such as below a notch as deep as its side, is skipped.
+    fn add(&mut self, part: Part, boxes: impl IntoIterator<Item = [Span; 3]>) {
         if part.length > Length::ZERO && part.width > Length::ZERO {
-            self.parts.push(part);
+            self.boxes.extend(
+                boxes
+                    .into_iter()
+                    .filter(|spans| spans.iter().all(|(from, to)| from < to))
+                    .map(|spans| PartBox {
+                        part: part.name,
+                        min: spans.map(|(from, _)| from),
+                        size: spans.map(|(from, to)| to - from),
+                    }),
+            );
+            self.parts.parts.push(part);
         } else {
-            self.warnings.push(format!(
+            self.parts.warnings.push(format!(
                 "{} works out to {} × {}, too small to cut",
                 part.name, part.length, part.width
             ));
@@ -175,5 +256,247 @@ impl Part {
             band,
             notch: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inches(v: f64) -> Length {
+        Length::from_inches_f64(v).unwrap()
+    }
+
+    /// The worked example in "How the MVP cabinet is built": a 24" × 34 1/2" × 24" base with stretchers and one shelf.
+    fn base() -> Spec {
+        Spec {
+            name: "Base".into(),
+            cabinet_type: "base".into(),
+            size: Size {
+                width: inches(24.0),
+                height: inches(34.5),
+                depth: inches(24.0),
+            },
+            toe: Toe {
+                height: inches(4.0),
+                setback: inches(3.0),
+            },
+            top: STRETCHERS.into(),
+            shelves: 1,
+            elevation: Length::ZERO,
+        }
+    }
+
+    /// A box of `part` from its least corner to its greatest, in inches.
+    fn piece(part: PartName, min: [f64; 3], max: [f64; 3]) -> PartBox {
+        PartBox {
+            part,
+            min: min.map(inches),
+            size: std::array::from_fn(|i| inches(max[i] - min[i])),
+        }
+    }
+
+    #[test]
+    fn the_worked_example_places_each_part_against_the_back_between_the_sides() {
+        assert_eq!(
+            base().boxes(),
+            [
+                piece(PartName::Side, [0.0, 0.0, 0.75], [0.75, 4.0, 21.0]),
+                piece(PartName::Side, [0.0, 4.0, 0.75], [0.75, 34.5, 24.0]),
+                piece(PartName::Side, [23.25, 0.0, 0.75], [24.0, 4.0, 21.0]),
+                piece(PartName::Side, [23.25, 4.0, 0.75], [24.0, 34.5, 24.0]),
+                piece(PartName::Bottom, [0.75, 4.0, 0.75], [23.25, 4.75, 24.0]),
+                piece(
+                    PartName::FrontStretcher,
+                    [0.75, 33.75, 20.0],
+                    [23.25, 34.5, 24.0]
+                ),
+                piece(
+                    PartName::RearStretcher,
+                    [0.75, 33.75, 0.75],
+                    [23.25, 34.5, 4.75]
+                ),
+                piece(PartName::Back, [0.0, 4.0, 0.0], [24.0, 34.5, 0.75]),
+                piece(PartName::ToeKick, [0.75, 0.0, 20.25], [23.25, 4.0, 21.0]),
+                piece(
+                    PartName::Shelf,
+                    [0.78125, 18.875, 0.75],
+                    [23.21875, 19.625, 23.5]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_top_and_no_toe_stand_the_sides_and_back_on_the_cabinets_bottom() {
+        let wall = Spec {
+            size: Size {
+                width: inches(30.0),
+                height: inches(30.0),
+                depth: inches(12.0),
+            },
+            toe: Toe {
+                height: Length::ZERO,
+                setback: Length::ZERO,
+            },
+            top: FULL_TOP.into(),
+            shelves: 2,
+            ..base()
+        };
+        assert_eq!(
+            wall.boxes(),
+            [
+                piece(PartName::Side, [0.0, 0.0, 0.75], [0.75, 30.0, 12.0]),
+                piece(PartName::Side, [29.25, 0.0, 0.75], [30.0, 30.0, 12.0]),
+                piece(PartName::Bottom, [0.75, 0.0, 0.75], [29.25, 0.75, 12.0]),
+                piece(PartName::Top, [0.75, 29.25, 0.75], [29.25, 30.0, 12.0]),
+                piece(PartName::Back, [0.0, 0.0, 0.0], [30.0, 30.0, 0.75]),
+                piece(
+                    PartName::Shelf,
+                    [0.78125, 9.75, 0.75],
+                    [29.21875, 10.5, 11.5]
+                ),
+                piece(
+                    PartName::Shelf,
+                    [0.78125, 19.5, 0.75],
+                    [29.21875, 20.25, 11.5]
+                ),
+            ]
+        );
+    }
+
+    /// Each shelf's underside, in inches.
+    fn shelf_heights(spec: &Spec) -> Vec<f64> {
+        spec.boxes()
+            .iter()
+            .filter(|b| b.part == PartName::Shelf)
+            .map(|b| b.min[1].as_inches_f64())
+            .collect()
+    }
+
+    #[test]
+    fn shelves_space_evenly_on_the_32nd_grid_with_the_leftover_above_the_top_one() {
+        // 29" inside less two shelves leaves 27 1/2", which is three gaps of 9 5/32" and 1/32" over.
+        let two = Spec {
+            shelves: 2,
+            ..base()
+        };
+        assert_eq!(shelf_heights(&two), [13.90625, 23.8125]);
+        let four = Spec {
+            shelves: 4,
+            ..base()
+        };
+        // 29" less four shelves leaves 26": five gaps of 5 3/16", and the 1/16" over goes 1/32" each to the last two.
+        assert_eq!(shelf_heights(&four), [9.9375, 15.875, 21.8125, 27.78125]);
+    }
+
+    /// The templates, and the base varied in every way the spec can vary.
+    fn cabinets() -> Vec<Spec> {
+        let templates = kaleidoscope_library::cabinet_templates().unwrap();
+        let mut specs: Vec<Spec> = templates
+            .iter()
+            .map(|t| crate::Cabinet::from_template(t).spec)
+            .collect();
+        for shelves in [0, 3, 7, 20] {
+            specs.push(Spec { shelves, ..base() });
+        }
+        for (height, setback) in [(4.0, 0.0), (0.0, 3.0), (6.0, 5.5), (4.0, 22.5)] {
+            let toe = Toe {
+                height: inches(height),
+                setback: inches(setback),
+            };
+            specs.push(Spec { toe, ..base() });
+        }
+        specs.push(Spec {
+            top: FULL_TOP.into(),
+            ..base()
+        });
+        specs.push(Spec {
+            top: "open".into(),
+            ..base()
+        });
+        specs
+    }
+
+    #[test]
+    fn no_two_boxes_overlap_and_every_box_sits_inside_its_cabinet() {
+        for spec in cabinets() {
+            let Size {
+                width,
+                height,
+                depth,
+            } = spec.size;
+            let boxes = spec.boxes();
+            for (i, a) in boxes.iter().enumerate() {
+                let inside = (a.min.iter().zip(a.size)).zip([width, height, depth]).all(
+                    |((&min, size), outside)| {
+                        Length::ZERO <= min && Length::ZERO < size && min + size <= outside
+                    },
+                );
+                assert!(inside, "{a:?} sticks out of {:?}", spec.size);
+                for b in boxes.iter().skip(i + 1) {
+                    let apart = (0..3).any(|axis| {
+                        a.min[axis] + a.size[axis] <= b.min[axis]
+                            || b.min[axis] + b.size[axis] <= a.min[axis]
+                    });
+                    assert!(apart, "{a:?} overlaps {b:?} in {spec:?}");
+                }
+            }
+        }
+    }
+
+    fn sorted(mut size: [Length; 3]) -> [Length; 3] {
+        size.sort();
+        size
+    }
+
+    #[test]
+    fn each_piece_on_the_list_is_a_box_of_its_size() {
+        for spec in cabinets() {
+            let boxes = spec.boxes();
+            for part in spec.parts().parts {
+                let piece = match part.notch {
+                    // Below the notch, then the full depth above it.
+                    Some(n) => vec![
+                        sorted([n.height, part.width - n.depth, T]),
+                        sorted([part.length - n.height, part.width, T]),
+                    ],
+                    None => vec![sorted([part.length, part.width, T])],
+                };
+                let sizes: Vec<_> = boxes
+                    .iter()
+                    .filter(|b| b.part == part.name)
+                    .map(|b| sorted(b.size))
+                    .collect();
+                assert_eq!(
+                    sizes,
+                    piece.repeat(part.count as usize),
+                    "{part:?} in {spec:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_notch_as_deep_as_the_side_leaves_only_the_side_above_it() {
+        let spec = Spec {
+            toe: Toe {
+                height: inches(4.0),
+                setback: inches(23.25),
+            },
+            ..base()
+        };
+        let sides: Vec<_> = spec
+            .boxes()
+            .into_iter()
+            .filter(|b| b.part == PartName::Side)
+            .collect();
+        assert_eq!(
+            sides,
+            [
+                piece(PartName::Side, [0.0, 4.0, 0.75], [0.75, 34.5, 24.0]),
+                piece(PartName::Side, [23.25, 4.0, 0.75], [24.0, 34.5, 24.0]),
+            ]
+        );
     }
 }
