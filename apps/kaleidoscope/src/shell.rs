@@ -3,7 +3,7 @@
 
 use eframe::egui::{
     self, Align, Button, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Response, RichText,
-    Stroke, StrokeKind, Ui,
+    Role, Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use kaleidoscope_core::Length;
 
@@ -75,8 +75,9 @@ pub fn logo(texture: &egui::TextureHandle, size: f32, color: egui::Color32) -> e
         .tint(color)
 }
 
-/// Outlines a clickable tile, in accent-strong under the pointer or focus, with the pointing hand over it.
-pub fn tile_outline(ui: &Ui, rect: Rect, response: Response) -> Response {
+/// Makes a clickable tile a button labelled `label`, outlined in accent-strong under the pointer or focus, with the pointing hand over it.
+pub fn tile_button(ui: &Ui, rect: Rect, response: Response, label: &str) -> Response {
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let visuals = ui.visuals();
     let stroke = if response.hovered() || response.has_focus() {
         Stroke::new(

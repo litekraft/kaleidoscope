@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Label, Layout, Rect, Response, RichText, Role, Sense,
-    TextEdit, TextureHandle, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align, Color32, CornerRadius, Label, Layout, Rect, Response, RichText, Sense, TextEdit,
+    TextureHandle, Ui, UiBuilder, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 
@@ -184,10 +184,7 @@ fn tile(
         });
         rect
     });
-    scope
-        .response
-        .widget_info(|| WidgetInfo::labeled(Role::Button, true, &job.name));
-    shell::tile_outline(ui, scope.inner, scope.response)
+    shell::tile_button(ui, scope.inner, scope.response, &job.name)
 }
 
 /// The UTC calendar date of Unix time `ms`, as YYYY-MM-DD.

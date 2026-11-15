@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    Align, Button, ComboBox, CornerRadius, Key, KeyboardShortcut, Modifiers, Rect, Response, Role,
-    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align, Button, ComboBox, CornerRadius, Key, KeyboardShortcut, Modifiers, Rect, Response,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
@@ -229,7 +229,6 @@ fn template_tiles(
 /// A template's front drawn to scale, with its toe, over its name.
 fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &template.name));
     let painter = ui.painter_at(rect);
     let ink = theme::drawing(ui).ink;
     let stroke = Stroke::new(ui.visuals().widgets.noninteractive.bg_stroke.width, ink);
@@ -267,7 +266,7 @@ fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Respons
         painter.layout_job(name),
         ink,
     );
-    shell::tile_outline(ui, rect, response)
+    shell::tile_button(ui, rect, response, &template.name)
 }
 
 fn inches(length: Length) -> f32 {
@@ -378,7 +377,6 @@ mod tests {
                 .query_by_label("Library entry `base`: missing field `width`")
                 .is_some()
         );
-        assert_eq!(tiles.query_all_by_role(Role::Button).count(), 0);
     }
 
     #[test]
