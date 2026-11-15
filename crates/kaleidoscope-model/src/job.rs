@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use kaleidoscope_doc::{DocError, Document, Entity, EntityId, Op, Value};
 
@@ -8,49 +9,95 @@ pub const JOB: &str = "job";
 const NAME: &str = "name";
 const STATUS: &str = "status";
 
-/// A job's own fields. In its document they live on the single top-level entity of kind [`JOB`] (see `docs/decisions.md`, a job is one document).
+/// Everything a job's document holds: its fields, its room and its cabinets (see `docs/decisions.md`, a job is one document).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
-    pub name: String,
-    pub status: Status,
+    /// The job entity's ID, which is also the job's ID in the store.
+    pub id: EntityId,
+    pub fields: JobFields,
+    pub room: Room,
+    pub cabinets: BTreeMap<EntityId, Cabinet>,
 }
 
 impl Job {
-    /// A document holding this job's entity, under `id`, its Kitchen and its cabinets.
-    pub fn document(
-        &self,
-        id: EntityId,
-        room: &Room,
-        cabinets: &BTreeMap<EntityId, Cabinet>,
-    ) -> Result<Document, DocError> {
+    /// A document holding the job's entity, its room under it and its cabinets in the room.
+    pub fn document(&self) -> Result<Document, DocError> {
         let mut doc = Document::new();
-        let mut entity = Entity::new(JOB);
-        entity.props = self.props();
-        doc.apply(&Op::Insert { id, entity })?;
         doc.apply(&Op::Insert {
-            id: room.id,
-            entity: room.entity(id),
+            id: self.id,
+            entity: self.fields.entity(),
         })?;
-        for (&id, cabinet) in cabinets {
+        doc.apply(&Op::Insert {
+            id: self.room.id,
+            entity: self.room.entity(self.id),
+        })?;
+        for (&id, cabinet) in &self.cabinets {
             doc.apply(&Op::Insert {
                 id,
-                entity: cabinet.entity(room.id),
+                entity: cabinet.entity(self.room.id),
             })?;
         }
         Ok(doc)
     }
 
+    /// The job `doc` holds. `Err` says which part of it cannot be read.
+    pub fn read(doc: &Document) -> Result<Job, ReadError> {
+        let (id, fields) = JobFields::find(doc).ok_or(ReadError::Fields)?;
+        Ok(Job {
+            id,
+            fields,
+            room: Room::find(doc).ok_or(ReadError::Room)?,
+            cabinets: Cabinet::all(doc).map_err(ReadError::Cabinet)?,
+        })
+    }
+}
+
+/// Why a document does not read as a [`Job`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    Fields,
+    Room,
+    Cabinet(EntityId),
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ReadError::Fields => write!(f, "the job's name and status cannot be read"),
+            ReadError::Room => write!(f, "the job's room cannot be read"),
+            ReadError::Cabinet(id) => write!(f, "cabinet {id} cannot be read"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// A job's own fields. In its document they live on the single top-level entity of kind [`JOB`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobFields {
+    pub name: String,
+    pub status: Status,
+}
+
+impl JobFields {
+    /// The top-level job entity holding these fields.
+    fn entity(&self) -> Entity {
+        let mut entity = Entity::new(JOB);
+        entity.props = self.props();
+        entity
+    }
+
     /// The document's job entity and its fields, or `None` if it has no readable job.
-    pub fn find(doc: &Document) -> Option<(EntityId, Job)> {
+    pub fn find(doc: &Document) -> Option<(EntityId, JobFields)> {
         let (id, entity) = doc
             .iter()
             .find(|(_, e)| e.kind == JOB && e.parent.is_none())?;
         let text = |key| entity.props.get(key).and_then(Value::as_text);
-        let job = Job {
+        let fields = JobFields {
             name: text(NAME)?.to_string(),
             status: Status::from_key(text(STATUS)?)?,
         };
-        Some((id, job))
+        Some((id, fields))
     }
 
     /// The operations that turn the job entity `id` in `doc` into `self`. Empty when nothing differs.
