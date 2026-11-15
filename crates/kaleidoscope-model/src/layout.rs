@@ -6,12 +6,23 @@ use kaleidoscope_doc::EntityId;
 use crate::{Cabinet, PartBox};
 
 /// A row of cabinets side by side along the wall.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Run {
     /// Cabinets standing on the floor.
     Base,
     /// Cabinets off the floor.
     Wall,
+}
+
+impl Run {
+    pub const ALL: [Run; 2] = [Run::Base, Run::Wall];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Run::Base => "Base run",
+            Run::Wall => "Wall run",
+        }
+    }
 }
 
 /// One cabinet as its room lays it out: its number, its run, and where it and each of its parts stand.
