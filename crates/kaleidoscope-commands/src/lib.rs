@@ -8,6 +8,7 @@ mod entity;
 mod job;
 mod meta;
 mod registry;
+mod report;
 
 use std::collections::VecDeque;
 use std::fmt;

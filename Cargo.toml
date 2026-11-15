@@ -15,6 +15,7 @@ kaleidoscope-core = { path = "crates/kaleidoscope-core" }
 kaleidoscope-doc = { path = "crates/kaleidoscope-doc" }
 kaleidoscope-library = { path = "crates/kaleidoscope-library" }
 kaleidoscope-model = { path = "crates/kaleidoscope-model" }
+kaleidoscope-report = { path = "crates/kaleidoscope-report" }
 kaleidoscope-commands = { path = "crates/kaleidoscope-commands" }
 
 # external

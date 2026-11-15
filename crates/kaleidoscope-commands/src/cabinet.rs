@@ -191,13 +191,19 @@ struct PartsParams {
 
 fn parts(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: PartsParams = params("cabinet.parts", p)?;
-    let cabinet = Cabinet::read(cabinet_entity(s, "cabinet.parts", p.id)?).ok_or_else(|| {
-        CommandError::BadParams {
-            id: "cabinet.parts".into(),
-            msg: format!("cabinet {} has a value that cannot be read", p.id),
-        }
-    })?;
-    Ok(json!(cabinet.spec.parts()))
+    Ok(json!(read_cabinet(s, "cabinet.parts", p.id)?.spec.parts()))
+}
+
+/// `Err` if `id` is missing, not a cabinet or holds a value that cannot be read.
+pub(crate) fn read_cabinet(
+    s: &Session,
+    command: &str,
+    id: EntityId,
+) -> Result<Cabinet, CommandError> {
+    Cabinet::read(cabinet_entity(s, command, id)?).ok_or_else(|| CommandError::BadParams {
+        id: command.into(),
+        msg: format!("cabinet {id} has a value that cannot be read"),
+    })
 }
 
 /// `Err` if `id` is missing or not a cabinet.

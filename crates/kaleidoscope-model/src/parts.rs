@@ -71,15 +71,17 @@ impl Serialize for PartName {
 }
 
 /// Which edges carry edge banding. A banded front edge always runs along the part's length.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Band {
     None,
     Front,
+    /// All four edges, as on doors and drawer fronts.
+    All,
 }
 
 /// A rectangle cut from a side's front bottom corner for the toe.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Notch {
     pub height: Length,
     pub depth: Length,

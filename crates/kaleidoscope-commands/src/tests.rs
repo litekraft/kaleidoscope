@@ -1124,3 +1124,95 @@ fn generic_commands_cannot_touch_the_kitchen() {
         );
     }
 }
+
+fn report_panels(s: &mut Session, ids: &[EntityId]) -> Json {
+    s.execute("report.panels", json!({"ids": ids})).unwrap()
+}
+
+/// A line as `report.panels` lists it, with sizes in inches.
+fn line(part: &str, qty: u32, length: f64, width: f64, band: &str, cabinets: &[u32]) -> Json {
+    json!({
+        "part": part,
+        "qty": qty,
+        "length": nm(length),
+        "width": nm(width),
+        "band": band,
+        "cabinets": cabinets,
+    })
+}
+
+#[test]
+fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_order() {
+    let mut s = job_session();
+    let first = base_cabinet(&mut s);
+    s.execute("cabinet.create", json!({"template": WALL_TEMPLATE}))
+        .unwrap();
+    let third = base_cabinet(&mut s);
+    assert_eq!(
+        report_panels(&mut s, &[third, first]),
+        json!({
+            "lines": [
+                line("Side, notch 4\" × 3\"", 4, 34.5, 23.25, "Front", &[1, 3]),
+                line("Bottom", 2, 22.5, 23.25, "Front", &[1, 3]),
+                line("Front stretcher", 2, 22.5, 4.0, "Front", &[1, 3]),
+                line("Rear stretcher", 2, 22.5, 4.0, "—", &[1, 3]),
+                line("Back", 2, 30.5, 24.0, "—", &[1, 3]),
+                line("Toe kick", 2, 22.5, 4.0, "—", &[1, 3]),
+                line("Shelf", 2, 22.4375, 22.75, "Front", &[1, 3]),
+            ],
+        })
+    );
+}
+
+#[test]
+fn report_panels_stores_and_journals_nothing() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let (before, revision, journal) = (s.document().clone(), s.revision(), s.journal.clone());
+    report_panels(&mut s, &[cab]);
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.journal, journal);
+    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+}
+
+#[test]
+fn report_panels_refuses_what_it_cannot_read_and_lists_the_rest() {
+    let mut s = job_session();
+    let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
+    let broken = base_cabinet(&mut s);
+    let wall = id_of(
+        &s.execute("cabinet.create", json!({"template": WALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let missing: EntityId = MISSING.parse().unwrap();
+    s.apply_remote(&[Op::Set {
+        id: broken,
+        key: "size.width".into(),
+        old: Some(inches(24.0)),
+        new: Some(text("wide")),
+    }])
+    .unwrap();
+    let bad = |msg: String| {
+        Err(CommandError::BadParams {
+            id: "report.panels".into(),
+            msg,
+        })
+    };
+    assert_eq!(
+        s.execute("report.panels", json!({"ids": [wall, zone]})),
+        bad(format!("{zone} is a zone, not a cabinet"))
+    );
+    assert_eq!(
+        s.execute("report.panels", json!({"ids": [wall, missing]})),
+        Err(CommandError::Doc(DocError::NotFound(missing)))
+    );
+    assert_eq!(
+        s.execute("report.panels", json!({"ids": [wall, broken]})),
+        bad(format!("cabinet {broken} has a value that cannot be read"))
+    );
+    assert_eq!(
+        report_panels(&mut s, &[wall])["lines"][0],
+        line("Side", 2, 30.0, 11.25, "Front", &[2])
+    );
+}

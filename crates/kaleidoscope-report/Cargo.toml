@@ -1,0 +1,16 @@
+[package]
+name = "kaleidoscope-report"
+description = "The panels list a shop reads off a job for Kaleidoscope (layer L3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kaleidoscope-core = { workspace = true }
+kaleidoscope-model = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true
