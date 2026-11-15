@@ -1,7 +1,10 @@
 //! The frame every view shares: a top bar that switches views, a side panel on chrome and the work
 //! area on the work ground.
 
-use eframe::egui::{self, Align, Button, Frame, Layout, Margin, RichText, Ui};
+use eframe::egui::{
+    self, Align, Button, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Response, RichText,
+    Role, Stroke, StrokeKind, Ui, WidgetInfo,
+};
 use kaleidoscope_core::Length;
 
 use crate::theme::{self, SIDE_PANEL_WIDTH, SPACE_2, SPACE_3, SPACE_4};
@@ -70,6 +73,23 @@ pub fn logo(texture: &egui::TextureHandle, size: f32, color: egui::Color32) -> e
     egui::Image::new(texture)
         .max_size(egui::Vec2::splat(size))
         .tint(color)
+}
+
+/// Makes a clickable tile a button labelled `label`, outlined in accent-strong under the pointer or focus, with the pointing hand over it.
+pub fn tile_button(ui: &Ui, rect: Rect, response: Response, label: &str) -> Response {
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let visuals = ui.visuals();
+    let stroke = if response.hovered() || response.has_focus() {
+        Stroke::new(
+            visuals.widgets.noninteractive.bg_stroke.width,
+            visuals.selection.stroke.color,
+        )
+    } else {
+        visuals.widgets.noninteractive.bg_stroke
+    };
+    ui.painter()
+        .rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Width × height × depth, each showing its exact value on hover.

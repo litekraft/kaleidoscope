@@ -26,7 +26,7 @@ steps, run in order:
 
 example:
   cargo xtask shot --click 'New job' --type 'Smith kitchen' --key Enter \\
-    --click 'Add cabinet' --click 'Base cabinet' --shot job.png
+    --click 'Base cabinet' --click 'Wall cabinet' --shot job.png
 ";
 
 /// Frames to run after resting the pointer, so a tooltip has time to appear.
