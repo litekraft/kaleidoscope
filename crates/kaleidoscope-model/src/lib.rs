@@ -5,6 +5,7 @@
 mod cabinet;
 mod job;
 mod layout;
+mod parts;
 mod room;
 
 pub use cabinet::{
@@ -12,4 +13,5 @@ pub use cabinet::{
 };
 pub use job::{JOB, Job, Status};
 pub use layout::{Place, Run, layout};
+pub use parts::{Band, Notch, Part, Parts};
 pub use room::{KITCHEN, ROOM, Room};

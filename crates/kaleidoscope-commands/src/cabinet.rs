@@ -1,6 +1,6 @@
 //! Cabinets and the Library templates they start from.
 
-use kaleidoscope_doc::{DocError, EntityId, Op, Value};
+use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
 use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, Room, property};
 use serde::Deserialize;
@@ -39,6 +39,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         enabled: always,
         run: set,
         journal: true,
+    },
+    CommandSpec {
+        id: "cabinet.parts",
+        label: "Cabinet Parts",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": uuid}"#,
+        enabled: always,
+        run: parts,
+        journal: false,
     },
 ];
 
@@ -119,13 +129,7 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         id: "cabinet.set".into(),
         msg,
     };
-    let cabinet = s.document().get(p.id).ok_or(DocError::NotFound(p.id))?;
-    if cabinet.kind != CABINET {
-        return Err(bad(format!(
-            "{} is a {}, not a cabinet",
-            p.id, cabinet.kind
-        )));
-    }
+    let cabinet = cabinet_entity(s, "cabinet.set", p.id)?;
     let property =
         property(&p.key).ok_or_else(|| bad(format!("no cabinet property `{}`", p.key)))?;
     property.check(&p.value).map_err(bad)?;
@@ -143,4 +147,37 @@ fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         }],
     )?;
     Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartsParams {
+    id: EntityId,
+}
+
+fn parts(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: PartsParams = params("cabinet.parts", p)?;
+    let cabinet = Cabinet::read(cabinet_entity(s, "cabinet.parts", p.id)?).ok_or_else(|| {
+        CommandError::BadParams {
+            id: "cabinet.parts".into(),
+            msg: format!("cabinet {} has a value that cannot be read", p.id),
+        }
+    })?;
+    Ok(json!(cabinet.spec.parts()))
+}
+
+/// `Err` if `id` is missing or not a cabinet.
+fn cabinet_entity<'a>(
+    s: &'a Session,
+    command: &str,
+    id: EntityId,
+) -> Result<&'a Entity, CommandError> {
+    let entity = s.document().get(id).ok_or(DocError::NotFound(id))?;
+    if entity.kind != CABINET {
+        return Err(CommandError::BadParams {
+            id: command.into(),
+            msg: format!("{id} is a {}, not a cabinet", entity.kind),
+        });
+    }
+    Ok(entity)
 }

@@ -96,7 +96,7 @@ pub const PROPERTIES: &[Property] = &[
     },
     Property {
         key: TOP,
-        kind: PropertyKind::Choice(&["stretchers", "full top"]),
+        kind: PropertyKind::Choice(&[STRETCHERS, FULL_TOP]),
     },
     Property {
         key: SHELVES,
@@ -123,6 +123,10 @@ const TOE_SETBACK: &str = "toe.setback";
 const TOP: &str = "top";
 const SHELVES: &str = "shelves";
 const ELEVATION: &str = "elevation";
+
+/// The `top` values the parts know.
+pub(crate) const STRETCHERS: &str = "stretchers";
+pub(crate) const FULL_TOP: &str = "full top";
 
 /// A cabinet: the template it was copied from and its spec. In its job's document the spec's leaves are properties of an entity of kind [`CABINET`], keyed by their path in the spec (`size.width`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +214,7 @@ impl Cabinet {
     }
 
     /// `None` if a field of the cabinet entity is missing or unreadable.
-    fn read(entity: &Entity) -> Option<Cabinet> {
+    pub fn read(entity: &Entity) -> Option<Cabinet> {
         let prop = |key| entity.props.get(key);
         let text = |key| prop(key).and_then(Value::as_text).map(str::to_string);
         let length = |key| prop(key).and_then(Value::as_length);
