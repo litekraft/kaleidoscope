@@ -1,11 +1,13 @@
-//! Layer L2: jobs, rooms and cabinets.
+//! Layer L2: jobs, rooms, cabinets and their openings.
 //!
-//! A job's own fields live on its [`JOB`] entity. It comes with one [`ROOM`] named [`KITCHEN`], and every cabinet stands under it. [`Job`] holds all of them and turns into the job's document and back. A cabinet is a document entity of kind [`CABINET`]. It carries a full copy of its template's values plus `template_ref`, so it stands on its own (see `docs/decisions.md`). [`layout`] numbers the room's cabinets and places each one and its parts along the wall.
+//! A job's own fields live on its [`JOB`] entity. It comes with one [`ROOM`] named [`KITCHEN`], and every cabinet stands under it. [`Job`] holds all of them and turns into the job's document and back. A cabinet is a document entity of kind [`CABINET`]. It carries a full copy of its template's values plus `template_ref`, so it stands on its own (see `docs/decisions.md`). Its front is a stack of [`OPENING`] entities under it, ordered top to bottom by their [`Position`]. [`layout`] numbers the room's cabinets and places each one and its parts along the wall.
 
 mod cabinet;
 mod job;
 mod layout;
+mod opening;
 mod parts;
+mod position;
 mod room;
 
 pub use cabinet::{
@@ -13,5 +15,7 @@ pub use cabinet::{
 };
 pub use job::{JOB, Job, JobFields, ReadError, Status};
 pub use layout::{Bounds, Placed, Run, layout};
+pub use opening::{OPENING, Opening, OpeningSpec};
 pub use parts::{Band, Notch, Part, PartBox, PartName, Parts};
+pub use position::Position;
 pub use room::{KITCHEN, ROOM, Room};

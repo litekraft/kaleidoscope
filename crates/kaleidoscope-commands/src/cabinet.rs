@@ -108,14 +108,14 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let template = cabinet_templates()?
         .iter()
         .find(|t| t.id == p.template)
-        .ok_or_else(|| CommandError::BadParams {
-            id: "cabinet.create".into(),
-            msg: format!("no cabinet template {} in the Library", p.template),
+        .ok_or_else(|| {
+            CommandError::bad_params(
+                "cabinet.create",
+                format!("no cabinet template {} in the Library", p.template),
+            )
         })?;
-    let room = Room::find(s.document()).ok_or_else(|| CommandError::BadParams {
-        id: "cabinet.create".into(),
-        msg: NO_ROOM.into(),
-    })?;
+    let room = Room::find(s.document())
+        .ok_or_else(|| CommandError::bad_params("cabinet.create", NO_ROOM))?;
     let id = s.new_id();
     s.commit(
         format!("Create {}", template.name),
@@ -161,10 +161,7 @@ fn set_on(
     key: String,
     value: Value,
 ) -> Result<Json, CommandError> {
-    let bad = |msg: String| CommandError::BadParams {
-        id: command.into(),
-        msg,
-    };
+    let bad = |msg: String| CommandError::bad_params(command, msg);
     let property = property(&key).ok_or_else(|| bad(format!("no cabinet property `{key}`")))?;
     property.check(&value).map_err(bad)?;
     let mut ops = Vec::new();
@@ -212,10 +209,10 @@ pub(crate) fn read_cabinets(
 }
 
 fn unreadable(command: &str, id: EntityId) -> CommandError {
-    CommandError::BadParams {
-        id: command.into(),
-        msg: format!("cabinet {id} has a value that cannot be read"),
-    }
+    CommandError::bad_params(
+        command,
+        format!("cabinet {id} has a value that cannot be read"),
+    )
 }
 
 /// `Err` if `id` is missing or not a cabinet.
@@ -226,10 +223,10 @@ pub(crate) fn cabinet_entity<'a>(
 ) -> Result<&'a Entity, CommandError> {
     let entity = s.document().get(id).ok_or(DocError::NotFound(id))?;
     if entity.kind != CABINET {
-        return Err(CommandError::BadParams {
-            id: command.into(),
-            msg: format!("{id} is a {}, not a cabinet", entity.kind),
-        });
+        return Err(CommandError::bad_params(
+            command,
+            format!("{id} is a {}, not a cabinet", entity.kind),
+        ));
     }
     Ok(entity)
 }

@@ -8,15 +8,13 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+kaleidoscope-core = { workspace = true }
 kaleidoscope-doc = { workspace = true }
 kaleidoscope-library = { workspace = true }
 kaleidoscope-model = { workspace = true }
 kaleidoscope-report = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-
-[dev-dependencies]
-kaleidoscope-core = { workspace = true }
 
 [lints]
 workspace = true

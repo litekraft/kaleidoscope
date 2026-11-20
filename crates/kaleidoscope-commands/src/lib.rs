@@ -7,6 +7,7 @@ mod edit;
 mod entity;
 mod job;
 mod meta;
+mod opening;
 mod registry;
 mod report;
 
@@ -41,6 +42,16 @@ impl fmt::Display for CommandError {
             }
             CommandError::Doc(e) => write!(f, "{e}"),
             CommandError::Library(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl CommandError {
+    /// Refuses `command`'s parameters, saying why.
+    pub(crate) fn bad_params(command: &str, msg: impl Into<String>) -> Self {
+        CommandError::BadParams {
+            id: command.into(),
+            msg: msg.into(),
         }
     }
 }

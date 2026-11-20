@@ -3,13 +3,13 @@ use std::fmt;
 
 use kaleidoscope_doc::{DocError, Document, Entity, EntityId, Op, Value};
 
-use crate::{Cabinet, Room};
+use crate::{Cabinet, Opening, Room};
 
 pub const JOB: &str = "job";
 const NAME: &str = "name";
 const STATUS: &str = "status";
 
-/// Everything a job's document holds: its fields, its room and its cabinets (see `docs/decisions.md`, a job is one document).
+/// Everything a job's document holds: its fields, its room, its cabinets and their openings (see `docs/decisions.md`, a job is one document).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     /// The job entity's ID, which is also the job's ID in the store.
@@ -17,10 +17,11 @@ pub struct Job {
     pub fields: JobFields,
     pub room: Room,
     pub cabinets: BTreeMap<EntityId, Cabinet>,
+    pub openings: BTreeMap<EntityId, Opening>,
 }
 
 impl Job {
-    /// A document holding the job's entity, its room under it and its cabinets in the room.
+    /// A document holding the job's entity, its room under it, its cabinets in the room and each opening under its cabinet.
     pub fn document(&self) -> Result<Document, DocError> {
         let mut doc = Document::new();
         doc.apply(&Op::Insert {
@@ -37,6 +38,12 @@ impl Job {
                 entity: cabinet.entity(self.room.id),
             })?;
         }
+        for (&id, opening) in &self.openings {
+            doc.apply(&Op::Insert {
+                id,
+                entity: opening.entity(),
+            })?;
+        }
         Ok(doc)
     }
 
@@ -48,6 +55,7 @@ impl Job {
             fields,
             room: Room::find(doc).ok_or(ReadError::Room)?,
             cabinets: Cabinet::all(doc).map_err(ReadError::Cabinet)?,
+            openings: Opening::all(doc).map_err(ReadError::Opening)?,
         })
     }
 }
@@ -58,6 +66,7 @@ pub enum ReadError {
     Fields,
     Room,
     Cabinet(EntityId),
+    Opening(EntityId),
 }
 
 impl fmt::Display for ReadError {
@@ -66,6 +75,7 @@ impl fmt::Display for ReadError {
             ReadError::Fields => write!(f, "the job's name and status cannot be read"),
             ReadError::Room => write!(f, "the job's room cannot be read"),
             ReadError::Cabinet(id) => write!(f, "cabinet {id} cannot be read"),
+            ReadError::Opening(id) => write!(f, "opening {id} cannot be read"),
         }
     }
 }

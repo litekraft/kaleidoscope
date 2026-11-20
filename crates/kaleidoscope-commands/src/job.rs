@@ -34,10 +34,7 @@ struct SetParams {
 
 fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let p: SetParams = params("job.set", p)?;
-    let bad = |msg: String| CommandError::BadParams {
-        id: "job.set".into(),
-        msg,
-    };
+    let bad = |msg: String| CommandError::bad_params("job.set", msg);
     let (id, fields) = JobFields::find(s.document()).ok_or_else(|| bad("no job is open".into()))?;
     let mut edited = fields.clone();
     if let Some(name) = p.name {

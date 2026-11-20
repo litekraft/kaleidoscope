@@ -45,10 +45,8 @@ fn list(s: &mut Session, _: &Json) -> Result<Json, CommandError> {
 }
 
 fn inspect(s: &mut Session, _: &Json) -> Result<Json, CommandError> {
-    let entities = serde_json::to_value(s.document()).map_err(|e| CommandError::BadParams {
-        id: "document.inspect".into(),
-        msg: e.to_string(),
-    })?;
+    let entities = serde_json::to_value(s.document())
+        .map_err(|e| CommandError::bad_params("document.inspect", e.to_string()))?;
     Ok(json!({
         "revision": s.revision(),
         "undo": s.undo_label(),
