@@ -255,7 +255,7 @@ impl Camera {
 }
 
 /// The room's middle and the distance that fits it in a viewport.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Framing {
     /// The middle of the room.
     target: Vec3,
@@ -333,6 +333,7 @@ pub struct View3d {
     error: Option<String>,
     camera: Camera,
     framing: Option<Framing>,
+    transition: Option<(Framing, Framing, f32)>,
     manual_camera: bool,
 }
 
@@ -350,43 +351,70 @@ impl View3d {
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
+            let reset_rect = Rect::from_min_size(
+                pos2(rect.right() - 110.0, rect.top() - 36.0),
+                Vec2::new(102.0, 28.0),
+            );
+            ui.put(reset_rect, Button::new("Reset view"));
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
             let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let requested = Framing::new(&corners, rect.aspect_ratio());
-            let interacted = response.dragged()
-                || response.drag_delta() != Vec2::ZERO
-                || response.hovered()
-                    && ui.input(|i| i.zoom_delta() != 1.0 || i.smooth_scroll_delta != Vec2::ZERO);
-            if interacted {
-                self.manual_camera = true;
-            }
             if self.framing.is_none() {
                 self.framing = Some(requested);
             }
-            if !self.manual_camera {
-                let current = self.framing.get_or_insert(requested);
-                let amount = (ui.input(|i| i.unstable_dt).max(0.0) / 0.33).min(1.0);
-                current.target = current.target.lerp(requested.target, amount);
-                current.distance += (requested.distance - current.distance) * amount;
-                current.radius += (requested.radius - current.radius) * amount;
-            }
+            let before = self.camera;
             let framing = self.framing.as_ref().copied().unwrap_or(requested);
             self.camera.input(ui, &response, &framing, rect);
-            let reset_rect = Rect::from_min_size(
-                pos2(rect.right() - 110.0, rect.bottom() - 36.0),
-                Vec2::new(102.0, 28.0),
-            );
-            if ui.put(reset_rect, Button::new("Reset view")).clicked() {
+            if self.camera != before {
+                self.manual_camera = true;
+                self.transition = None;
+            }
+            if !self.manual_camera {
+                let displayed = self.framing.unwrap_or(requested);
+                let needs_transition = self
+                    .transition
+                    .as_ref()
+                    .is_none_or(|(_, target, _)| *target != requested);
+                if displayed != requested && needs_transition {
+                    self.transition = Some((displayed, requested, 0.0));
+                }
+                if let Some((from, to, elapsed)) = self.transition.as_mut() {
+                    *elapsed = (*elapsed + 1.0 / 60.0).min(1.0);
+                    let eased = *elapsed * *elapsed * (3.0 - 2.0 * *elapsed);
+                    self.framing = Some(Framing {
+                        target: from.target.lerp(to.target, eased),
+                        distance: from.distance + (to.distance - from.distance) * eased,
+                        radius: from.radius + (to.radius - from.radius) * eased,
+                        aspect: to.aspect,
+                    });
+                    if *elapsed >= 1.0 {
+                        self.framing = Some(*to);
+                        self.transition = None;
+                    } else {
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            let framing = self.framing.unwrap_or(requested);
+            let reset_clicked = ui.input(|i| {
+                i.pointer.any_released()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| reset_rect.contains(p))
+            });
+            if reset_clicked {
                 self.camera = Camera::default();
                 self.manual_camera = false;
+                self.transition = None;
                 self.framing = Some(requested);
             }
-            if ui.input(|i| i.key_pressed(Key::Home)) {
+            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Home)) {
                 self.camera = Camera::default();
                 self.manual_camera = false;
+                self.transition = None;
                 self.framing = Some(requested);
             }
             let scene = Scene {
