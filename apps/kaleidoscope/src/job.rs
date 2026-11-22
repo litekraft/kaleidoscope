@@ -125,10 +125,15 @@ impl OpenJob {
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
+        let current_placed = layout(&job.cabinets, &job.openings);
         let work_area = ui.max_rect();
+        let mut ribbon_height = 0.0;
         egui::Panel::bottom("panels_ribbon")
             .frame(Frame::new())
-            .show(ui, |ui| self.panels(ui, &placed, work_area));
+            .show(ui, |ui| {
+                ribbon_height = ui.min_rect().height();
+                self.panels(ui, &current_placed, work_area, ribbon_height);
+            });
         shell::canvas(ui, |ui| {
             self.view.ui(ui, render_state, &job.cabinets, &job.openings);
             if job.cabinets.is_empty() {
@@ -138,7 +143,7 @@ impl OpenJob {
         open
     }
 
-    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], work_area: Rect) {
+    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], work_area: Rect, ribbon_height: f32) {
         let parts: Vec<_> = placed
             .iter()
             .map(|cabinet| (cabinet.number, cabinet.cabinet.spec.parts()))
@@ -158,20 +163,21 @@ impl OpenJob {
             self.panels_open = !self.panels_open;
         }
         if self.panels_open {
-            let width = 720.0_f32.min(work_area.width());
-            let height = 400.0_f32.min(work_area.height() - 40.0);
+            let width = 720.0_f32.min(work_area.width()).max(0.0);
+            let canvas_height = (work_area.height() - ribbon_height).max(0.0);
+            let height = 400.0_f32.min(canvas_height).max(0.0);
             Area::new(egui::Id::NULL.with("panels_overlay"))
                 .order(Order::Foreground)
                 .fixed_pos(pos2(
                     work_area.right() - width,
-                    work_area.bottom() - height - ui.min_rect().height(),
+                    work_area.bottom() - ribbon_height - height,
                 ))
                 .show(ui.ctx(), |ui| {
                     Frame::popup(ui.style()).show(ui, |ui| {
                         ui.set_min_size(vec2(width, height));
                         ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
                         ScrollArea::vertical()
-                            .max_height(height - 50.0)
+                            .max_height((height - 50.0).max(0.0))
                             .show(ui, |ui| {
                                 egui::Grid::new("panels_table")
                                     .striped(true)
