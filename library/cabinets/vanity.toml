@@ -11,3 +11,7 @@ toe_setback = 76_200_000 # 3"
 top = "stretchers"
 shelves = 0
 elevation = 0
+
+[[openings]]
+kind = "doors"
+doors = 2

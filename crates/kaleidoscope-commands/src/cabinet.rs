@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
-use kaleidoscope_model::{CABINET, Cabinet, PROPERTIES, PropertyKind, Room, property};
+use kaleidoscope_model::{
+    CABINET, Cabinet, Opening, OpeningSpec, PROPERTIES, Position, PropertyKind, Room, property,
+};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -67,7 +69,18 @@ pub const COMMANDS: &[CommandSpec] = &[
 fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
     let templates: Vec<Json> = cabinet_templates()?
         .iter()
-        .map(|t| json!({ "id": t.id, "name": t.name, "props": Cabinet::from_template(t).props() }))
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "name": t.name,
+                "props": Cabinet::from_template(t).props(),
+                "openings": t.openings.iter().map(|opening| json!({
+                    "kind": opening.kind,
+                    "doors": opening.doors,
+                    "height": opening.height,
+                })).collect::<Vec<_>>(),
+            })
+        })
         .collect();
     let properties: serde_json::Map<String, Json> = PROPERTIES
         .iter()
@@ -117,13 +130,36 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let room = Room::find(s.document())
         .ok_or_else(|| CommandError::bad_params("cabinet.create", NO_ROOM))?;
     let id = s.new_id();
-    s.commit(
-        format!("Create {}", template.name),
-        vec![Op::Insert {
-            id,
-            entity: Cabinet::from_template(template).entity(room.id),
-        }],
-    )?;
+    let mut ops = vec![Op::Insert {
+        id,
+        entity: Cabinet::from_template(template).entity(room.id),
+    }];
+    let mut position = Position::first();
+    for opening in &template.openings {
+        let opening_id = s.new_id();
+        let spec = OpeningSpec {
+            kind: opening.kind.clone(),
+            doors: opening.doors,
+            height: opening.height,
+        };
+        spec.check().map_err(|message| {
+            CommandError::bad_params(
+                "cabinet.create",
+                format!("invalid template opening: {message}"),
+            )
+        })?;
+        ops.push(Op::Insert {
+            id: opening_id,
+            entity: Opening {
+                cabinet: id,
+                position: position.clone(),
+                spec,
+            }
+            .entity(),
+        });
+        position = position.after();
+    }
+    s.commit(format!("Create {}", template.name), ops)?;
     Ok(json!({ "id": id }))
 }
 

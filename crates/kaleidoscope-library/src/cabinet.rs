@@ -31,4 +31,15 @@ pub struct CabinetTemplate {
     pub top: String,
     pub shelves: u8,
     pub elevation: Length,
+    #[serde(default)]
+    pub openings: Vec<OpeningTemplate>,
+}
+
+/// An opening copied into a cabinet when it is created from a template.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpeningTemplate {
+    pub kind: String,
+    pub doors: u8,
+    pub height: Option<Length>,
 }

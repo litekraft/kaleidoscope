@@ -857,6 +857,12 @@ fn opening_spec(kind: &str, doors: u8, height: Option<f64>) -> OpeningSpec {
 
 /// Adds an opening to the bottom of `cab` and returns its ID. A `None` height takes an equal share.
 fn add_opening(s: &mut Session, cab: EntityId, spec: &OpeningSpec) -> EntityId {
+    // These tests build custom stacks; remove the shipped base-template default first.
+    let defaults = stack(s, cab);
+    if defaults.len() == 1 && defaults[0].1 == opening_spec("doors", 1, None) {
+        s.execute("entity.delete", json!({"id": defaults[0].0}))
+            .unwrap();
+    }
     let mut p = json!({"cabinet": cab, "kind": spec.kind, "doors": spec.doors});
     if let Some(height) = spec.height {
         p["height"] = json!(height);
