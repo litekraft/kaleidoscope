@@ -1,9 +1,11 @@
 # Contributing
 
-Contributions are welcome. Read `AGENTS.md` for the working rules, and run `cargo xtask ci` before opening a pull request.
+Read [AGENTS.md](AGENTS.md) for the working rules.
+
+Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/litekraft/kaleidoscope/security/advisories), not in public issues.
 
 After cloning, run `git config core.hooksPath .githooks` once. The pre-commit hook gives new Library entries their `id`.
 
 `cargo xtask ci` checks the database schema with the Diesel CLI. Install it once with `cargo install diesel_cli --locked --no-default-features --features sqlite-bundled`. A schema change is a new folder under `apps/kaleidoscope/migrations/` (`diesel migration generate <name>` in `apps/kaleidoscope`). Running `diesel migration run --database-url <scratch.db>` there regenerates `src/store/schema.rs`.
 
-A pull request that changes what the app shows includes a screenshot. `cargo xtask shot` renders the app with no window: it clicks and types by label, in order, against a job database that lives only as long as the run, and writes each `--shot` as a PNG at 2×. `cargo xtask shot --help` lists every step, with an example. On Linux without a GPU it uses Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu).
+For visual changes, render a screenshot under `target/` with `cargo xtask shot` and upload it with `gh pr create --attach` or `gh pr edit --attach`. Don't commit PR screenshots. The renderer clicks and types by label against a temporary job database. `cargo xtask shot --help` lists every step, with an example. On Linux without a GPU it uses Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu).

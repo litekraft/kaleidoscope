@@ -18,4 +18,4 @@ GitHub Issues on litekraft/kaleidoscope, via the `gh` CLI. See `docs/agents/issu
 Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
-Single-context: `GLOSSARY.md` at the root, decisions in `docs/decisions.md`. See `docs/agents/domain.md`.
+See [domain docs](docs/agents/domain.md) for the glossary and decision log.

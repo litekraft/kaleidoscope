@@ -2,11 +2,11 @@
 
 **Open-source design and CNC manufacturing software for cabinet and furniture makers, from room layout to G-code.**
 
-Kaleidoscope is a shop partner for cabinet and furniture makers of every size, from a one-person garage shop to a production floor. Design a kitchen, vanity, closet, built-in or storage box, then go straight to cut lists, nested sheets and machine-ready toolpaths. It runs natively on macOS, Windows and Linux, is written in Rust, and is free to use, study and improve.
+Kaleidoscope is a native Rust app for cabinet and furniture makers, free to use, study and improve. The goal is to take a job from cabinet layout through cut lists, sheet nesting and CNC toolpaths.
 
-> **Status: pre-alpha.** Start a job, add cabinets from Library templates and see the kitchen in 3D, built from its real panels. Editing cabinets and the panels and hardware list are next on the [road to the MVP](https://github.com/litekraft/kaleidoscope/issues/16). Machines and G-code come after it, and generated G-code must not be run on a real machine.
+> **Status: pre-alpha.** Start a job, add cabinets from Library templates, edit their names and dimensions, and see the layout and default doors in 3D. The bottom ribbon opens a job-wide panel list. Fronts are visible in 3D but aren’t counted in the panel list yet. See the [road to the MVP](https://github.com/litekraft/kaleidoscope/issues/16) for what’s next. Nesting, machine output and G-code aren’t available yet.
 
-![The Smith kitchen job: its name, status, template tiles and cabinet list beside a 3D view of five base cabinets under four wall cabinets between two tall cabinets, drawn as birch panels on a floor against a wall](docs/images/kitchen.webp)
+![Kaleidoscope in light mode showing a one-wall kitchen: a tall pantry beside three base cabinets with three matching wall cabinets above](docs/images/kitchen.webp)
 
 ## What we are building
 
@@ -20,7 +20,7 @@ See the [roadmap](ROADMAP.md) for the path from a single cabinet to a full shop 
 
 ## Install
 
-Download the installer for your OS from [Releases](https://github.com/litekraft/kaleidoscope/releases): `.dmg` for macOS (Apple Silicon), setup `.exe` for Windows, `.AppImage` or `.deb` for Linux. Builds are not code-signed yet, so macOS asks you to right-click → Open the first time and Windows SmartScreen asks you to choose "Run anyway". The first release is still to come, so until then run it from source as below.
+There are no published installers yet. Run from source using the steps below.
 
 ## Dev getting started
 
@@ -50,10 +50,10 @@ xtask/                  workspace tooling (cargo xtask ci)
 
 ## Contributing
 
-Contributions are welcome, whether you write code or specs, or simply know how a cabinet shop really works. Start with [`AGENTS.md`](AGENTS.md).
+Contributions are welcome, whether you write code or specs, or simply know how a cabinet shop really works. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and security reporting.
 
 Shop owners and CNC operators: issues that describe your workflow, your machines and your pain points are among the most valuable contributions we can get.
 
 ## License
 
-[Apache-2.0](LICENSE). See [`NOTICE`](NOTICE) for the safety notice.
+[Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the project copyright and [ATTRIBUTION.md](ATTRIBUTION.md) for bundled third-party assets.
