@@ -80,6 +80,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     for run in Run::ALL {
         let mut group: Option<(f32, f32, f32, f32)> = None;
         let mut first = true;
+        let mut left_fade = false;
         for cabinet in placed.iter().filter(|c| c.run == run) {
             let min = Vec3::from(cabinet.bounds.min.map(inches));
             let max = min + Vec3::from(cabinet.bounds.size.map(inches));
@@ -89,7 +90,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
             };
             let contiguous = (min.x - right).abs() < 0.001
                 && (run == Run::Base || (min.y - elevation).abs() < 0.001);
-            if contiguous && (max.z - depth).abs() < 0.001 {
+            if contiguous && (run == Run::Wall || (max.z - depth).abs() < 0.001) {
                 group = Some((left, max.x, depth, elevation));
             } else {
                 add_shadow(
@@ -98,8 +99,15 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
                     (depth, elevation),
                     run,
                     colour,
-                    [first, false],
+                    (
+                        [first, false],
+                        [
+                            first,
+                            contiguous && (run == Run::Wall || (max.z - depth).abs() < 0.001),
+                        ],
+                    ),
                 );
+                left_fade = contiguous;
                 first = false;
                 group = Some((min.x, max.x, max.z, min.y));
             }
@@ -111,7 +119,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
                 (depth, elevation),
                 run,
                 colour,
-                [first, true],
+                ([first, true], [left_fade, true]),
             );
         }
     }
@@ -124,11 +132,12 @@ fn add_shadow(
     vertical: (f32, f32),
     run: Run,
     colour: [f32; 4],
-    edge_padding: [bool; 2],
+    edge_flags: ([bool; 2], [bool; 2]),
 ) {
     const REACH: f32 = 8.0;
     let (left, right) = horizontal;
     let (depth, elevation) = vertical;
+    let (edge_padding, fade_sides) = edge_flags;
     let left_margin = if edge_padding[0] { 4.0 } else { 0.0 };
     let right_margin = if edge_padding[1] { 4.0 } else { 0.0 };
     let (min, size) = match run {
@@ -153,7 +162,12 @@ fn add_shadow(
         min,
         size,
         face: colour,
-        edge: colour,
+        edge: [
+            if fade_sides[0] { 1.0 } else { 0.0 },
+            if fade_sides[1] { 1.0 } else { 0.0 },
+            0.0,
+            0.0,
+        ],
     });
 }
 
@@ -1049,8 +1063,10 @@ mod tests {
         assert_eq!(shadows.len(), 2);
         assert_eq!(shadows[0].min, [-4.0, 0.01, 0.0]);
         assert_eq!(shadows[0].size, [28.0, 0.0, 20.0]);
+        assert_eq!(shadows[0].edge, [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(shadows[1].min, [24.0, 0.01, 0.0]);
         assert_eq!(shadows[1].size, [28.0, 0.0, 32.0]);
+        assert_eq!(shadows[1].edge, [1.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
