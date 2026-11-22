@@ -50,10 +50,10 @@ xtask/                  workspace tooling (cargo xtask ci)
 
 ## Contributing
 
-Contributions are welcome, whether you write code or specs, or simply know how a cabinet shop really works. Start with [`AGENTS.md`](AGENTS.md).
+Contributions are welcome, whether you write code or specs, or simply know how a cabinet shop really works. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and security reporting.
 
 Shop owners and CNC operators: issues that describe your workflow, your machines and your pain points are among the most valuable contributions we can get.
 
 ## License
 
-[Apache-2.0](LICENSE). See [`NOTICE`](NOTICE) for the safety notice.
+[Apache-2.0](LICENSE). See [NOTICE](NOTICE) for the project copyright and [ATTRIBUTION.md](ATTRIBUTION.md) for bundled third-party assets.
