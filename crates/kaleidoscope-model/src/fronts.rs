@@ -39,10 +39,8 @@ impl Spec {
             .iter()
             .filter(|opening| opening.spec.height.is_none())
             .count();
-        let mut shares = (h - self.toe.height - REVEAL - REVEAL - gaps - fixed)
-            .split(shared)
-            .collect::<Vec<_>>()
-            .into_iter();
+        let shared_space = (h - self.toe.height - REVEAL - REVEAL - gaps - fixed).max(zero);
+        let mut shares = shared_space.split(shared).collect::<Vec<_>>().into_iter();
         let mut top = h - REVEAL;
         let mut fronts = Vec::new();
         for opening in stack {
@@ -196,6 +194,29 @@ mod tests {
             [front(
                 [12.0 + 1.0 / 16.0, 58.0 + 1.0 / 16.0, 24.0],
                 [36.0 - 1.0 / 16.0, 88.5 - 1.0 / 16.0, 24.75]
+            )]
+        );
+    }
+
+    #[test]
+    fn a_share_above_fixed_heights_that_overrun_keeps_the_stack_inside_the_cabinet() {
+        let short = Spec {
+            size: Size {
+                width: inches(24.0),
+                height: inches(10.0),
+                depth: inches(24.0),
+            },
+            ..base()
+        };
+        let stack: Vec<Opening> = std::iter::once(opening("doors", 1, None))
+            .chain((0..5).map(|_| opening("drawer", 1, Some(5.0))))
+            .collect();
+        // The share takes 0" of the overrun, so the first fixed front starts one gap below the top.
+        assert_eq!(
+            fronts(&short, [Length::ZERO; 3], &stack),
+            [front(
+                [1.0 / 16.0, 4.0 + 1.0 / 16.0 + 3.0 / 4.0, 24.0],
+                [24.0 - 1.0 / 16.0, 10.0 - 1.0 / 16.0 - 1.0 / 8.0, 24.75]
             )]
         );
     }
