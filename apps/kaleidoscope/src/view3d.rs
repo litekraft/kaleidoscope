@@ -14,7 +14,7 @@ use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Cabinet, Opening, layout};
+use kaleidoscope_model::{Cabinet, Opening, Placed, Run, layout};
 
 use crate::theme::SPACE_4;
 
@@ -33,6 +33,8 @@ struct Scene {
     view_proj: Mat4,
     /// The floor and the wall, drawn with no edges.
     room: [Instance; 2],
+    /// Soft shadows cast by each contiguous cabinet group.
+    shadows: Vec<Instance>,
     /// Every part of every cabinet.
     parts: Vec<Instance>,
 }
@@ -42,20 +44,21 @@ fn furnish(
     cabinets: &BTreeMap<EntityId, Cabinet>,
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
-) -> ([Instance; 2], Vec<Instance>) {
+) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
+    let placed = layout(cabinets, openings);
     let mut parts = Vec::new();
-    for cabinet in layout(cabinets, openings) {
-        let carcass = cabinet.part_boxes.into_iter().map(|b| Instance {
+    for cabinet in &placed {
+        let carcass = cabinet.part_boxes.iter().map(|b| Instance {
             min: b.min.map(inches),
             size: b.size.map(inches),
             face: BIRCH,
             edge: shade(BIRCH),
         });
-        let fronts = cabinet.front_boxes.into_iter().map(|b| Instance {
+        let fronts = cabinet.front_boxes.iter().map(|b| Instance {
             min: b.min.map(inches),
             size: b.size.map(inches),
             face: front,
@@ -63,7 +66,68 @@ fn furnish(
         });
         parts.extend(carcass.chain(fronts));
     }
-    (room(&parts, theme), parts)
+    let shadows = shadows(&placed, theme);
+    (room(&parts, theme), shadows, parts)
+}
+
+/// One feathered patch beneath each contiguous, level run of cabinets.
+fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
+    let colour = match theme {
+        Theme::Light => [0.22, 0.19, 0.16, 0.28],
+        Theme::Dark => [0.03, 0.03, 0.03, 0.42],
+    };
+    let mut result = Vec::new();
+    for run in Run::ALL {
+        let mut group: Option<(f32, f32, f32, f32)> = None;
+        for cabinet in placed.iter().filter(|c| c.run == run) {
+            let min = Vec3::from(cabinet.bounds.min.map(inches));
+            let max = min + Vec3::from(cabinet.bounds.size.map(inches));
+            let Some((left, right, depth, elevation)) = group else {
+                group = Some((min.x, max.x, max.z, min.y));
+                continue;
+            };
+            if (min.x - right).abs() < 0.001
+                && (run == Run::Base || (min.y - elevation).abs() < 0.001)
+            {
+                group = Some((left, max.x, depth.max(max.z), elevation));
+            } else {
+                add_shadow(&mut result, left, right, depth, elevation, run, colour);
+                group = Some((min.x, max.x, max.z, min.y));
+            }
+        }
+        if let Some((left, right, depth, elevation)) = group {
+            add_shadow(&mut result, left, right, depth, elevation, run, colour);
+        }
+    }
+    result
+}
+
+fn add_shadow(
+    result: &mut Vec<Instance>,
+    left: f32,
+    right: f32,
+    depth: f32,
+    elevation: f32,
+    run: Run,
+    colour: [f32; 4],
+) {
+    const REACH: f32 = 8.0;
+    let (min, size) = match run {
+        Run::Base => (
+            [left - 4.0, 0.01, 0.0],
+            [right - left + 8.0, 0.0, depth + REACH],
+        ),
+        Run::Wall => (
+            [left - 4.0, (elevation - REACH).max(0.0), 0.01],
+            [right - left + 8.0, REACH.min(elevation), 0.0],
+        ),
+    };
+    result.push(Instance {
+        min,
+        size,
+        face: colour,
+        edge: colour,
+    });
 }
 
 /// The floor and wall reach this far past the cabinets at each end, and the floor this far in front of them.
@@ -350,13 +414,14 @@ impl View3d {
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
-            let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
+            let (room, shadows, parts) = furnish(cabinets, openings, ui.ctx().theme());
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let framing = Framing::new(&corners, rect.aspect_ratio());
             self.camera.input(ui, &response, &framing, rect);
             let scene = Scene {
                 view_proj: framing.view_proj(&self.camera),
                 room,
+                shadows,
                 parts,
             };
             if self.error.is_none() {
@@ -684,7 +749,11 @@ impl Gpu {
                     module: &module,
                     entry_point: Some(entry.1),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(COLOUR.into())],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOUR,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -773,14 +842,18 @@ impl Gpu {
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let room: &[u8] = bytemuck::cast_slice(&scene.room);
+        let shadows: &[u8] = bytemuck::cast_slice(&scene.shadows);
         let parts: &[u8] = bytemuck::cast_slice(&scene.parts);
-        let needed = (room.len() + parts.len()) as u64;
+        let needed = (room.len() + shadows.len() + parts.len()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(device, needed.next_power_of_two());
         }
         queue.write_buffer(&self.instances, 0, room);
+        if !shadows.is_empty() {
+            queue.write_buffer(&self.instances, room.len() as u64, shadows);
+        }
         if !parts.is_empty() {
-            queue.write_buffer(&self.instances, room.len() as u64, parts);
+            queue.write_buffer(&self.instances, (room.len() + shadows.len()) as u64, parts);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("view3d"),
@@ -809,7 +882,8 @@ impl Gpu {
                 ..Default::default()
             });
             // The room comes first in the buffer, and only the parts after it have edges.
-            let first_part = scene.room.len() as u32;
+            let first_shadow = scene.room.len() as u32;
+            let first_part = first_shadow + scene.shadows.len() as u32;
             let count = first_part + scene.parts.len() as u32;
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
@@ -899,12 +973,13 @@ mod tests {
         theme: Theme,
         camera: &Camera,
     ) -> Scene {
-        let (room, parts) = furnish(cabinets, openings, theme);
+        let (room, shadows, parts) = furnish(cabinets, openings, theme);
         let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
         let framing = Framing::new(&corners, aspect);
         Scene {
             view_proj: framing.view_proj(camera),
             room,
+            shadows,
             parts,
         }
     }
@@ -917,6 +992,22 @@ mod tests {
             Theme::Light,
             &Camera::default(),
         )
+    }
+
+    #[test]
+    fn shadows_follow_contiguous_groups_and_resize_with_cabinets() {
+        let mut cabinets = kitchen([base(), wall(), base()]);
+        let before = scene(&cabinets);
+        assert_eq!(before.shadows.len(), 2);
+        assert_eq!(before.shadows[0].min, [-4.0, 0.01, 0.0]);
+        assert_eq!(before.shadows[0].size, [56.0, 0.0, 32.0]);
+        assert_eq!(before.shadows[1].min, [-4.0, 46.0, 0.01]);
+        cabinets.values_mut().next().unwrap().spec.size.width =
+            Length::from_inches_f64(30.0).unwrap();
+        let after = scene(&cabinets);
+        assert_eq!(after.shadows.len(), 2);
+        assert_eq!(after.shadows[0].size, [62.0, 0.0, 32.0]);
+        assert_eq!(after.shadows[1].min, before.shadows[1].min);
     }
 
     #[test]
