@@ -364,6 +364,8 @@ impl View3d {
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
+            let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
+            let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset_clicked = rect.width() >= 118.0 && rect.height() >= 44.0 && {
                 let reset_rect = Rect::from_min_size(
                     pos2(rect.right() - 110.0, rect.top() + 8.0),
@@ -371,8 +373,6 @@ impl View3d {
                 );
                 ui.place(reset_rect, Button::new("Reset view")).clicked()
             };
-            let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
-            let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let requested = Framing::new(&corners, rect.aspect_ratio());
             if self.framing.is_none() {
                 self.framing = Some(requested);
