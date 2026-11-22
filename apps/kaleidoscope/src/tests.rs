@@ -184,29 +184,35 @@ fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
 }
 
 #[test]
-fn a_selected_cabinet_shows_its_values_with_an_editable_name() {
+fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base cabinet");
     select(&mut app, "1 Base cabinet");
 
+    for (label, value) in [("Type", "base"), ("Top", "stretchers"), ("Shelves", "1")] {
+        assert!(shows(&app, label), "the cabinet shows {label}");
+        assert!(shows(&app, value), "{label} reads {value}");
+    }
     for (label, value) in [
         ("Name", "Base cabinet"),
-        ("Type", "base"),
         ("Width", "24\""),
         ("Height", "34 1/2\""),
         ("Depth", "24\""),
         ("Toe height", "4\""),
         ("Toe setback", "3\""),
-        ("Top", "stretchers"),
-        ("Shelves", "1"),
         ("Off floor", "0\""),
     ] {
         assert!(shows(&app, label), "the cabinet shows {label}");
-        assert!(shows(&app, value), "{label} reads {value}");
+        assert_eq!(
+            app.get_by_role_and_label(Role::TextInput, label)
+                .value()
+                .as_deref(),
+            Some(value),
+            "{label} reads {value}"
+        );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
-    assert_eq!(app.query_all_by_label("Name").count(), 2);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 7);
 }
 
 #[test]
@@ -215,20 +221,139 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
     new_job(&mut app);
     click(&mut app, "Base cabinet");
     select(&mut app, "1 Base cabinet");
-    app.query_all_by_role(Role::TextInput)
-        .next()
-        .unwrap()
-        .click();
+    app.get_by_role_and_label(Role::TextInput, "Name").click();
     press(&mut app, Modifiers::COMMAND, Key::A);
-    app.query_all_by_role(Role::TextInput)
-        .next()
-        .unwrap()
+    app.get_by_role_and_label(Role::TextInput, "Name")
         .type_text("Sink base");
     app.run();
     press(&mut app, Modifiers::NONE, Key::Enter);
-    assert!(shows(&app, "Sink base"));
+    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Sink base"]);
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert!(shows(&app, "Base cabinet"));
+    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base cabinet"]);
+}
+
+/// A length field, ready to be typed into: focused, then its text selected.
+fn length_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
+    app.get_by_role_and_label(Role::TextInput, label).click();
+    app.run();
+    press(app, Modifiers::COMMAND, Key::A);
+}
+
+/// Types `text` into a length field and commits it with Enter.
+fn set_length(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
+    length_field(app, label);
+    app.get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+    press(app, Modifiers::NONE, Key::Enter);
+}
+
+/// Types `text` into a length field and leaves it as it is, with no Enter.
+fn type_length(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
+    length_field(app, label);
+    app.get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+}
+
+fn length_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
+    app.get_by_role_and_label(Role::TextInput, label)
+        .value()
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    set_length(&mut app, "Width", "36\"/2");
+    assert_eq!(length_value(&app, "Width"), "18\"");
+
+    // The cabinet list reads the same size, so the 3D view and the panels list, which are built from it, follow the edit.
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "18\""), "the list shows the new width");
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        tree(&app),
+        ["Kitchen", "  Base run", "    1 Base cabinet",],
+        "one undo reverts an expression, which was one undo step"
+    );
+    select(&mut app, "1 Base cabinet");
+    assert_eq!(length_value(&app, "Width"), "24\"");
+
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    select(&mut app, "1 Base cabinet");
+    assert_eq!(length_value(&app, "Width"), "18\"");
+}
+
+#[test]
+fn a_leading_operator_adds_to_the_stored_value() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    set_length(&mut app, "Width", "+1/16\"");
+    assert_eq!(length_value(&app, "Width"), "24 1/16\"");
+}
+
+#[test]
+fn invalid_text_stays_red_with_a_hint_and_commits_nothing() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    set_length(&mut app, "Width", "abc");
+    assert!(
+        shows(&app, "Unknown unit `abc`"),
+        "the field shows its hint"
+    );
+    assert_eq!(length_value(&app, "Width"), "abc", "the invalid text stays");
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        tree(&app),
+        ["Kitchen"],
+        "the invalid entry made no undo step, so undo removes the cabinet"
+    );
+}
+
+#[test]
+fn zero_is_refused_where_a_length_must_be_positive() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    set_length(&mut app, "Width", "0");
+    assert!(shows(&app, "`size.width` must be greater than zero"));
+    select(&mut app, "Kitchen");
+    assert!(
+        shows(&app, "24\""),
+        "the cabinet list keeps the stored width"
+    );
+}
+
+#[test]
+fn esc_puts_the_stored_value_back_without_committing() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    type_length(&mut app, "Width", "30\"");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(length_value(&app, "Width"), "24\"");
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        tree(&app),
+        ["Kitchen"],
+        "Esc committed nothing, so undo removes the cabinet"
+    );
 }
 
 #[test]

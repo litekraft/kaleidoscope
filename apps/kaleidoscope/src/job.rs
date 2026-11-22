@@ -2,19 +2,21 @@
 
 mod tree;
 
+use std::collections::BTreeMap;
+
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
     self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
-    Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2,
-    pos2, vec2,
+    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
+    vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
-use kaleidoscope_doc::EntityId;
+use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Job, Placed, Status, layout};
+use kaleidoscope_model::{Job, Placed, Status, layout, property};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -48,9 +50,36 @@ pub struct OpenJob {
     cabinet_name: String,
     /// Focuses the cabinet's name field with its text selected on the next frame.
     cabinet_name_rename: bool,
+    /// The length fields' text, per cabinet and property, so a typed expression survives re-rendering until it commits or is put back.
+    lengths: BTreeMap<(EntityId, &'static str), LengthField>,
+    /// The length field being edited, so Esc puts it back even once it has lost focus by then.
+    focused_length: Option<(EntityId, &'static str)>,
     error: Option<String>,
     tree: Tree,
     view: View3d,
+}
+
+/// One length field's text: what was typed, and why it did not commit while it was invalid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LengthField {
+    text: String,
+    error: Option<String>,
+    /// The stored value the text started from, so an undo or redo puts the display form back.
+    stored: Length,
+}
+
+impl LengthField {
+    fn new(stored: Length) -> Self {
+        LengthField {
+            text: stored.to_string(),
+            error: None,
+            stored,
+        }
+    }
+
+    fn reset(&mut self, stored: Length) {
+        *self = LengthField::new(stored);
+    }
 }
 
 impl OpenJob {
@@ -65,6 +94,8 @@ impl OpenJob {
             cabinet_name: "".to_string(),
             cabinet_name_rename: false,
             saved,
+            lengths: BTreeMap::new(),
+            focused_length: None,
             error: None,
             tree: Tree::default(),
             view: View3d::default(),
@@ -145,39 +176,7 @@ impl OpenJob {
                 &placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
             ),
             Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
-                Some(cabinet) => {
-                    let spec = &cabinet.cabinet.spec;
-                    ui.heading(format!("{} {}", cabinet.number, spec.name));
-                    ui.weak(cabinet.run.label());
-                    ui.add_space(SPACE_2);
-                    if !ui.memory(|m| m.focused() == Some(ui.make_persistent_id("cabinet_name"))) {
-                        self.cabinet_name = spec.name.clone();
-                    }
-                    let label = ui.weak("Name");
-                    let mut field = TextEdit::singleline(&mut self.cabinet_name)
-                        .id(ui.make_persistent_id("cabinet_name"))
-                        .desired_width(f32::INFINITY)
-                        .show(ui);
-                    if std::mem::take(&mut self.cabinet_name_rename) {
-                        field.response.request_focus();
-                        field
-                            .state
-                            .cursor
-                            .set_char_range(Some(CCursorRange::select_all_str(&self.cabinet_name)));
-                        field.state.store(ui.ctx(), field.response.id);
-                    }
-                    let response = field.response.response.labelled_by(label.id);
-                    if self.cabinet_name != spec.name
-                        && (response.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)))
-                    {
-                        self.run(
-                            store,
-                            "cabinet.set",
-                            json!({"id": id, "key": "name", "value": {"text": self.cabinet_name}}),
-                        );
-                    }
-                    cabinet_values(ui, cabinet);
-                }
+                Some(cabinet) => self.cabinet_values(ui, store, cabinet),
                 None => self.nothing(ui, store),
             },
         }
@@ -216,6 +215,82 @@ impl OpenJob {
         }
     }
 
+    /// A length as napkin math, committed as one undo step when the field loses focus: `36"/2` stores exactly 18", never the expression. Invalid text stays red with its hint and commits nothing; Esc puts the stored value back.
+    fn length_row(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Store,
+        id: EntityId,
+        key: &'static str,
+        label: &str,
+        stored: Length,
+    ) {
+        let label_response = ui.weak(label);
+        let mut field = self
+            .lengths
+            .entry((id, key))
+            .or_insert_with(|| LengthField::new(stored))
+            .clone();
+        if field.stored != stored {
+            field.reset(stored);
+        }
+        ui.vertical(|ui| {
+            let mut edit = TextEdit::singleline(&mut field.text)
+                .id(ui.make_persistent_id((id, key)))
+                .desired_width(f32::INFINITY);
+            if field.error.is_some() {
+                edit = edit.text_color(ui.visuals().error_fg_color);
+            }
+            let response = ui
+                .add(edit)
+                .labelled_by(label_response.id)
+                .on_hover_text(stored.to_exact_string());
+            if response.has_focus() {
+                let editing = (id, key);
+                // Esc is handled in `shortcuts`, since focus is already gone when the field sees it.
+                self.focused_length = Some(editing);
+            } else if self.focused_length == Some((id, key)) {
+                self.focused_length = None;
+            }
+            if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                field.reset(stored);
+            } else if response.lost_focus() {
+                let parsed = Length::parse(&field.text, stored).and_then(|parsed| {
+                    property(key)
+                        .ok_or_else(|| format!("no cabinet property `{key}`"))?
+                        .check(&Value::Length(parsed))
+                        .map(|()| parsed)
+                });
+                match parsed {
+                    Ok(parsed) => {
+                        field.error = None;
+                        field.text = parsed.to_string();
+                        field.stored = parsed;
+                        if parsed != stored {
+                            self.run(
+                                store,
+                                "cabinet.set",
+                                json!({ "id": id, "key": key, "value": { "length": parsed.nm() } }),
+                            );
+                        }
+                    }
+                    Err(hint) => field.error = Some(hint),
+                }
+            }
+            if let Some(error) = &field.error {
+                ui.colored_label(ui.visuals().error_fg_color, error.clone());
+                ui.painter().rect_stroke(
+                    response.rect,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0, ui.visuals().error_fg_color),
+                    StrokeKind::Inside,
+                );
+            }
+        });
+        ui.end_row();
+        self.lengths.insert((id, key), field);
+    }
+
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
         let current = self.job().fields.status;
         let mut picked = current;
@@ -242,9 +317,76 @@ impl OpenJob {
         }
     }
 
+    fn cabinet_name(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, name: &str) {
+        let field_id = ui.make_persistent_id("cabinet_name");
+        if !ui.memory(|m| m.focused() == Some(field_id)) {
+            self.cabinet_name = name.to_owned();
+        }
+        let label = ui.weak("Name");
+        let mut field = TextEdit::singleline(&mut self.cabinet_name)
+            .id(field_id)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        if std::mem::take(&mut self.cabinet_name_rename) {
+            field.response.request_focus();
+            field
+                .state
+                .cursor
+                .set_char_range(Some(CCursorRange::select_all_str(&self.cabinet_name)));
+            field.state.store(ui.ctx(), field.response.id);
+        }
+        let response = field.response.response.labelled_by(label.id);
+        if self.cabinet_name != name
+            && (response.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)))
+        {
+            self.run(
+                store,
+                "cabinet.set",
+                json!({"id": id, "key": "name", "value": {"text": self.cabinet_name}}),
+            );
+        }
+    }
+
+    /// Everything a shop sets on an MVP cabinet. Its lengths are fields that commit one undo step each.
+    fn cabinet_values(&mut self, ui: &mut Ui, store: &mut Store, cabinet: &Placed<'_>) {
+        let spec = &cabinet.cabinet.spec;
+        let id = cabinet.id;
+        ui.heading(format!("{} {}", cabinet.number, spec.name));
+        ui.weak(cabinet.run.label());
+        ui.add_space(SPACE_2);
+        self.cabinet_name(ui, store, id, &spec.name);
+        let rows = [
+            ("size.width", "Width", spec.size.width),
+            ("size.height", "Height", spec.size.height),
+            ("size.depth", "Depth", spec.size.depth),
+            ("toe.height", "Toe height", spec.toe.height),
+            ("toe.setback", "Toe setback", spec.toe.setback),
+            ("elevation", "Off floor", spec.elevation),
+        ];
+        egui::Grid::new("cabinet_inspector")
+            .num_columns(2)
+            .spacing(vec2(SPACE_2, SPACE_1))
+            .show(ui, |ui| {
+                text_row(ui, "Type", &spec.cabinet_type);
+                for (key, label, value) in rows {
+                    self.length_row(ui, store, id, key, label, value);
+                }
+                text_row(ui, "Top", &spec.top);
+                text_row(ui, "Shelves", &spec.shelves.to_string());
+            });
+    }
+
     /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
         if ui.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape))
+            && let Some(editing) = self.focused_length.take()
+            && let Some(field) = self.lengths.get_mut(&editing)
+        {
+            let stored = field.stored;
+            field.reset(stored);
             return;
         }
         if !Popup::is_any_open(ui.ctx())
@@ -308,36 +450,9 @@ fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
     }
 }
 
-/// Cabinet values, with its name editable.
-fn cabinet_values(ui: &mut Ui, cabinet: &Placed<'_>) {
-    let spec = &cabinet.cabinet.spec;
-    egui::Grid::new("cabinet_inspector")
-        .num_columns(2)
-        .spacing(vec2(SPACE_2, SPACE_1))
-        .show(ui, |ui| {
-            text_row(ui, "Name", &spec.name);
-            text_row(ui, "Type", &spec.cabinet_type);
-            length_row(ui, "Width", spec.size.width);
-            length_row(ui, "Height", spec.size.height);
-            length_row(ui, "Depth", spec.size.depth);
-            length_row(ui, "Toe height", spec.toe.height);
-            length_row(ui, "Toe setback", spec.toe.setback);
-            text_row(ui, "Top", &spec.top);
-            text_row(ui, "Shelves", &spec.shelves.to_string());
-            length_row(ui, "Off floor", spec.elevation);
-        });
-}
-
 fn text_row(ui: &mut Ui, label: &str, value: &str) {
     ui.weak(label);
     ui.label(value);
-    ui.end_row();
-}
-
-fn length_row(ui: &mut Ui, label: &str, value: Length) {
-    ui.weak(label);
-    ui.label(RichText::new(value.to_string()).monospace())
-        .on_hover_text(value.to_exact_string());
     ui.end_row();
 }
 
