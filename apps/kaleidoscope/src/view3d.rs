@@ -6,8 +6,8 @@ use std::task::{Context, Poll, Waker};
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
-    Color32, Event, Frame, MouseWheelSource, MouseWheelUnit, PointerButton, Rect, Response, Role,
-    Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
+    Button, Color32, Event, Frame, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Rect,
+    Response, Role, Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
 };
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
@@ -255,6 +255,7 @@ impl Camera {
 }
 
 /// The room's middle and the distance that fits it in a viewport.
+#[derive(Clone, Copy)]
 struct Framing {
     /// The middle of the room.
     target: Vec3,
@@ -331,6 +332,8 @@ pub struct View3d {
     /// Why the view can't draw, once it fails. The view shows it in its place from then on.
     error: Option<String>,
     camera: Camera,
+    framing: Option<Framing>,
+    manual_camera: bool,
 }
 
 impl View3d {
@@ -352,8 +355,40 @@ impl View3d {
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
             let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
-            let framing = Framing::new(&corners, rect.aspect_ratio());
+            let requested = Framing::new(&corners, rect.aspect_ratio());
+            let interacted = response.dragged()
+                || response.drag_delta() != Vec2::ZERO
+                || response.hovered()
+                    && ui.input(|i| i.zoom_delta() != 1.0 || i.smooth_scroll_delta != Vec2::ZERO);
+            if interacted {
+                self.manual_camera = true;
+            }
+            if self.framing.is_none() {
+                self.framing = Some(requested);
+            }
+            if !self.manual_camera {
+                let current = self.framing.get_or_insert(requested);
+                let amount = (ui.input(|i| i.unstable_dt).max(0.0) / 0.33).min(1.0);
+                current.target = current.target.lerp(requested.target, amount);
+                current.distance += (requested.distance - current.distance) * amount;
+                current.radius += (requested.radius - current.radius) * amount;
+            }
+            let framing = self.framing.as_ref().copied().unwrap_or(requested);
             self.camera.input(ui, &response, &framing, rect);
+            let reset_rect = Rect::from_min_size(
+                pos2(rect.right() - 110.0, rect.bottom() - 36.0),
+                Vec2::new(102.0, 28.0),
+            );
+            if ui.put(reset_rect, Button::new("Reset view")).clicked() {
+                self.camera = Camera::default();
+                self.manual_camera = false;
+                self.framing = Some(requested);
+            }
+            if ui.input(|i| i.key_pressed(Key::Home)) {
+                self.camera = Camera::default();
+                self.manual_camera = false;
+                self.framing = Some(requested);
+            }
             let scene = Scene {
                 view_proj: framing.view_proj(&self.camera),
                 room,
