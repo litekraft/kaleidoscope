@@ -2,20 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
 
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
-    Color32, Event, Frame, MouseWheelSource, MouseWheelUnit, PointerButton, Rect, Response, Role,
-    Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
+    Button, Color32, Event, Frame, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Rect,
+    Response, Role, Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
 };
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Bounds, Cabinet, Opening, layout};
+use kaleidoscope_model::{Bounds, Cabinet, Opening, Placed, Run, layout};
 
 use crate::theme::SPACE_4;
 
@@ -34,6 +33,8 @@ struct Scene {
     view_proj: Mat4,
     /// The floor and the wall, drawn with no edges.
     room: [Instance; 2],
+    /// Soft shadows cast by each contiguous cabinet group.
+    shadows: Vec<Instance>,
     /// Every part of every cabinet.
     parts: Vec<Instance>,
 }
@@ -44,7 +45,7 @@ fn furnish(
     cabinets: &BTreeMap<EntityId, Cabinet>,
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
-) -> ([Instance; 2], Vec<Instance>) {
+) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     furnish_at(cabinets, openings, theme, &BTreeMap::new())
 }
 
@@ -74,13 +75,15 @@ fn furnish_at(
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
     starts: &BTreeMap<EntityId, (Bounds, f32)>,
-) -> ([Instance; 2], Vec<Instance>) {
+) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
+    let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
-    for cabinet in layout(cabinets, openings) {
+    let mut far = Vec3::ZERO;
+    for cabinet in &mut placed {
         let target = cabinet.bounds;
         let (from, progress) = starts.get(&cabinet.id).copied().unwrap_or((target, 1.0));
         let old_min = from.min.map(inches);
@@ -111,19 +114,109 @@ fn furnish_at(
                 edge: shade(BIRCH),
             }
         };
-        let carcass = cabinet
-            .part_boxes
-            .into_iter()
-            .map(|b| box_at(b.min, b.size));
-        let fronts = cabinet.front_boxes.into_iter().map(|b| Instance {
-            min: box_at(b.min, b.size).min,
-            size: box_at(b.min, b.size).size,
-            face: front,
-            edge: shade(front),
-        });
-        parts.extend(carcass.chain(fronts));
+        let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, BIRCH));
+        let fronts = cabinet.front_boxes.iter().map(|b| (b.min, b.size, front));
+        for (min, size, face) in carcass.chain(fronts) {
+            let part = Instance {
+                face,
+                edge: shade(face),
+                ..box_at(min, size)
+            };
+            far = far
+                .max(Vec3::from(min.map(inches)) + Vec3::from(size.map(inches)))
+                .max(Vec3::from(part.min) + Vec3::from(part.size));
+            parts.push(part);
+        }
+        cabinet.bounds = interpolate_bounds(from, target, progress);
     }
-    (room(&parts, theme), parts)
+    let shadows = shadows(&placed, theme);
+    (room(far, theme), shadows, parts)
+}
+
+/// One feathered patch beneath each contiguous, level run of cabinets.
+fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
+    let colour = match theme {
+        Theme::Light => [0.22, 0.19, 0.16, 0.28],
+        Theme::Dark => [0.03, 0.03, 0.03, 0.42],
+    };
+    let mut result = Vec::new();
+    for run in Run::ALL {
+        let mut group: Option<(f32, f32, f32, f32)> = None;
+        let mut left_exposed = true;
+        for cabinet in placed.iter().filter(|c| c.run == run) {
+            let min = Vec3::from(cabinet.bounds.min.map(inches));
+            let max = min + Vec3::from(cabinet.bounds.size.map(inches));
+            let Some((left, right, depth, elevation)) = group else {
+                group = Some((min.x, max.x, max.z, min.y));
+                continue;
+            };
+            let contiguous = (min.x - right).abs() < 0.001
+                && (run == Run::Base || (min.y - elevation).abs() < 0.001);
+            if contiguous && (run == Run::Wall || (max.z - depth).abs() < 0.001) {
+                group = Some((left, max.x, depth, elevation));
+            } else {
+                add_shadow(
+                    &mut result,
+                    (left, right),
+                    (depth, elevation),
+                    run,
+                    colour,
+                    [left_exposed, !contiguous],
+                );
+                left_exposed = !contiguous;
+                group = Some((min.x, max.x, max.z, min.y));
+            }
+        }
+        if let Some((left, right, depth, elevation)) = group {
+            add_shadow(
+                &mut result,
+                (left, right),
+                (depth, elevation),
+                run,
+                colour,
+                [left_exposed, true],
+            );
+        }
+    }
+    result
+}
+
+fn add_shadow(
+    result: &mut Vec<Instance>,
+    horizontal: (f32, f32),
+    vertical: (f32, f32),
+    run: Run,
+    colour: [f32; 4],
+    exposed: [bool; 2],
+) {
+    const REACH: f32 = 8.0;
+    let (left, right) = horizontal;
+    let (depth, elevation) = vertical;
+    let [left_margin, right_margin] = exposed.map(|edge| if edge { 4.0 } else { 0.0 });
+    let (min, size) = match run {
+        Run::Base => (
+            [left - left_margin, 0.01, 0.0],
+            [
+                right - left + left_margin + right_margin,
+                0.0,
+                depth + REACH,
+            ],
+        ),
+        Run::Wall => (
+            [left - left_margin, (elevation - REACH).max(0.0), 0.01],
+            [
+                right - left + left_margin + right_margin,
+                REACH.min(elevation),
+                0.0,
+            ],
+        ),
+    };
+    result.push(Instance {
+        min,
+        size,
+        face: colour,
+        edge: [f32::from(exposed[0]), f32::from(exposed[1]), 0.0, 0.0],
+    });
 }
 
 /// The floor and wall reach this far past the cabinets at each end, and the floor this far in front of them.
@@ -136,11 +229,7 @@ const SMALLEST_ROOM: Vec3 = Vec3::new(96.0, 102.0, 48.0);
 const SLAB: f32 = 1.0;
 
 /// The floor and the wall behind `parts`, both reaching past every part, in plain warm tones for `theme`.
-fn room(parts: &[Instance], theme: Theme) -> [Instance; 2] {
-    let far = parts
-        .iter()
-        .flat_map(Instance::corners)
-        .fold(Vec3::ZERO, Vec3::max);
+fn room(far: Vec3, theme: Theme) -> [Instance; 2] {
     let reach = (far + Vec3::new(0.0, HEADROOM, ROOM_MARGIN)).max(SMALLEST_ROOM);
     let length = reach.x + 2.0 * ROOM_MARGIN;
     let (floor, wall) = match theme {
@@ -315,6 +404,7 @@ impl Camera {
 }
 
 /// The room's middle and the distance that fits it in a viewport.
+#[derive(Clone, Copy, PartialEq)]
 struct Framing {
     /// The middle of the room.
     target: Vec3,
@@ -329,27 +419,36 @@ struct Framing {
 impl Framing {
     /// Frames `points` through the home view in a viewport of `aspect`.
     fn new(points: &[Vec3], aspect: f32) -> Self {
-        let (back, right, up) = Camera::default().directions();
         let target = points
             .iter()
             .map(|&p| (p, p))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             .map_or(Vec3::ZERO, |(min, max)| (min + max) / 2.0);
-        let half_lens = (LENS / 2.0).tan();
-        let points = points.iter().map(|&p| p - target);
-        // A point `toward` the camera from the target sits that much nearer the eye, so it needs that much more room.
-        let distance = points.clone().fold(MIN_DEPTH, |distance, c| {
-            let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
-            let toward = c.dot(back);
-            distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
-        });
-        let radius = points.fold(MIN_DEPTH, |radius, c| radius.max(c.length()));
+        let distance = Self::distance_for(points, target, aspect);
+        let radius = points
+            .iter()
+            .map(|&p| (p - target).length())
+            .fold(MIN_DEPTH, f32::max);
         Self {
             target,
             distance,
             radius,
             aspect,
         }
+    }
+
+    /// The distance needed to keep every point visible from the home directions.
+    fn distance_for(points: &[Vec3], target: Vec3, aspect: f32) -> f32 {
+        let (back, right, up) = Camera::default().directions();
+        let half_lens = (LENS / 2.0).tan();
+        points
+            .iter()
+            .map(|&p| p - target)
+            .fold(MIN_DEPTH, |distance, c| {
+                let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
+                let toward = c.dot(back);
+                distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
+            })
     }
 
     /// The view of the room from `camera`.
@@ -391,9 +490,13 @@ pub struct View3d {
     /// Why the view can't draw, once it fails. The view shows it in its place from then on.
     error: Option<String>,
     camera: Camera,
+    framing: Option<Framing>,
+    transition: Option<(Framing, Framing, f64)>,
+    manual_camera: bool,
     displayed: BTreeMap<EntityId, Bounds>,
     destinations: BTreeMap<EntityId, Bounds>,
     animations: BTreeMap<EntityId, Animation>,
+    initialized: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -416,6 +519,7 @@ impl View3d {
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
+            let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
@@ -424,7 +528,8 @@ impl View3d {
                 .into_iter()
                 .map(|cabinet| (cabinet.id, cabinet.bounds))
                 .collect();
-            let first_frame = self.displayed.is_empty() && self.animations.is_empty();
+            let first_frame = !self.initialized;
+            self.initialized = true;
             for (&id, &target) in &targets {
                 if first_frame {
                     self.displayed.insert(id, target);
@@ -471,22 +576,76 @@ impl View3d {
             for id in finished {
                 self.animations.remove(&id);
             }
-            if let Some(next) = self
-                .animations
-                .values()
-                .map(|animation| (0.25 - (now - animation.started).max(0.0)).max(0.0))
-                .min_by(f64::total_cmp)
-            {
-                ui.ctx()
-                    .request_repaint_after(Duration::from_secs_f64(next));
+            if !self.animations.is_empty() {
+                ui.ctx().request_repaint();
             }
-            let (room, parts) = furnish_at(cabinets, openings, ui.ctx().theme(), &starts);
+            let (room, shadows, parts) = furnish_at(cabinets, openings, ui.ctx().theme(), &starts);
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
-            let framing = Framing::new(&corners, rect.aspect_ratio());
+            let reset_clicked = rect.width() >= 118.0 && rect.height() >= 44.0 && {
+                let reset_rect = Rect::from_min_size(
+                    pos2(rect.right() - 110.0, rect.top() + 8.0),
+                    Vec2::new(102.0, 28.0),
+                );
+                ui.place(reset_rect, Button::new("Reset view")).clicked()
+            };
+            let requested = Framing::new(&corners, rect.aspect_ratio());
+            if self.framing.is_none() {
+                self.framing = Some(requested);
+            }
+            let before = self.camera;
+            let framing = self.framing.as_ref().copied().unwrap_or(requested);
             self.camera.input(ui, &response, &framing, rect);
+            if self.camera != before {
+                self.manual_camera = true;
+                self.transition = None;
+            }
+            if !self.manual_camera {
+                let displayed = self.framing.unwrap_or(requested);
+                let needs_transition = self
+                    .transition
+                    .as_ref()
+                    .is_none_or(|(_, target, _)| *target != requested);
+                if displayed != requested && needs_transition {
+                    self.transition = Some((displayed, requested, ui.input(|i| i.time)));
+                }
+                if let Some((from, to, started)) = self.transition {
+                    let progress = (3.0 * (ui.input(|i| i.time) - started)).clamp(0.0, 1.0) as f32;
+                    let eased = progress * progress * (3.0 - 2.0 * progress);
+                    let target = from.target.lerp(to.target, eased);
+                    let distance = (from.distance + (to.distance - from.distance) * eased)
+                        .max(Framing::distance_for(&corners, target, to.aspect));
+                    self.framing = Some(Framing {
+                        target,
+                        distance,
+                        radius: from.radius + (to.radius - from.radius) * eased,
+                        aspect: to.aspect,
+                    });
+                    if progress >= 1.0 {
+                        self.framing = Some(to);
+                        self.transition = None;
+                    } else {
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+            if reset_clicked
+                || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Home)))
+            {
+                self.camera = Camera::default();
+                self.manual_camera = false;
+                self.transition = None;
+                self.framing = Some(requested);
+            }
+            let mut framing = self.framing.unwrap_or(requested);
+            if self.manual_camera {
+                // Manual camera placement is stable, but projection follows the live texture aspect.
+                framing.aspect = requested.aspect;
+                self.framing = Some(framing);
+            }
             let scene = Scene {
                 view_proj: framing.view_proj(&self.camera),
                 room,
+                shadows,
                 parts,
             };
             if self.error.is_none() {
@@ -501,7 +660,10 @@ impl View3d {
                 match drawn {
                     Ok(texture) => {
                         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        ui.painter().image(texture, rect, uv, Color32::WHITE);
+                        ui.painter().set(
+                            scene_shape,
+                            eframe::egui::Shape::image(texture, rect, uv, Color32::WHITE),
+                        );
                     }
                     Err(error) => self.error = Some(error),
                 }
@@ -814,7 +976,11 @@ impl Gpu {
                     module: &module,
                     entry_point: Some(entry.1),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(COLOUR.into())],
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COLOUR,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -903,14 +1069,18 @@ impl Gpu {
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
         let room: &[u8] = bytemuck::cast_slice(&scene.room);
+        let shadows: &[u8] = bytemuck::cast_slice(&scene.shadows);
         let parts: &[u8] = bytemuck::cast_slice(&scene.parts);
-        let needed = (room.len() + parts.len()) as u64;
+        let needed = (room.len() + shadows.len() + parts.len()) as u64;
         if needed > self.instances.size() {
             self.instances = instance_buffer(device, needed.next_power_of_two());
         }
         queue.write_buffer(&self.instances, 0, room);
+        if !shadows.is_empty() {
+            queue.write_buffer(&self.instances, room.len() as u64, shadows);
+        }
         if !parts.is_empty() {
-            queue.write_buffer(&self.instances, room.len() as u64, parts);
+            queue.write_buffer(&self.instances, (room.len() + shadows.len()) as u64, parts);
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("view3d"),
@@ -939,7 +1109,8 @@ impl Gpu {
                 ..Default::default()
             });
             // The room comes first in the buffer, and only the parts after it have edges.
-            let first_part = scene.room.len() as u32;
+            let first_shadow = scene.room.len() as u32;
+            let first_part = first_shadow + scene.shadows.len() as u32;
             let count = first_part + scene.parts.len() as u32;
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
@@ -975,7 +1146,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use eframe::egui::{Modifiers, PointerButton, Pos2, TouchPhase, pos2, vec2};
-    use egui_kittest::Harness;
+    use egui_kittest::{Harness, kittest::Queryable as _};
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
     use kaleidoscope_model::{OpeningSpec, Position};
@@ -1029,12 +1200,13 @@ mod tests {
         theme: Theme,
         camera: &Camera,
     ) -> Scene {
-        let (room, parts) = furnish(cabinets, openings, theme);
+        let (room, shadows, parts) = furnish(cabinets, openings, theme);
         let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
         let framing = Framing::new(&corners, aspect);
         Scene {
             view_proj: framing.view_proj(camera),
             room,
+            shadows,
             parts,
         }
     }
@@ -1047,6 +1219,46 @@ mod tests {
             Theme::Light,
             &Camera::default(),
         )
+    }
+
+    #[test]
+    fn shadows_follow_contiguous_groups_and_resize_with_cabinets() {
+        let mut cabinets = kitchen([base(), wall(), base()]);
+        let before = scene(&cabinets);
+        assert_eq!(before.shadows.len(), 2);
+        assert_eq!(before.shadows[0].min, [-4.0, 0.01, 0.0]);
+        assert_eq!(before.shadows[0].size, [56.0, 0.0, 32.0]);
+        assert_eq!(before.shadows[1].min, [-4.0, 46.0, 0.01]);
+        cabinets.values_mut().next().unwrap().spec.size.width =
+            Length::from_inches_f64(30.0).unwrap();
+        let after = scene(&cabinets);
+        assert_eq!(after.shadows.len(), 2);
+        assert_eq!(after.shadows[0].size, [62.0, 0.0, 32.0]);
+        assert_eq!(after.shadows[1].min, before.shadows[1].min);
+    }
+
+    #[test]
+    fn floor_shadows_follow_each_depth_and_only_feather_exposed_sides() {
+        let mut shallow = base();
+        shallow.spec.size.depth = Length::from_inches_f64(12.0).unwrap();
+        let mut deep = base();
+        deep.spec.size.depth = Length::from_inches_f64(24.0).unwrap();
+        let mut cabinets = kitchen([shallow, deep]);
+        let shadows = scene(&cabinets).shadows;
+
+        assert_eq!(shadows.len(), 2);
+        assert_eq!(shadows[0].min, [-4.0, 0.01, 0.0]);
+        assert_eq!(shadows[0].size, [28.0, 0.0, 20.0]);
+        assert_eq!(shadows[0].edge, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(shadows[1].min, [24.0, 0.01, 0.0]);
+        assert_eq!(shadows[1].size, [28.0, 0.0, 32.0]);
+        assert_eq!(shadows[1].edge, [0.0, 1.0, 0.0, 0.0]);
+
+        cabinets.values_mut().next().unwrap().spec.size.depth =
+            Length::from_inches_f64(16.0).unwrap();
+        let edited = scene(&cabinets).shadows;
+        assert_eq!(edited[0].size, [28.0, 0.0, 24.0]);
+        assert_eq!(edited[1].size, shadows[1].size);
     }
 
     #[test]
@@ -1148,7 +1360,13 @@ mod tests {
             );
             output.textures_delta.clear();
         };
-        frame(0.0, &mut view, &cabinets);
+        frame(0.0, &mut view, &BTreeMap::new());
+        frame(0.01, &mut view, &cabinets);
+        let id = EntityId::from_u128(1);
+        assert_eq!(view.displayed[&id].size[0], Length::ZERO);
+        assert_eq!(view.displayed[&id].min, view.destinations[&id].min);
+        frame(0.27, &mut view, &cabinets);
+        assert_eq!(view.displayed, view.destinations);
         let first = view.displayed.clone();
         cabinets
             .get_mut(&EntityId::from_u128(1))
@@ -1156,9 +1374,9 @@ mod tests {
             .spec
             .size
             .width = Length::from_inches_f64(40.0).unwrap();
-        frame(0.1, &mut view, &cabinets);
+        frame(0.3, &mut view, &cabinets);
         assert!(!view.animations.is_empty());
-        frame(0.2, &mut view, &cabinets);
+        frame(0.4, &mut view, &cabinets);
         let moving = view.displayed[&EntityId::from_u128(1)];
         assert_ne!(moving, first[&EntityId::from_u128(1)]);
         cabinets
@@ -1167,9 +1385,9 @@ mod tests {
             .spec
             .size
             .width = Length::from_inches_f64(20.0).unwrap();
-        frame(0.3, &mut view, &cabinets);
+        frame(0.5, &mut view, &cabinets);
         assert_eq!(view.animations[&EntityId::from_u128(1)].from, moving);
-        frame(0.6, &mut view, &cabinets);
+        frame(0.8, &mut view, &cabinets);
         assert!(view.animations.is_empty());
         assert_eq!(view.displayed, view.destinations);
     }
@@ -1329,6 +1547,29 @@ mod tests {
     }
 
     #[test]
+    fn manual_camera_keeps_position_when_the_view_is_resized() {
+        let cabinets = kitchen([base()]);
+        let mut app = Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                |ui, (view, cabinets): &mut (View3d, _)| {
+                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                },
+                (View3d::default(), cabinets),
+            );
+        app.hover_at(pos2(50.0, 150.0));
+        app.run();
+        app.event(Event::Zoom(1.25));
+        app.run();
+        let camera = app.state().0.camera;
+        app.set_size(vec2(300.0, 500.0));
+        app.run();
+        assert_eq!(app.state().0.camera, camera);
+        let aspect = app.state().0.framing.expect("resized framing").aspect;
+        assert!((aspect - 300.0 / 500.0).abs() < 0.02, "{aspect}");
+    }
+
+    #[test]
     fn orbiting_stops_at_85_degrees_either_side_and_between_level_and_75_up() {
         let mut camera = Camera::default();
         camera.orbit_by(vec2(-10_000.0, 10_000.0));
@@ -1386,6 +1627,83 @@ mod tests {
     }
 
     #[test]
+    fn framing_eases_with_kitchen_size_until_manual_zoom_then_resumes_on_reset() {
+        let small = kitchen([base()]);
+        let large = kitchen((0..8).map(|_| base()));
+        let mut app = Harness::builder()
+            .with_step_dt(1.0 / 60.0)
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                |ui, (view, cabinets): &mut (View3d, _)| {
+                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                },
+                (View3d::default(), small.clone()),
+            );
+        let initial = app.state().0.framing.expect("initial framing").distance;
+        let assert_corners_fit = |app: &Harness<'_, (View3d, BTreeMap<EntityId, Cabinet>)>| {
+            let (room, ..) = furnish(&app.state().1, &BTreeMap::new(), Theme::Dark);
+            let framing = app.state().0.framing.expect("transition framing");
+            let view_proj = framing.view_proj(&app.state().0.camera);
+            for corner in room.iter().flat_map(Instance::corners) {
+                let p = view_proj.project_point3(corner);
+                assert!(
+                    p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
+                    "corner {corner} lands at {p}"
+                );
+            }
+        };
+        app.state_mut().1 = large.clone();
+        app.run_steps(5);
+        assert_corners_fit(&app);
+        let growing = app.state().0.framing.expect("easing framing").distance;
+        app.run_steps(25);
+        let grown = app.state().0.framing.expect("settled framing").distance;
+        assert!(
+            (growing - initial).abs() > f32::EPSILON && (grown - initial).abs() > f32::EPSILON,
+            "{initial} → {growing} → {grown}"
+        );
+        app.state_mut().1 = small.clone();
+        app.run_steps(5);
+        let shrinking = app.state().0.framing.expect("easing framing").distance;
+        assert!(initial < shrinking && shrinking < grown);
+        assert_corners_fit(&app);
+        app.run_steps(25);
+        assert_corners_fit(&app);
+        assert_eq!(
+            app.state().0.framing.expect("settled framing").distance,
+            initial
+        );
+
+        app.hover_at(pos2(50.0, 150.0));
+        app.run();
+        app.event(Event::Zoom(1.25));
+        app.run();
+        let manual = app.state().0.camera;
+        assert!(manual.distance < Camera::default().distance);
+        app.state_mut().1 = large;
+        app.run_steps(25);
+        assert_eq!(app.state().0.camera, manual);
+        assert_eq!(
+            app.state().0.framing.expect("manual framing").distance,
+            initial
+        );
+
+        app.key_press(Key::Home);
+        app.run();
+        assert_eq!(app.state().0.camera, Camera::default());
+        assert_eq!(
+            app.state().0.framing.expect("reset framing").distance,
+            grown
+        );
+        app.event(Event::Zoom(1.25));
+        app.run();
+        assert!(app.state().0.camera.distance < Camera::default().distance);
+        app.get_by_label("Reset view").click();
+        app.run();
+        assert_eq!(app.state().0.camera, Camera::default());
+    }
+
+    #[test]
     fn dragging_the_view_orbits_it_and_dragging_outside_leaves_it_alone() {
         let mut app = harness(kitchen([base()]));
         let home = app.state().camera;
@@ -1400,8 +1718,8 @@ mod tests {
 
         drag(
             &mut app,
-            pos2(100.0, 100.0),
-            pos2(140.0, 120.0),
+            pos2(50.0, 150.0),
+            pos2(90.0, 170.0),
             PointerButton::Primary,
             Modifiers::NONE,
         );
@@ -1422,8 +1740,8 @@ mod tests {
             let mut app = harness(kitchen([base()]));
             drag(
                 &mut app,
-                pos2(100.0, 100.0),
-                pos2(140.0, 120.0),
+                pos2(50.0, 150.0),
+                pos2(90.0, 170.0),
                 button,
                 modifiers,
             );
@@ -1440,7 +1758,7 @@ mod tests {
     #[test]
     fn a_two_finger_scroll_pans_while_the_wheel_and_pinch_zoom() {
         let mut app = harness(kitchen([base()]));
-        app.hover_at(pos2(100.0, 100.0));
+        app.hover_at(pos2(50.0, 150.0));
         app.run();
         let home = app.state().camera;
         let scroll = |delta, unit, source| Event::MouseWheel {

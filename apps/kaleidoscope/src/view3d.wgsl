@@ -19,18 +19,42 @@ struct FaceOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) colour: vec4<f32>,
+    @location(2) local: vec3<f32>,
+    @location(3) @interpolate(flat) size: vec3<f32>,
+    @location(4) @interpolate(flat) fade_sides: vec2<f32>,
 };
 
 @vertex
 fn vs_face(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, i: Instance) -> FaceOut {
     let world = i.min + position * i.size;
-    return FaceOut(u.view_proj * vec4<f32>(world, 1.0), normal, i.face);
+    return FaceOut(
+        u.view_proj * vec4<f32>(world, 1.0),
+        normal,
+        i.face,
+        position * i.size,
+        i.size,
+        i.edge.xy,
+    );
 }
 
 // The lights stay put in the room as the camera moves: a soft sky, a key from the upper right front and a fill from the left.
 @fragment
 fn fs_face(v: FaceOut) -> @location(0) vec4<f32> {
     let n = normalize(v.normal);
+    // A flat instance marks a shadow. Shade only the face away from the receiver.
+    if v.size.y == 0.0 || v.size.z == 0.0 {
+        let floor = v.size.y == 0.0;
+        if (floor && n.y < 0.5) || (!floor && n.z < 0.5) {
+            discard;
+        }
+        let left_fade = smoothstep(0.0, 4.0, v.local.x);
+        let right_fade = smoothstep(0.0, 4.0, v.size.x - v.local.x);
+        let lateral = select(1.0, left_fade, v.fade_sides.x > 0.5)
+            * select(1.0, right_fade, v.fade_sides.y > 0.5);
+        let outward = select(v.local.y, v.size.z - v.local.z, floor);
+        let opacity = lateral * smoothstep(0.0, 8.0, outward);
+        return vec4<f32>(v.colour.rgb, v.colour.a * opacity);
+    }
     let key = max(dot(n, normalize(vec3<f32>(0.35, 0.8, 0.6))), 0.0);
     let fill = max(dot(n, normalize(vec3<f32>(-0.6, 0.2, 0.7))), 0.0);
     let lit = 0.62 + 0.28 * (n.y * 0.5 + 0.5) + 0.25 * key + 0.12 * fill;
