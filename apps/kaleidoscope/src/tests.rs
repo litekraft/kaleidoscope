@@ -39,6 +39,13 @@ fn shows(app: &Harness<'_, Kaleidoscope>, text: &str) -> bool {
     app.query_all_by_label(text).next().is_some()
 }
 
+fn panels_label(app: &Harness<'_, Kaleidoscope>) -> String {
+    app.query_all_by_role(Role::Button)
+        .filter_map(|node| node.accesskit_node().label())
+        .find(|label| label.starts_with("Panels · "))
+        .expect("panels ribbon is visible")
+}
+
 #[test]
 fn the_top_bar_switches_views() {
     let mut app = app();
@@ -164,8 +171,18 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     ));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
+    assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
     click(&mut app, "Panels · 8");
+    click(&mut app, "Wall cabinet");
+    let ribbon = panels_label(&app);
+    click(&mut app, &ribbon);
+    assert!(shows(&app, "Cabinets"));
+    assert!(shows(
+        &app,
+        "All panels 3/4\" plywood. Length runs with the grain."
+    ));
+    click(&mut app, &ribbon);
     assert!(!shows(
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."

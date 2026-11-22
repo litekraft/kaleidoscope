@@ -5,9 +5,9 @@ mod tree;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
-    Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2,
-    pos2, vec2,
+    self, Align, Area, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers,
+    Order, Popup, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
@@ -125,9 +125,10 @@ impl OpenJob {
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
+        let work_area = ui.max_rect();
         egui::Panel::bottom("panels_ribbon")
             .frame(Frame::new())
-            .show(ui, |ui| self.panels(ui, &placed));
+            .show(ui, |ui| self.panels(ui, &placed, work_area));
         shell::canvas(ui, |ui| {
             self.view.ui(ui, render_state, &job.cabinets, &job.openings);
             if job.cabinets.is_empty() {
@@ -137,7 +138,7 @@ impl OpenJob {
         open
     }
 
-    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>]) {
+    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], work_area: Rect) {
         let parts: Vec<_> = placed
             .iter()
             .map(|cabinet| (cabinet.number, cabinet.cabinet.spec.parts()))
@@ -157,41 +158,59 @@ impl OpenJob {
             self.panels_open = !self.panels_open;
         }
         if self.panels_open {
-            ui.separator();
-            ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
-            ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                egui::Grid::new("panels_table")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        let has_cabinets = placed.len() > 1;
-                        for heading in ["Part", "Qty", "Length", "Width", "Band"] {
-                            ui.strong(heading);
-                        }
-                        if has_cabinets {
-                            ui.strong("Cabinets");
-                        }
-                        ui.end_row();
-                        for line in &lines {
-                            ui.label(&line.part);
-                            ui.label(line.qty.to_string());
-                            ui.label(RichText::new(line.length.to_string()).monospace())
-                                .on_hover_text(line.length.to_exact_string());
-                            ui.label(RichText::new(line.width.to_string()).monospace())
-                                .on_hover_text(line.width.to_exact_string());
-                            ui.label(line.band);
-                            if has_cabinets {
-                                ui.label(
-                                    line.cabinets
-                                        .iter()
-                                        .map(u32::to_string)
-                                        .collect::<Vec<_>>()
-                                        .join(", "),
-                                );
-                            }
-                            ui.end_row();
-                        }
+            let width = 720.0_f32.min(work_area.width());
+            let height = 400.0_f32.min(work_area.height() - 40.0);
+            Area::new(egui::Id::NULL.with("panels_overlay"))
+                .order(Order::Foreground)
+                .fixed_pos(pos2(
+                    work_area.right() - width,
+                    work_area.bottom() - height - ui.min_rect().height(),
+                ))
+                .show(ui.ctx(), |ui| {
+                    Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_min_size(vec2(width, height));
+                        ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
+                        ScrollArea::vertical()
+                            .max_height(height - 50.0)
+                            .show(ui, |ui| {
+                                egui::Grid::new("panels_table")
+                                    .striped(true)
+                                    .show(ui, |ui| {
+                                        let has_cabinets = placed.len() > 1;
+                                        for heading in ["Part", "Qty", "Length", "Width", "Band"] {
+                                            ui.strong(heading);
+                                        }
+                                        if has_cabinets {
+                                            ui.strong("Cabinets");
+                                        }
+                                        ui.end_row();
+                                        for line in &lines {
+                                            ui.label(&line.part);
+                                            ui.label(line.qty.to_string());
+                                            ui.label(
+                                                RichText::new(line.length.to_string()).monospace(),
+                                            )
+                                            .on_hover_text(line.length.to_exact_string());
+                                            ui.label(
+                                                RichText::new(line.width.to_string()).monospace(),
+                                            )
+                                            .on_hover_text(line.width.to_exact_string());
+                                            ui.label(line.band);
+                                            if has_cabinets {
+                                                ui.label(
+                                                    line.cabinets
+                                                        .iter()
+                                                        .map(u32::to_string)
+                                                        .collect::<Vec<_>>()
+                                                        .join(", "),
+                                                );
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
                     });
-            });
+                });
         }
     }
 
