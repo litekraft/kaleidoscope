@@ -79,6 +79,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     let mut result = Vec::new();
     for run in Run::ALL {
         let mut group: Option<(f32, f32, f32, f32)> = None;
+        let mut first = true;
         for cabinet in placed.iter().filter(|c| c.run == run) {
             let min = Vec3::from(cabinet.bounds.min.map(inches));
             let max = min + Vec3::from(cabinet.bounds.size.map(inches));
@@ -86,17 +87,32 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
                 group = Some((min.x, max.x, max.z, min.y));
                 continue;
             };
-            if (min.x - right).abs() < 0.001
-                && (run == Run::Base || (min.y - elevation).abs() < 0.001)
-            {
-                group = Some((left, max.x, depth.max(max.z), elevation));
+            let contiguous = (min.x - right).abs() < 0.001
+                && (run == Run::Base || (min.y - elevation).abs() < 0.001);
+            if contiguous && (max.z - depth).abs() < 0.001 {
+                group = Some((left, max.x, depth, elevation));
             } else {
-                add_shadow(&mut result, left, right, depth, elevation, run, colour);
+                add_shadow(
+                    &mut result,
+                    (left, right),
+                    (depth, elevation),
+                    run,
+                    colour,
+                    [first, false],
+                );
+                first = false;
                 group = Some((min.x, max.x, max.z, min.y));
             }
         }
         if let Some((left, right, depth, elevation)) = group {
-            add_shadow(&mut result, left, right, depth, elevation, run, colour);
+            add_shadow(
+                &mut result,
+                (left, right),
+                (depth, elevation),
+                run,
+                colour,
+                [first, true],
+            );
         }
     }
     result
@@ -104,22 +120,33 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
 
 fn add_shadow(
     result: &mut Vec<Instance>,
-    left: f32,
-    right: f32,
-    depth: f32,
-    elevation: f32,
+    horizontal: (f32, f32),
+    vertical: (f32, f32),
     run: Run,
     colour: [f32; 4],
+    edge_padding: [bool; 2],
 ) {
     const REACH: f32 = 8.0;
+    let (left, right) = horizontal;
+    let (depth, elevation) = vertical;
+    let left_margin = if edge_padding[0] { 4.0 } else { 0.0 };
+    let right_margin = if edge_padding[1] { 4.0 } else { 0.0 };
     let (min, size) = match run {
         Run::Base => (
-            [left - 4.0, 0.01, 0.0],
-            [right - left + 8.0, 0.0, depth + REACH],
+            [left - left_margin, 0.01, 0.0],
+            [
+                right - left + left_margin + right_margin,
+                0.0,
+                depth + REACH,
+            ],
         ),
         Run::Wall => (
-            [left - 4.0, (elevation - REACH).max(0.0), 0.01],
-            [right - left + 8.0, REACH.min(elevation), 0.0],
+            [left - left_margin, (elevation - REACH).max(0.0), 0.01],
+            [
+                right - left + left_margin + right_margin,
+                REACH.min(elevation),
+                0.0,
+            ],
         ),
     };
     result.push(Instance {
@@ -1008,6 +1035,22 @@ mod tests {
         assert_eq!(after.shadows.len(), 2);
         assert_eq!(after.shadows[0].size, [62.0, 0.0, 32.0]);
         assert_eq!(after.shadows[1].min, before.shadows[1].min);
+    }
+
+    #[test]
+    fn floor_shadows_follow_each_depth_without_seams() {
+        let mut shallow = base();
+        shallow.spec.size.depth = Length::from_inches_f64(12.0).unwrap();
+        let mut deep = base();
+        deep.spec.size.depth = Length::from_inches_f64(24.0).unwrap();
+        let cabinets = kitchen([shallow, deep]);
+        let shadows = scene(&cabinets).shadows;
+
+        assert_eq!(shadows.len(), 2);
+        assert_eq!(shadows[0].min, [-4.0, 0.01, 0.0]);
+        assert_eq!(shadows[0].size, [28.0, 0.0, 20.0]);
+        assert_eq!(shadows[1].min, [24.0, 0.01, 0.0]);
+        assert_eq!(shadows[1].size, [28.0, 0.0, 32.0]);
     }
 
     #[test]
