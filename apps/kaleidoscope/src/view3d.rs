@@ -79,8 +79,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     let mut result = Vec::new();
     for run in Run::ALL {
         let mut group: Option<(f32, f32, f32, f32)> = None;
-        let mut first = true;
-        let mut left_fade = false;
+        let mut left_exposed = true;
         for cabinet in placed.iter().filter(|c| c.run == run) {
             let min = Vec3::from(cabinet.bounds.min.map(inches));
             let max = min + Vec3::from(cabinet.bounds.size.map(inches));
@@ -99,16 +98,9 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
                     (depth, elevation),
                     run,
                     colour,
-                    (
-                        [first, false],
-                        [
-                            first,
-                            contiguous && (run == Run::Wall || (max.z - depth).abs() < 0.001),
-                        ],
-                    ),
+                    [left_exposed, !contiguous],
                 );
-                left_fade = contiguous;
-                first = false;
+                left_exposed = !contiguous;
                 group = Some((min.x, max.x, max.z, min.y));
             }
         }
@@ -119,7 +111,7 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
                 (depth, elevation),
                 run,
                 colour,
-                ([first, true], [left_fade, true]),
+                [left_exposed, true],
             );
         }
     }
@@ -132,14 +124,12 @@ fn add_shadow(
     vertical: (f32, f32),
     run: Run,
     colour: [f32; 4],
-    edge_flags: ([bool; 2], [bool; 2]),
+    exposed: [bool; 2],
 ) {
     const REACH: f32 = 8.0;
     let (left, right) = horizontal;
     let (depth, elevation) = vertical;
-    let (edge_padding, fade_sides) = edge_flags;
-    let left_margin = if edge_padding[0] { 4.0 } else { 0.0 };
-    let right_margin = if edge_padding[1] { 4.0 } else { 0.0 };
+    let [left_margin, right_margin] = exposed.map(|edge| if edge { 4.0 } else { 0.0 });
     let (min, size) = match run {
         Run::Base => (
             [left - left_margin, 0.01, 0.0],
@@ -162,12 +152,7 @@ fn add_shadow(
         min,
         size,
         face: colour,
-        edge: [
-            if fade_sides[0] { 1.0 } else { 0.0 },
-            if fade_sides[1] { 1.0 } else { 0.0 },
-            0.0,
-            0.0,
-        ],
+        edge: [f32::from(exposed[0]), f32::from(exposed[1]), 0.0, 0.0],
     });
 }
 
@@ -1052,12 +1037,12 @@ mod tests {
     }
 
     #[test]
-    fn floor_shadows_follow_each_depth_without_seams() {
+    fn floor_shadows_follow_each_depth_and_only_feather_exposed_sides() {
         let mut shallow = base();
         shallow.spec.size.depth = Length::from_inches_f64(12.0).unwrap();
         let mut deep = base();
         deep.spec.size.depth = Length::from_inches_f64(24.0).unwrap();
-        let cabinets = kitchen([shallow, deep]);
+        let mut cabinets = kitchen([shallow, deep]);
         let shadows = scene(&cabinets).shadows;
 
         assert_eq!(shadows.len(), 2);
@@ -1066,7 +1051,13 @@ mod tests {
         assert_eq!(shadows[0].edge, [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(shadows[1].min, [24.0, 0.01, 0.0]);
         assert_eq!(shadows[1].size, [28.0, 0.0, 32.0]);
-        assert_eq!(shadows[1].edge, [1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(shadows[1].edge, [0.0, 1.0, 0.0, 0.0]);
+
+        cabinets.values_mut().next().unwrap().spec.size.depth =
+            Length::from_inches_f64(16.0).unwrap();
+        let edited = scene(&cabinets).shadows;
+        assert_eq!(edited[0].size, [28.0, 0.0, 24.0]);
+        assert_eq!(edited[1].size, shadows[1].size);
     }
 
     #[test]
