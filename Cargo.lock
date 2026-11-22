@@ -1838,6 +1838,7 @@ dependencies = [
  "kaleidoscope-doc",
  "kaleidoscope-library",
  "kaleidoscope-model",
+ "kaleidoscope-report",
  "libsqlite3-sys",
  "serde",
  "serde_json",

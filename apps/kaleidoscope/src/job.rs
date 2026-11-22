@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
-    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
-    vec2,
+    self, Align, Area, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers,
+    Order, Popup, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
@@ -17,6 +17,7 @@ use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
 use kaleidoscope_model::{Job, Placed, Status, layout, property};
+use kaleidoscope_report::panel_lines;
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -57,6 +58,7 @@ pub struct OpenJob {
     error: Option<String>,
     tree: Tree,
     view: View3d,
+    panels_open: bool,
 }
 
 /// One length field's text: what was typed, and why it did not commit while it was invalid.
@@ -99,6 +101,7 @@ impl OpenJob {
             error: None,
             tree: Tree::default(),
             view: View3d::default(),
+            panels_open: false,
         })
     }
 
@@ -153,6 +156,11 @@ impl OpenJob {
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
+        let current_placed = layout(&job.cabinets, &job.openings);
+        let work_area = ui.max_rect();
+        egui::Panel::bottom("panels_ribbon")
+            .frame(Frame::new())
+            .show(ui, |ui| self.panels(ui, &current_placed, work_area));
         shell::canvas(ui, |ui| {
             self.view.ui(ui, render_state, &job.cabinets, &job.openings);
             if job.cabinets.is_empty() {
@@ -160,6 +168,88 @@ impl OpenJob {
             }
         });
         open
+    }
+
+    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
+        let parts: Vec<_> = placed
+            .iter()
+            .map(|cabinet| (cabinet.number, cabinet.cabinet.spec.parts()))
+            .collect();
+        let lines = panel_lines(
+            parts
+                .iter()
+                .map(|(number, parts)| (*number, parts.parts.as_slice())),
+        );
+        let total: u32 = lines.iter().map(|line| line.qty).sum();
+        let label = format!("Panels · {total}");
+        if ui
+            .add(Button::new(label).sense(Sense::click()))
+            .on_hover_text("Open panels table")
+            .clicked()
+        {
+            self.panels_open = !self.panels_open;
+        }
+        if self.panels_open {
+            work_area.max.y -= ui.min_rect().height();
+            let frame = Frame::popup(ui.style());
+            let margin = frame.total_margin().sum();
+            let width = 720.0_f32.min(work_area.width()) - margin.x;
+            let height = 400.0_f32.min(work_area.height()) - margin.y;
+            if width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            Area::new(egui::Id::NULL.with("panels_overlay"))
+                .order(Order::Foreground)
+                .constrain_to(work_area)
+                .pivot(egui::Align2::RIGHT_BOTTOM)
+                .fixed_pos(work_area.right_bottom())
+                .show(ui.ctx(), |ui| {
+                    frame.show(ui, |ui| {
+                        ScrollArea::both()
+                            .auto_shrink([false, false])
+                            .max_width(width)
+                            .max_height(height)
+                            .show(ui, |ui| {
+                                ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
+                                egui::Grid::new("panels_table")
+                                    .striped(true)
+                                    .show(ui, |ui| {
+                                        let has_cabinets = placed.len() > 1;
+                                        for heading in ["Part", "Qty", "Length", "Width", "Band"] {
+                                            ui.strong(heading);
+                                        }
+                                        if has_cabinets {
+                                            ui.strong("Cabinets");
+                                        }
+                                        ui.end_row();
+                                        for line in &lines {
+                                            ui.label(&line.part);
+                                            ui.label(line.qty.to_string());
+                                            ui.label(
+                                                RichText::new(line.length.to_string()).monospace(),
+                                            )
+                                            .on_hover_text(line.length.to_exact_string());
+                                            ui.label(
+                                                RichText::new(line.width.to_string()).monospace(),
+                                            )
+                                            .on_hover_text(line.width.to_exact_string());
+                                            ui.label(line.band);
+                                            if has_cabinets {
+                                                ui.label(
+                                                    line.cabinets
+                                                        .iter()
+                                                        .map(u32::to_string)
+                                                        .collect::<Vec<_>>()
+                                                        .join(", "),
+                                                );
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                    });
+                });
+        }
     }
 
     /// The inspector under the tree, showing whatever its one selected node holds.
