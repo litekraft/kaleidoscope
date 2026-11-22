@@ -1,0 +1,16 @@
+id = "01a14f98-58bf-75ce-a7b2-9ea3f4a14608"
+name = "Wall, 1 door"
+source = "Kaleidoscope defaults"
+type = "wall"
+width = 457_200_000
+height = 762_000_000
+depth = 304_800_000
+toe_height = 0
+toe_setback = 0
+top = "full top"
+shelves = 2
+elevation = 1_371_600_000
+
+[[openings]]
+kind = "doors"
+doors = 1

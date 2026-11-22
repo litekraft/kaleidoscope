@@ -1,0 +1,25 @@
+id = "01a14f98-58bf-75ce-a7b2-9ea3f4a14606"
+name = "Base, 3 drawers"
+source = "Kaleidoscope defaults"
+type = "base"
+width = 457_200_000
+height = 876_300_000
+depth = 609_600_000
+toe_height = 101_600_000
+toe_setback = 76_200_000
+top = "stretchers"
+shelves = 0
+elevation = 0
+
+[[openings]]
+kind = "drawer"
+doors = 1
+height = 152_400_000
+
+[[openings]]
+kind = "drawer"
+doors = 1
+
+[[openings]]
+kind = "drawer"
+doors = 1

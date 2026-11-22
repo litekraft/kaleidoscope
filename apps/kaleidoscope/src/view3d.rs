@@ -1159,15 +1159,15 @@ mod tests {
     }
 
     fn base() -> Cabinet {
-        template("Base cabinet")
+        template("Base, 1 door")
     }
 
     fn wall() -> Cabinet {
-        template("Wall cabinet")
+        template("Wall, 2 doors")
     }
 
     fn tall() -> Cabinet {
-        template("Tall cabinet")
+        template("Tall pantry")
     }
 
     /// Cabinets keyed by IDs that sort in the order given, as UUIDv7 IDs sort in creation order.
