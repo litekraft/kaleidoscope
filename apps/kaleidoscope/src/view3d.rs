@@ -333,7 +333,7 @@ pub struct View3d {
     error: Option<String>,
     camera: Camera,
     framing: Option<Framing>,
-    transition: Option<(Framing, Framing, f32)>,
+    transition: Option<(Framing, Framing, f64)>,
     manual_camera: bool,
 }
 
@@ -351,14 +351,17 @@ impl View3d {
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
-            let reset_rect = Rect::from_min_size(
-                pos2(rect.right() - 110.0, rect.top() + 8.0),
-                Vec2::new(102.0, 28.0),
-            );
-            let reset_response = ui.put(reset_rect, Button::new("Reset view"));
+            let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
+            let reset_clicked = rect.width() >= 118.0 && rect.height() >= 44.0 && {
+                let reset_rect = Rect::from_min_size(
+                    pos2(rect.right() - 110.0, rect.top() + 8.0),
+                    Vec2::new(102.0, 28.0),
+                );
+                ui.place(reset_rect, Button::new("Reset view")).clicked()
+            };
             let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let requested = Framing::new(&corners, rect.aspect_ratio());
@@ -379,33 +382,28 @@ impl View3d {
                     .as_ref()
                     .is_none_or(|(_, target, _)| *target != requested);
                 if displayed != requested && needs_transition {
-                    self.transition = Some((displayed, requested, 0.0));
+                    self.transition = Some((displayed, requested, ui.input(|i| i.time)));
                 }
-                if let Some((from, to, elapsed)) = self.transition.as_mut() {
-                    let dt = ui.input(|i| i.unstable_dt).max(0.0);
-                    *elapsed = (*elapsed + dt / 0.33).min(1.0);
-                    let eased = *elapsed * *elapsed * (3.0 - 2.0 * *elapsed);
+                if let Some((from, to, started)) = self.transition {
+                    let progress = (3.0 * (ui.input(|i| i.time) - started)).clamp(0.0, 1.0) as f32;
+                    let eased = progress * progress * (3.0 - 2.0 * progress);
                     self.framing = Some(Framing {
                         target: from.target.lerp(to.target, eased),
                         distance: from.distance + (to.distance - from.distance) * eased,
                         radius: from.radius + (to.radius - from.radius) * eased,
                         aspect: to.aspect,
                     });
-                    if *elapsed >= 1.0 {
-                        self.framing = Some(*to);
+                    if progress >= 1.0 {
+                        self.framing = Some(to);
                         self.transition = None;
                     } else {
                         ui.ctx().request_repaint();
                     }
                 }
             }
-            if reset_response.clicked() {
-                self.camera = Camera::default();
-                self.manual_camera = false;
-                self.transition = None;
-                self.framing = Some(requested);
-            }
-            if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Home)) {
+            if reset_clicked
+                || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Home)))
+            {
                 self.camera = Camera::default();
                 self.manual_camera = false;
                 self.transition = None;
@@ -429,7 +427,10 @@ impl View3d {
                 match drawn {
                     Ok(texture) => {
                         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                        ui.painter().image(texture, rect, uv, Color32::WHITE);
+                        ui.painter().set(
+                            scene_shape,
+                            eframe::egui::Shape::image(texture, rect, uv, Color32::WHITE),
+                        );
                     }
                     Err(error) => self.error = Some(error),
                 }
@@ -903,7 +904,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use eframe::egui::{Modifiers, PointerButton, Pos2, TouchPhase, pos2, vec2};
-    use egui_kittest::Harness;
+    use egui_kittest::{Harness, kittest::Queryable as _};
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
     use kaleidoscope_model::{OpeningSpec, Position};
@@ -1212,6 +1213,68 @@ mod tests {
         app.event(release(end));
         app.event(Event::ModifiersChanged(Modifiers::NONE));
         app.run();
+    }
+
+    #[test]
+    fn framing_eases_with_kitchen_size_until_manual_zoom_then_resumes_on_reset() {
+        let small = kitchen([base()]);
+        let large = kitchen((0..8).map(|_| base()));
+        let mut app = Harness::builder()
+            .with_step_dt(1.0 / 60.0)
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                |ui, (view, cabinets): &mut (View3d, _)| {
+                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                },
+                (View3d::default(), small.clone()),
+            );
+        let initial = app.state().0.framing.expect("initial framing").distance;
+        app.state_mut().1 = large.clone();
+        app.run_steps(5);
+        let growing = app.state().0.framing.expect("easing framing").distance;
+        app.run_steps(25);
+        let grown = app.state().0.framing.expect("settled framing").distance;
+        assert!(
+            initial < growing && growing < grown,
+            "{initial} → {growing} → {grown}"
+        );
+        app.state_mut().1 = small.clone();
+        app.run_steps(5);
+        let shrinking = app.state().0.framing.expect("easing framing").distance;
+        assert!(initial < shrinking && shrinking < grown);
+        app.run_steps(25);
+        assert_eq!(
+            app.state().0.framing.expect("settled framing").distance,
+            initial
+        );
+
+        app.hover_at(pos2(50.0, 150.0));
+        app.run();
+        app.event(Event::Zoom(1.25));
+        app.run();
+        let manual = app.state().0.camera;
+        assert!(manual.distance < Camera::default().distance);
+        app.state_mut().1 = large;
+        app.run_steps(25);
+        assert_eq!(app.state().0.camera, manual);
+        assert_eq!(
+            app.state().0.framing.expect("manual framing").distance,
+            initial
+        );
+
+        app.key_press(Key::Home);
+        app.run();
+        assert_eq!(app.state().0.camera, Camera::default());
+        assert_eq!(
+            app.state().0.framing.expect("reset framing").distance,
+            grown
+        );
+        app.event(Event::Zoom(1.25));
+        app.run();
+        assert!(app.state().0.camera.distance < Camera::default().distance);
+        app.get_by_label("Reset view").click();
+        app.run();
+        assert_eq!(app.state().0.camera, Camera::default());
     }
 
     #[test]
