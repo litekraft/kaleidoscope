@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 
-use crate::{Cabinet, PartBox};
+use crate::{Cabinet, FrontBox, Opening, PartBox};
 
 /// A row of cabinets side by side along the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +37,8 @@ pub struct Placed<'a> {
     pub bounds: Bounds,
     /// Each piece of each listed part, in the list's order.
     pub part_boxes: Vec<PartBox>,
+    /// Each door and drawer front on the face of its box, top to bottom.
+    pub front_boxes: Vec<FrontBox>,
 }
 
 /// A box in the room, square to the wall: x along the wall from its left end, y up from the floor and z out from the wall.
@@ -47,7 +49,11 @@ pub struct Bounds {
 }
 
 /// One room's cabinets in creation order, each numbered and placed along the wall, calculated and never stored (see `docs/decisions.md`, a room lays its cabinets out along one wall). Every list and view reads cabinets, their places and their boxes from here.
-pub fn layout(cabinets: &BTreeMap<EntityId, Cabinet>) -> Vec<Placed<'_>> {
+pub fn layout<'a>(
+    cabinets: &'a BTreeMap<EntityId, Cabinet>,
+    openings: &BTreeMap<EntityId, Opening>,
+) -> Vec<Placed<'a>> {
+    let stacks = stacks(openings);
     let (base, wall): (Vec<_>, Vec<_>) = cabinets
         .iter()
         .partition(|(_, c)| c.spec.elevation == Length::ZERO);
@@ -67,6 +73,7 @@ pub fn layout(cabinets: &BTreeMap<EntityId, Cabinet>) -> Vec<Placed<'_>> {
         .map(|((id, (cabinet, run, span)), number)| {
             let size = cabinet.spec.size;
             let min = [span.left, cabinet.spec.elevation, Length::ZERO];
+            let stack = stacks.get(&id).map_or(&[][..], Vec::as_slice);
             Placed {
                 id,
                 cabinet,
@@ -77,9 +84,23 @@ pub fn layout(cabinets: &BTreeMap<EntityId, Cabinet>) -> Vec<Placed<'_>> {
                     size: [size.width, size.height, size.depth],
                 },
                 part_boxes: cabinet.spec.boxes(min),
+                front_boxes: cabinet.spec.fronts(min, stack),
             }
         })
         .collect()
+}
+
+/// Each cabinet's openings, top to bottom.
+fn stacks(openings: &BTreeMap<EntityId, Opening>) -> BTreeMap<EntityId, Vec<&Opening>> {
+    let mut stacks: BTreeMap<EntityId, Vec<&Opening>> = BTreeMap::new();
+    for opening in openings.values() {
+        stacks.entry(opening.cabinet).or_default().push(opening);
+    }
+    for stack in stacks.values_mut() {
+        // Stable, so openings that share a position, as two people adding at once can, stay in ID order.
+        stack.sort_by(|a, b| a.position.cmp(&b.position));
+    }
+    stacks
 }
 
 /// The stretch of wall a cabinet covers and the height its top reaches.
@@ -176,7 +197,7 @@ mod tests {
 
     /// Each cabinet's run and distance in inches from the wall's left end, in the order laid out.
     fn places(cabinets: &BTreeMap<EntityId, Cabinet>) -> Vec<(Run, f64)> {
-        layout(cabinets)
+        layout(cabinets, &BTreeMap::new())
             .iter()
             .map(|c| (c.run, c.bounds.min[0].as_inches_f64()))
             .collect()
@@ -190,7 +211,7 @@ mod tests {
             (id(7), base(24.0)),
             (id(12), base(36.0)),
         ]);
-        let numbered: Vec<_> = layout(&cabinets)
+        let numbered: Vec<_> = layout(&cabinets, &BTreeMap::new())
             .iter()
             .map(|c| (c.id, c.number, c.cabinet.spec.size.width))
             .collect();
@@ -221,7 +242,10 @@ mod tests {
 
     #[test]
     fn each_cabinets_box_stands_at_its_place_along_the_wall_and_its_elevation() {
-        let boxes: Vec<_> = layout(&kitchen()).iter().map(|c| c.bounds).collect();
+        let boxes: Vec<_> = layout(&kitchen(), &BTreeMap::new())
+            .iter()
+            .map(|c| c.bounds)
+            .collect();
         assert_eq!(
             boxes,
             [
@@ -241,7 +265,7 @@ mod tests {
     #[test]
     fn each_part_stands_in_the_room_at_its_cabinets_place_and_elevation() {
         let cabinets = kitchen();
-        let placed = layout(&cabinets);
+        let placed = layout(&cabinets, &BTreeMap::new());
         // A 30" × 30" × 12" full top with no toe, 48" along the wall and 54" off the floor.
         assert_eq!(
             placed[2].part_boxes,

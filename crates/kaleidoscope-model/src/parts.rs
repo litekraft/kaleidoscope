@@ -8,12 +8,12 @@ use serde::{Serialize, Serializer};
 use crate::cabinet::{FULL_TOP, STRETCHERS, Size, Spec, Toe};
 
 /// `n/d` inches, exact for every fraction down to 1/64".
-const fn inches(n: i64, d: i64) -> Length {
+pub(crate) const fn inches(n: i64, d: i64) -> Length {
     Length::from_nm(25_400_000 * n / d)
 }
 
 /// Every part is 3/4" plywood.
-const T: Length = inches(3, 4);
+pub(crate) const T: Length = inches(3, 4);
 const STRETCHER_WIDTH: Length = inches(4, 1);
 const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);
@@ -311,7 +311,7 @@ mod tests {
         let cabinets = BTreeMap::from([(EntityId::from_u128(1), cabinet)]);
         let Placed {
             bounds, part_boxes, ..
-        } = layout(&cabinets).remove(0);
+        } = layout(&cabinets, &BTreeMap::new()).remove(0);
         (bounds, part_boxes)
     }
 
