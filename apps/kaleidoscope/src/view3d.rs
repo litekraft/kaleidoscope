@@ -1411,15 +1411,11 @@ mod tests {
             );
         let initial = app.state().0.framing.expect("initial framing").distance;
         let assert_corners_fit = |app: &Harness<'_, (View3d, BTreeMap<EntityId, Cabinet>)>| {
-            let (room, _) = furnish(&app.state().1, &BTreeMap::new(), Theme::Dark);
+            let (room, ..) = furnish(&app.state().1, &BTreeMap::new(), Theme::Dark);
             let framing = app.state().0.framing.expect("transition framing");
-            let scene = Scene {
-                view_proj: framing.view_proj(&app.state().0.camera),
-                room,
-                parts: Vec::new(),
-            };
-            for corner in scene.room.iter().flat_map(Instance::corners) {
-                let p = scene.view_proj.project_point3(corner);
+            let view_proj = framing.view_proj(&app.state().0.camera);
+            for corner in room.iter().flat_map(Instance::corners) {
+                let p = view_proj.project_point3(corner);
                 assert!(
                     p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
                     "corner {corner} lands at {p}"
