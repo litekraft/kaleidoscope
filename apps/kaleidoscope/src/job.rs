@@ -44,6 +44,10 @@ pub struct OpenJob {
     name: String,
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
+    /// The cabinet's name field's text, committed as one edit when the field loses focus.
+    cabinet_name: String,
+    /// Focuses the cabinet's name field with its text selected on the next frame.
+    cabinet_name_rename: bool,
     error: Option<String>,
     tree: Tree,
     view: View3d,
@@ -57,8 +61,10 @@ impl OpenJob {
         Ok(OpenJob {
             session,
             name: saved.fields.name.clone(),
-            saved,
             rename: false,
+            cabinet_name: "".to_string(),
+            cabinet_name_rename: false,
+            saved,
             error: None,
             tree: Tree::default(),
             view: View3d::default(),
@@ -139,7 +145,39 @@ impl OpenJob {
                 &placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
             ),
             Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
-                Some(cabinet) => cabinet_values(ui, cabinet),
+                Some(cabinet) => {
+                    let spec = &cabinet.cabinet.spec;
+                    ui.heading(format!("{} {}", cabinet.number, spec.name));
+                    ui.weak(cabinet.run.label());
+                    ui.add_space(SPACE_2);
+                    if !ui.memory(|m| m.focused() == Some(ui.make_persistent_id("cabinet_name"))) {
+                        self.cabinet_name = spec.name.clone();
+                    }
+                    let label = ui.weak("Name");
+                    let mut field = TextEdit::singleline(&mut self.cabinet_name)
+                        .id(ui.make_persistent_id("cabinet_name"))
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    if std::mem::take(&mut self.cabinet_name_rename) {
+                        field.response.request_focus();
+                        field
+                            .state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::select_all_str(&self.cabinet_name)));
+                        field.state.store(ui.ctx(), field.response.id);
+                    }
+                    let response = field.response.response.labelled_by(label.id);
+                    if self.cabinet_name != spec.name
+                        && (response.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)))
+                    {
+                        self.run(
+                            store,
+                            "cabinet.set",
+                            json!({"id": id, "key": "name", "value": {"text": self.cabinet_name}}),
+                        );
+                    }
+                    cabinet_values(ui, cabinet);
+                }
                 None => self.nothing(ui, store),
             },
         }
@@ -270,12 +308,9 @@ fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
     }
 }
 
-/// Everything a shop sets on an MVP cabinet, read only.
+/// Cabinet values, with its name editable.
 fn cabinet_values(ui: &mut Ui, cabinet: &Placed<'_>) {
     let spec = &cabinet.cabinet.spec;
-    ui.heading(format!("{} {}", cabinet.number, spec.name));
-    ui.weak(cabinet.run.label());
-    ui.add_space(SPACE_2);
     egui::Grid::new("cabinet_inspector")
         .num_columns(2)
         .spacing(vec2(SPACE_2, SPACE_1))
