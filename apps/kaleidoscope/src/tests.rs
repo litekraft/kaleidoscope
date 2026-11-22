@@ -152,6 +152,27 @@ fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
 }
 
 #[test]
+fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    assert!(shows(&app, "Panels · 8"));
+    click(&mut app, "Panels · 8");
+    assert!(shows(
+        &app,
+        "All panels 3/4\" plywood. Length runs with the grain."
+    ));
+    assert!(shows(&app, "Part"));
+    assert!(shows(&app, "Qty"));
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
+    click(&mut app, "Panels · 8");
+    assert!(!shows(
+        &app,
+        "All panels 3/4\" plywood. Length runs with the grain."
+    ));
+}
+
+#[test]
 fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
     let mut app = app();
     new_job(&mut app);

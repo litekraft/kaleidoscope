@@ -17,6 +17,7 @@ kaleidoscope-core = { workspace = true }
 kaleidoscope-doc = { workspace = true }
 kaleidoscope-library = { workspace = true }
 kaleidoscope-model = { workspace = true }
+kaleidoscope-report = { workspace = true }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 libsqlite3-sys = { workspace = true }
