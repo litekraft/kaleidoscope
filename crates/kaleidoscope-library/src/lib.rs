@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-pub use cabinet::CabinetTemplate;
+pub use cabinet::{CabinetTemplate, OpeningTemplate};
 pub use hardware::{
     Hinge, HingeBand, HingeFit, Pull, PullFit, ShelfPin, ShelfPinFit, Slide, SlideFit,
 };

@@ -11,3 +11,7 @@ toe_setback = 0
 top = "full top"
 shelves = 2
 elevation = 1_371_600_000 # 54"
+
+[[openings]]
+kind = "doors"
+doors = 2

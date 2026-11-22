@@ -672,7 +672,13 @@ mod tests {
         store.create_job(id, "Smith kitchen", 1_000).unwrap();
         let loaded = store.job(id).unwrap();
         let cab = EntityId::from_u128(10);
-        let mut session = Session::open(loaded.document().unwrap(), Box::new(move || cab));
+        let mut next = 10;
+        let ids = Box::new(move || {
+            let id = EntityId::from_u128(next);
+            next += 1;
+            id
+        });
+        let mut session = Session::open(loaded.document().unwrap(), ids);
         let template = cabinet_templates().unwrap().first().unwrap();
 
         session
@@ -684,12 +690,14 @@ mod tests {
         session
             .execute("cabinet.create", json!({"template": template.id}))
             .unwrap();
+        let openings = Job::read(session.document()).unwrap().openings;
         let edited = Job {
             fields: JobFields {
                 name: "Smith kitchen and bath".into(),
                 status: Status::Build,
             },
             cabinets: BTreeMap::from([(cab, Cabinet::from_template(template))]),
+            openings,
             ..loaded
         };
         let read = Job::read(session.document()).unwrap();
@@ -896,6 +904,10 @@ mod tests {
             .execute("cabinet.create", json!({"template": template.id}))
             .unwrap();
         let cab: EntityId = serde_json::from_value(created["id"].clone()).unwrap();
+        let default = Opening::stack(session.document(), cab).unwrap()[0].0;
+        session
+            .execute("entity.delete", json!({"id": default}))
+            .unwrap();
         let six_inches = Length::from_inches_f64(6.0).unwrap();
         for p in [
             json!({"cabinet": cab, "kind": "drawer", "doors": 1, "height": six_inches}),
