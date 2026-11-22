@@ -14,7 +14,7 @@ use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Cabinet, Opening, Placed, Run, layout};
+use kaleidoscope_model::{Bounds, Cabinet, Opening, Placed, Run, layout};
 
 use crate::theme::SPACE_4;
 
@@ -40,34 +40,97 @@ struct Scene {
 }
 
 /// Every part of every cabinet, and the floor and wall that fit them, in the colours of `theme`.
+#[cfg(test)]
 fn furnish(
     cabinets: &BTreeMap<EntityId, Cabinet>,
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
+    furnish_at(cabinets, openings, theme, &BTreeMap::new())
+}
+
+fn collapsed(bounds: Bounds) -> Bounds {
+    let mut size = bounds.size;
+    size[0] = Length::ZERO;
+    Bounds {
+        min: bounds.min,
+        size,
+    }
+}
+
+#[allow(clippy::indexing_slicing)]
+fn interpolate_bounds(from: Bounds, to: Bounds, progress: f32) -> Bounds {
+    let blend = |a: Length, b: Length| {
+        Length::from_nm((a.nm() as f64 + (b.nm() - a.nm()) as f64 * progress as f64).round() as i64)
+    };
+    Bounds {
+        min: std::array::from_fn(|i| blend(from.min[i], to.min[i])),
+        size: std::array::from_fn(|i| blend(from.size[i], to.size[i])),
+    }
+}
+
+#[allow(clippy::indexing_slicing)]
+fn furnish_at(
+    cabinets: &BTreeMap<EntityId, Cabinet>,
+    openings: &BTreeMap<EntityId, Opening>,
+    theme: Theme,
+    starts: &BTreeMap<EntityId, (Bounds, f32)>,
+) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
-    let placed = layout(cabinets, openings);
+    let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
-    for cabinet in &placed {
-        let carcass = cabinet.part_boxes.iter().map(|b| Instance {
-            min: b.min.map(inches),
-            size: b.size.map(inches),
-            face: BIRCH,
-            edge: shade(BIRCH),
-        });
-        let fronts = cabinet.front_boxes.iter().map(|b| Instance {
-            min: b.min.map(inches),
-            size: b.size.map(inches),
-            face: front,
-            edge: shade(front),
-        });
-        parts.extend(carcass.chain(fronts));
+    let mut far = Vec3::ZERO;
+    for cabinet in &mut placed {
+        let target = cabinet.bounds;
+        let (from, progress) = starts.get(&cabinet.id).copied().unwrap_or((target, 1.0));
+        let old_min = from.min.map(inches);
+        let old_size = from.size.map(inches);
+        let new_min = target.min.map(inches);
+        let new_size = target.size.map(inches);
+        let cabinet_min: [f32; 3] =
+            std::array::from_fn(|i| old_min[i] + (new_min[i] - old_min[i]) * progress);
+        let cabinet_size: [f32; 3] =
+            std::array::from_fn(|i| old_size[i] + (new_size[i] - old_size[i]) * progress);
+        let box_at = |min: [Length; 3], size: [Length; 3]| {
+            if progress >= 1.0 {
+                return Instance {
+                    min: min.map(inches),
+                    size: size.map(inches),
+                    face: BIRCH,
+                    edge: shade(BIRCH),
+                };
+            }
+            let part_min = min.map(inches);
+            let part_size = size.map(inches);
+            let relative: [f32; 3] =
+                std::array::from_fn(|i| (part_min[i] - new_min[i]) / new_size[i]);
+            Instance {
+                min: std::array::from_fn(|i| cabinet_min[i] + relative[i] * cabinet_size[i]),
+                size: std::array::from_fn(|i| part_size[i] / new_size[i] * cabinet_size[i]),
+                face: BIRCH,
+                edge: shade(BIRCH),
+            }
+        };
+        let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, BIRCH));
+        let fronts = cabinet.front_boxes.iter().map(|b| (b.min, b.size, front));
+        for (min, size, face) in carcass.chain(fronts) {
+            let part = Instance {
+                face,
+                edge: shade(face),
+                ..box_at(min, size)
+            };
+            far = far
+                .max(Vec3::from(min.map(inches)) + Vec3::from(size.map(inches)))
+                .max(Vec3::from(part.min) + Vec3::from(part.size));
+            parts.push(part);
+        }
+        cabinet.bounds = interpolate_bounds(from, target, progress);
     }
     let shadows = shadows(&placed, theme);
-    (room(&parts, theme), shadows, parts)
+    (room(far, theme), shadows, parts)
 }
 
 /// One feathered patch beneath each contiguous, level run of cabinets.
@@ -166,11 +229,7 @@ const SMALLEST_ROOM: Vec3 = Vec3::new(96.0, 102.0, 48.0);
 const SLAB: f32 = 1.0;
 
 /// The floor and the wall behind `parts`, both reaching past every part, in plain warm tones for `theme`.
-fn room(parts: &[Instance], theme: Theme) -> [Instance; 2] {
-    let far = parts
-        .iter()
-        .flat_map(Instance::corners)
-        .fold(Vec3::ZERO, Vec3::max);
+fn room(far: Vec3, theme: Theme) -> [Instance; 2] {
     let reach = (far + Vec3::new(0.0, HEADROOM, ROOM_MARGIN)).max(SMALLEST_ROOM);
     let length = reach.x + 2.0 * ROOM_MARGIN;
     let (floor, wall) = match theme {
@@ -434,6 +493,16 @@ pub struct View3d {
     framing: Option<Framing>,
     transition: Option<(Framing, Framing, f64)>,
     manual_camera: bool,
+    displayed: BTreeMap<EntityId, Bounds>,
+    destinations: BTreeMap<EntityId, Bounds>,
+    animations: BTreeMap<EntityId, Animation>,
+    initialized: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Animation {
+    from: Bounds,
+    started: f64,
 }
 
 impl View3d {
@@ -454,7 +523,63 @@ impl View3d {
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
-            let (room, shadows, parts) = furnish(cabinets, openings, ui.ctx().theme());
+            let now = ui.input(|input| input.time);
+            let targets: BTreeMap<_, _> = layout(cabinets, openings)
+                .into_iter()
+                .map(|cabinet| (cabinet.id, cabinet.bounds))
+                .collect();
+            let first_frame = !self.initialized;
+            self.initialized = true;
+            for (&id, &target) in &targets {
+                if first_frame {
+                    self.displayed.insert(id, target);
+                    self.destinations.insert(id, target);
+                } else if self.destinations.get(&id) != Some(&target) {
+                    let from = self
+                        .displayed
+                        .get(&id)
+                        .copied()
+                        .unwrap_or_else(|| collapsed(target));
+                    self.destinations.insert(id, target);
+                    self.animations.insert(id, Animation { from, started: now });
+                }
+            }
+            self.displayed.retain(|id, _| targets.contains_key(id));
+            self.destinations.retain(|id, _| targets.contains_key(id));
+            self.animations.retain(|id, _| targets.contains_key(id));
+            let mut starts = BTreeMap::new();
+            let mut finished = Vec::new();
+            let progress = |id: EntityId, target: Bounds| {
+                let animation = self.animations.get(&id).copied();
+                let Some(animation) = animation else {
+                    return (target, 1.0);
+                };
+                let elapsed = (now - animation.started).max(0.0);
+                let progress = (elapsed / 0.25).min(1.0) as f32;
+                if progress >= 1.0 {
+                    (target, 1.0)
+                } else {
+                    (animation.from, progress)
+                }
+            };
+            for (&id, &target) in &targets {
+                let destination = self.destinations.get(&id).copied().unwrap_or(target);
+                let (from, progress) = progress(id, destination);
+                starts.insert(id, (from, progress));
+                let done = progress >= 1.0;
+                self.displayed
+                    .insert(id, interpolate_bounds(from, target, progress));
+                if done {
+                    finished.push(id);
+                }
+            }
+            for id in finished {
+                self.animations.remove(&id);
+            }
+            if !self.animations.is_empty() {
+                ui.ctx().request_repaint();
+            }
+            let (room, shadows, parts) = furnish_at(cabinets, openings, ui.ctx().theme(), &starts);
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset_clicked = rect.width() >= 118.0 && rect.height() >= 44.0 && {
                 let reset_rect = Rect::from_min_size(
@@ -1217,6 +1342,111 @@ mod tests {
             kitchen(long),
             kitchen([wall(), big]),
         ]
+    }
+
+    #[test]
+    fn production_view_glides_retargets_and_settles() {
+        let context = eframe::egui::Context::default();
+        let mut view = View3d::default();
+        let mut cabinets = kitchen([base(), base()]);
+        let openings = BTreeMap::new();
+        let frame = |time: f64, view: &mut View3d, cabinets: &BTreeMap<EntityId, Cabinet>| {
+            let mut output = context.run_ui(
+                eframe::egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| view.ui(ui, None, cabinets, &openings),
+            );
+            output.textures_delta.clear();
+        };
+        frame(0.0, &mut view, &BTreeMap::new());
+        frame(0.01, &mut view, &cabinets);
+        let id = EntityId::from_u128(1);
+        assert_eq!(view.displayed[&id].size[0], Length::ZERO);
+        assert_eq!(view.displayed[&id].min, view.destinations[&id].min);
+        frame(0.27, &mut view, &cabinets);
+        assert_eq!(view.displayed, view.destinations);
+        let first = view.displayed.clone();
+        cabinets
+            .get_mut(&EntityId::from_u128(1))
+            .unwrap()
+            .spec
+            .size
+            .width = Length::from_inches_f64(40.0).unwrap();
+        frame(0.3, &mut view, &cabinets);
+        assert!(!view.animations.is_empty());
+        frame(0.4, &mut view, &cabinets);
+        let moving = view.displayed[&EntityId::from_u128(1)];
+        assert_ne!(moving, first[&EntityId::from_u128(1)]);
+        cabinets
+            .get_mut(&EntityId::from_u128(1))
+            .unwrap()
+            .spec
+            .size
+            .width = Length::from_inches_f64(20.0).unwrap();
+        frame(0.5, &mut view, &cabinets);
+        assert_eq!(view.animations[&EntityId::from_u128(1)].from, moving);
+        frame(0.8, &mut view, &cabinets);
+        assert!(view.animations.is_empty());
+        assert_eq!(view.displayed, view.destinations);
+    }
+
+    #[test]
+    fn a_new_cabinet_starts_collapsed_at_its_left_edge() {
+        let target = Bounds {
+            min: [
+                Length::from_nm(10),
+                Length::from_nm(20),
+                Length::from_nm(30),
+            ],
+            size: [
+                Length::from_nm(40),
+                Length::from_nm(50),
+                Length::from_nm(60),
+            ],
+        };
+        let start = collapsed(target);
+        assert_eq!(start.min, target.min);
+        assert_eq!(start.size, [Length::ZERO, target.size[1], target.size[2]]);
+    }
+
+    #[test]
+    fn cabinet_bounds_interpolate_size_and_movement() {
+        let from = Bounds {
+            min: [Length::ZERO; 3],
+            size: [Length::from_nm(10); 3],
+        };
+        let to = Bounds {
+            min: [Length::from_nm(20); 3],
+            size: [Length::from_nm(30); 3],
+        };
+        assert_eq!(
+            interpolate_bounds(from, to, 0.5),
+            Bounds {
+                min: [Length::from_nm(10); 3],
+                size: [Length::from_nm(20); 3],
+            }
+        );
+    }
+
+    #[test]
+    fn interrupted_glide_can_retarget_from_its_displayed_bounds() {
+        let first = Bounds {
+            min: [Length::ZERO; 3],
+            size: [Length::from_nm(10); 3],
+        };
+        let target = Bounds {
+            min: [Length::from_nm(20); 3],
+            size: [Length::from_nm(30); 3],
+        };
+        let displayed = interpolate_bounds(first, target, 0.4);
+        let next = Bounds {
+            min: [Length::from_nm(5); 3],
+            size: [Length::from_nm(15); 3],
+        };
+        assert_eq!(interpolate_bounds(displayed, next, 0.0), displayed);
+        assert_eq!(interpolate_bounds(displayed, next, 1.0), next);
     }
 
     #[test]
