@@ -33,7 +33,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-fn unreadable(command: &str, id: EntityId) -> CommandError {
+pub(crate) fn unreadable(command: &str, id: EntityId) -> CommandError {
     CommandError::bad_params(
         command,
         format!("opening {id} has a value that cannot be read"),

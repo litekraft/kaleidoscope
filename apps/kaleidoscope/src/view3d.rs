@@ -14,7 +14,7 @@ use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Cabinet, layout};
+use kaleidoscope_model::{Cabinet, Opening, layout};
 
 use crate::theme::SPACE_4;
 
@@ -38,17 +38,31 @@ struct Scene {
 }
 
 /// Every part of every cabinet, and the floor and wall that fit them, in the colours of `theme`.
-fn furnish(cabinets: &BTreeMap<EntityId, Cabinet>, theme: Theme) -> ([Instance; 2], Vec<Instance>) {
-    let parts: Vec<Instance> = layout(cabinets)
-        .into_iter()
-        .flat_map(|c| c.part_boxes)
-        .map(|b| Instance {
+fn furnish(
+    cabinets: &BTreeMap<EntityId, Cabinet>,
+    openings: &BTreeMap<EntityId, Opening>,
+    theme: Theme,
+) -> ([Instance; 2], Vec<Instance>) {
+    let front = match theme {
+        Theme::Light => FRONT_LIGHT,
+        Theme::Dark => FRONT_DARK,
+    };
+    let mut parts = Vec::new();
+    for cabinet in layout(cabinets, openings) {
+        let carcass = cabinet.part_boxes.into_iter().map(|b| Instance {
             min: b.min.map(inches),
             size: b.size.map(inches),
             face: BIRCH,
             edge: shade(BIRCH),
-        })
-        .collect();
+        });
+        let fronts = cabinet.front_boxes.into_iter().map(|b| Instance {
+            min: b.min.map(inches),
+            size: b.size.map(inches),
+            face: front,
+            edge: shade(front),
+        });
+        parts.extend(carcass.chain(fronts));
+    }
     (room(&parts, theme), parts)
 }
 
@@ -292,6 +306,9 @@ impl Framing {
 }
 
 const BIRCH: [f32; 4] = [0.86, 0.76, 0.6, 1.0];
+/// Painted warm white, and a little darker in the dark theme.
+const FRONT_LIGHT: [f32; 4] = [0.95, 0.92, 0.86, 1.0];
+const FRONT_DARK: [f32; 4] = [0.8, 0.77, 0.72, 1.0];
 const EDGE_SHADE: f32 = 0.6;
 
 /// The darker shade of `colour` that its box's edges are drawn in.
@@ -323,6 +340,7 @@ impl View3d {
         ui: &mut Ui,
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
+        openings: &BTreeMap<EntityId, Opening>,
     ) {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
@@ -332,7 +350,7 @@ impl View3d {
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
-            let (room, parts) = furnish(cabinets, ui.ctx().theme());
+            let (room, parts) = furnish(cabinets, openings, ui.ctx().theme());
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let framing = Framing::new(&corners, rect.aspect_ratio());
             self.camera.input(ui, &response, &framing, rect);
@@ -830,6 +848,7 @@ mod tests {
     use egui_kittest::Harness;
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
+    use kaleidoscope_model::{OpeningSpec, Position};
 
     use super::*;
 
@@ -855,14 +874,32 @@ mod tests {
         (1..).map(EntityId::from_u128).zip(cabinets).collect()
     }
 
-    /// `cabinets` in a room of `theme`, in a viewport of `aspect`, seen from `camera`.
+    /// An opening on the first cabinet, which takes an equal share of the front.
+    fn opening(kind: &str, doors: u8) -> Opening {
+        Opening {
+            cabinet: EntityId::from_u128(1),
+            position: Position::first(),
+            spec: OpeningSpec {
+                kind: kind.into(),
+                doors,
+                height: None,
+            },
+        }
+    }
+
+    fn openings(openings: impl IntoIterator<Item = Opening>) -> BTreeMap<EntityId, Opening> {
+        (100..).map(EntityId::from_u128).zip(openings).collect()
+    }
+
+    /// `cabinets` with `openings` in a room of `theme`, in a viewport of `aspect`, seen from `camera`.
     fn framed(
         cabinets: &BTreeMap<EntityId, Cabinet>,
+        openings: &BTreeMap<EntityId, Opening>,
         aspect: f32,
         theme: Theme,
         camera: &Camera,
     ) -> Scene {
-        let (room, parts) = furnish(cabinets, theme);
+        let (room, parts) = furnish(cabinets, openings, theme);
         let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
         let framing = Framing::new(&corners, aspect);
         Scene {
@@ -873,13 +910,19 @@ mod tests {
     }
 
     fn scene(cabinets: &BTreeMap<EntityId, Cabinet>) -> Scene {
-        framed(cabinets, 1.6, Theme::Light, &Camera::default())
+        framed(
+            cabinets,
+            &BTreeMap::new(),
+            1.6,
+            Theme::Light,
+            &Camera::default(),
+        )
     }
 
     #[test]
     fn every_part_in_the_room_draws_as_a_birch_box() {
         let cabinets = kitchen([base(), wall(), tall()]);
-        let boxes: Vec<_> = layout(&cabinets)
+        let boxes: Vec<_> = layout(&cabinets, &BTreeMap::new())
             .into_iter()
             .flat_map(|c| c.part_boxes)
             .map(|b| (b.min.map(inches), b.size.map(inches)))
@@ -888,6 +931,37 @@ mod tests {
         let drawn: Vec<_> = parts.iter().map(|p| (p.min, p.size)).collect();
         assert_eq!(drawn, boxes);
         assert!(parts.iter().all(|p| p.face == BIRCH), "{parts:?}");
+    }
+
+    #[test]
+    fn fronts_paint_warm_white_and_darken_a_little_in_the_dark_theme() {
+        let cabinets = kitchen([base()]);
+        let openings = openings([opening("doors", 1)]);
+        let front = |scene: &Scene, colour: [f32; 4]| {
+            scene.parts.iter().filter(|p| p.face == colour).count()
+        };
+        let light = framed(&cabinets, &openings, 1.6, Theme::Light, &Camera::default());
+        let dark = framed(&cabinets, &openings, 1.6, Theme::Dark, &Camera::default());
+        assert_eq!(front(&light, FRONT_LIGHT), 1);
+        assert_eq!(front(&dark, FRONT_DARK), 1);
+        let lightness = |colour: [f32; 4]| colour[..3].iter().sum::<f32>();
+        assert!(lightness(FRONT_DARK) < lightness(FRONT_LIGHT));
+        assert!(lightness(FRONT_DARK) > lightness(FRONT_LIGHT) / 2.0);
+    }
+
+    #[test]
+    fn adding_or_removing_a_front_shows_in_the_very_next_frame() {
+        let cabinets = kitchen([base()]);
+        let bare = scene(&cabinets);
+        let fronted = framed(
+            &cabinets,
+            &openings([opening("doors", 1)]),
+            1.6,
+            Theme::Light,
+            &Camera::default(),
+        );
+        assert_eq!(fronted.parts.len(), bare.parts.len() + 1);
+        assert_eq!(scene(&cabinets).parts, bare.parts);
     }
 
     #[test]
@@ -952,8 +1026,20 @@ mod tests {
     #[test]
     fn the_floor_and_wall_darken_in_the_dark_theme_and_the_birch_stays() {
         let cabinets = kitchen([base(), wall()]);
-        let light = framed(&cabinets, 1.6, Theme::Light, &Camera::default());
-        let dark = framed(&cabinets, 1.6, Theme::Dark, &Camera::default());
+        let light = framed(
+            &cabinets,
+            &BTreeMap::new(),
+            1.6,
+            Theme::Light,
+            &Camera::default(),
+        );
+        let dark = framed(
+            &cabinets,
+            &BTreeMap::new(),
+            1.6,
+            Theme::Dark,
+            &Camera::default(),
+        );
         let lightness = |b: &Instance| b.face[..3].iter().sum::<f32>();
         for (light, dark) in light.room.iter().zip(&dark.room) {
             assert!(lightness(dark) < lightness(light) / 2.0, "{dark:?}");
@@ -987,7 +1073,13 @@ mod tests {
     fn the_home_view_fits_the_floor_and_wall_snugly_in_frame() {
         for cabinets in kitchens() {
             for aspect in [0.5, 1.6, 3.0] {
-                let scene = framed(&cabinets, aspect, Theme::Dark, &Camera::default());
+                let scene = framed(
+                    &cabinets,
+                    &BTreeMap::new(),
+                    aspect,
+                    Theme::Dark,
+                    &Camera::default(),
+                );
                 let mut reach = 0.0_f32;
                 for corner in scene.room.iter().flat_map(Instance::corners) {
                     let p = scene.view_proj.project_point3(corner);
@@ -1023,7 +1115,7 @@ mod tests {
             .build_ui_state(
                 move |ui, view: &mut View3d| {
                     ui.allocate_ui(vec2(200.0, 200.0), |ui| {
-                        view.ui(ui, None, &cabinets);
+                        view.ui(ui, None, &cabinets, &BTreeMap::new());
                     });
                 },
                 View3d::default(),

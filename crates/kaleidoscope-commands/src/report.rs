@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::layout;
+use kaleidoscope_model::{Opening, layout};
 use kaleidoscope_report::panel_lines;
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -35,7 +35,9 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         cabinet_entity(s, "report.panels", id)?;
     }
     let cabinets = read_cabinets(s, "report.panels")?;
-    let parts: Vec<_> = layout(&cabinets)
+    let openings =
+        Opening::all(s.document()).map_err(|id| crate::opening::unreadable("report.panels", id))?;
+    let parts: Vec<_> = layout(&cabinets, &openings)
         .into_iter()
         .filter(|c| p.ids.contains(&c.id))
         .map(|c| (c.number, c.cabinet.spec.parts().parts))

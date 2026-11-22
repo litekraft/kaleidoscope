@@ -566,7 +566,7 @@ fn removing_a_cabinet_closes_its_gap_and_resizing_one_shifts_the_rest_of_its_run
     )
     .unwrap();
     let cabinets = Cabinet::all(s.document()).unwrap();
-    let lefts: Vec<_> = layout(&cabinets)
+    let lefts: Vec<_> = layout(&cabinets, &BTreeMap::new())
         .iter()
         .map(|c| (c.id, Value::Length(c.bounds.min[0])))
         .collect();

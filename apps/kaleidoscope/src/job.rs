@@ -102,7 +102,8 @@ impl OpenJob {
                 .default_size(TREE_HEIGHT)
                 .show(ui, |ui| {
                     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        self.tree.ui(ui, &job.room.name, &layout(&job.cabinets))
+                        self.tree
+                            .ui(ui, &job.room.name, &layout(&job.cabinets, &job.openings))
                     });
                 });
             egui::CentralPanel::default()
@@ -121,10 +122,10 @@ impl OpenJob {
                 });
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
-        let cabinets = self.job().cabinets;
+        let job = self.job();
         shell::canvas(ui, |ui| {
-            self.view.ui(ui, render_state, &cabinets);
-            if cabinets.is_empty() {
+            self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
         });
