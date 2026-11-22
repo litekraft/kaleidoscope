@@ -352,10 +352,10 @@ impl View3d {
             .round_to_pixels(ui.pixels_per_point());
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let reset_rect = Rect::from_min_size(
-                pos2(rect.right() - 110.0, rect.top() - 36.0),
+                pos2(rect.right() - 110.0, rect.top() + 8.0),
                 Vec2::new(102.0, 28.0),
             );
-            ui.put(reset_rect, Button::new("Reset view"));
+            let reset_response = ui.put(reset_rect, Button::new("Reset view"));
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
@@ -382,7 +382,8 @@ impl View3d {
                     self.transition = Some((displayed, requested, 0.0));
                 }
                 if let Some((from, to, elapsed)) = self.transition.as_mut() {
-                    *elapsed = (*elapsed + 1.0 / 60.0).min(1.0);
+                    let dt = ui.input(|i| i.unstable_dt).max(0.0);
+                    *elapsed = (*elapsed + dt / 0.33).min(1.0);
                     let eased = *elapsed * *elapsed * (3.0 - 2.0 * *elapsed);
                     self.framing = Some(Framing {
                         target: from.target.lerp(to.target, eased),
@@ -398,14 +399,7 @@ impl View3d {
                     }
                 }
             }
-            let framing = self.framing.unwrap_or(requested);
-            let reset_clicked = ui.input(|i| {
-                i.pointer.any_released()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|p| reset_rect.contains(p))
-            });
-            if reset_clicked {
+            if reset_response.clicked() {
                 self.camera = Camera::default();
                 self.manual_camera = false;
                 self.transition = None;
@@ -417,6 +411,7 @@ impl View3d {
                 self.transition = None;
                 self.framing = Some(requested);
             }
+            let framing = self.framing.unwrap_or(requested);
             let scene = Scene {
                 view_proj: framing.view_proj(&self.camera),
                 room,
@@ -1234,8 +1229,8 @@ mod tests {
 
         drag(
             &mut app,
-            pos2(100.0, 100.0),
-            pos2(140.0, 120.0),
+            pos2(50.0, 150.0),
+            pos2(90.0, 170.0),
             PointerButton::Primary,
             Modifiers::NONE,
         );
@@ -1256,8 +1251,8 @@ mod tests {
             let mut app = harness(kitchen([base()]));
             drag(
                 &mut app,
-                pos2(100.0, 100.0),
-                pos2(140.0, 120.0),
+                pos2(50.0, 150.0),
+                pos2(90.0, 170.0),
                 button,
                 modifiers,
             );
@@ -1274,7 +1269,7 @@ mod tests {
     #[test]
     fn a_two_finger_scroll_pans_while_the_wheel_and_pinch_zoom() {
         let mut app = harness(kitchen([base()]));
-        app.hover_at(pos2(100.0, 100.0));
+        app.hover_at(pos2(50.0, 150.0));
         app.run();
         let home = app.state().camera;
         let scroll = |delta, unit, source| Event::MouseWheel {
