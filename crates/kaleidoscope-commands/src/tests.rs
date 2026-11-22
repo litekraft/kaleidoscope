@@ -101,7 +101,7 @@ fn new_entities_take_their_ids_from_the_id_source() {
     let wall = id_of(&s.execute("entity.create", json!({"kind": "wall"})).unwrap());
     assert_eq!(
         [cab, wall],
-        [EntityId::from_u128(1), EntityId::from_u128(2)]
+        [EntityId::from_u128(1), EntityId::from_u128(3)]
     );
 }
 
@@ -370,8 +370,8 @@ fn every_cabinet_property_reads_back_from_the_document() {
 #[test]
 fn a_job_reopens_with_its_cabinets_and_openings() {
     let mut s = job_session();
-    let cab = base_cabinet(&mut s);
-    base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
+    empty_base_cabinet(&mut s);
     add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
     add_opening(&mut s, cab, &opening_spec("doors", 2, None));
     let job = Job::read(s.document()).unwrap();
@@ -544,6 +544,14 @@ fn base_cabinet(s: &mut Session) -> EntityId {
         &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
             .unwrap(),
     )
+}
+
+/// A cabinet with its shipped opening removed, for tests that construct a stack from empty.
+fn empty_base_cabinet(s: &mut Session) -> EntityId {
+    let cab = base_cabinet(s);
+    let opening = stack(s, cab).into_iter().next().unwrap().0;
+    s.execute("entity.delete", json!({"id": opening})).unwrap();
+    cab
 }
 
 /// 30" wide, 54" off the floor.
@@ -857,12 +865,6 @@ fn opening_spec(kind: &str, doors: u8, height: Option<f64>) -> OpeningSpec {
 
 /// Adds an opening to the bottom of `cab` and returns its ID. A `None` height takes an equal share.
 fn add_opening(s: &mut Session, cab: EntityId, spec: &OpeningSpec) -> EntityId {
-    // These tests build custom stacks; remove the shipped base-template default first.
-    let defaults = stack(s, cab);
-    if defaults.len() == 1 && defaults[0].1 == opening_spec("doors", 1, None) {
-        s.execute("entity.delete", json!({"id": defaults[0].0}))
-            .unwrap();
-    }
     let mut p = json!({"cabinet": cab, "kind": spec.kind, "doors": spec.doors});
     if let Some(height) = spec.height {
         p["height"] = json!(height);
@@ -882,7 +884,7 @@ fn stack(s: &Session, cab: EntityId) -> Vec<(EntityId, OpeningSpec)> {
 #[test]
 fn opening_add_puts_each_opening_at_the_bottom_of_its_cabinet() {
     let mut s = job_session_counting_down();
-    let (cab, other) = (base_cabinet(&mut s), base_cabinet(&mut s));
+    let (cab, other) = (empty_base_cabinet(&mut s), empty_base_cabinet(&mut s));
     let specs = [
         opening_spec("drawer", 1, Some(6.0)),
         opening_spec("drawer", 1, None),
@@ -906,7 +908,7 @@ fn opening_add_puts_each_opening_at_the_bottom_of_its_cabinet() {
 #[test]
 fn openings_keep_the_order_they_were_added_in_however_many_there_are() {
     let mut s = job_session_counting_down();
-    let cab = base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
     let added: Vec<(EntityId, OpeningSpec)> = (1..=200)
         .map(|n| {
             let spec = opening_spec("drawer", 1, Some(f64::from(n) / 32.0));
@@ -919,7 +921,7 @@ fn openings_keep_the_order_they_were_added_in_however_many_there_are() {
 #[test]
 fn opening_add_takes_any_kind_and_refuses_values_that_break_the_opening() {
     let mut s = job_session();
-    let cab = base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
     let zone = id_of(&s.execute("entity.create", json!({"kind": "zone"})).unwrap());
     let cases = [
         json!({"cabinet": cab, "kind": "doors", "doors": 0}),
@@ -958,7 +960,7 @@ fn opening_add_takes_any_kind_and_refuses_values_that_break_the_opening() {
 #[test]
 fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
     let mut s = job_session();
-    let cab = base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
     let top = add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
     let bottom = add_opening(&mut s, cab, &opening_spec("doors", 1, None));
     let mut set = |p: Json| s.execute("opening.set", p).unwrap();
@@ -994,7 +996,7 @@ fn opening_set_edits_kind_doors_and_height_in_place_as_undo_steps() {
 #[test]
 fn opening_set_refuses_values_that_break_the_opening_and_changes_nothing() {
     let mut s = job_session();
-    let cab = base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
     let id = add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
     let cases = [
         json!({"id": id, "doors": 0}),
@@ -1025,7 +1027,7 @@ fn opening_set_refuses_values_that_break_the_opening_and_changes_nothing() {
 #[test]
 fn deleting_a_cabinet_deletes_its_openings_and_one_undo_restores_both() {
     let mut s = job_session();
-    let (cab, kept) = (base_cabinet(&mut s), base_cabinet(&mut s));
+    let (cab, kept) = (empty_base_cabinet(&mut s), empty_base_cabinet(&mut s));
     add_opening(&mut s, cab, &opening_spec("drawer", 1, Some(6.0)));
     add_opening(&mut s, cab, &opening_spec("doors", 2, None));
     let other = add_opening(&mut s, kept, &opening_spec("doors", 1, None));
@@ -1043,7 +1045,7 @@ fn deleting_a_cabinet_deletes_its_openings_and_one_undo_restores_both() {
 #[test]
 fn deleting_an_opening_leaves_the_rest_in_order_and_adding_still_goes_to_the_bottom() {
     let mut s = job_session_counting_down();
-    let cab = base_cabinet(&mut s);
+    let cab = empty_base_cabinet(&mut s);
     let [top, middle, bottom] = [6.0, 9.0, 12.0].map(|h| opening_spec("drawer", 1, Some(h)));
     let top = (add_opening(&mut s, cab, &top), top);
     let middle = add_opening(&mut s, cab, &middle);
