@@ -392,6 +392,7 @@ pub struct View3d {
     error: Option<String>,
     camera: Camera,
     displayed: BTreeMap<EntityId, Bounds>,
+    destinations: BTreeMap<EntityId, Bounds>,
     animations: BTreeMap<EntityId, Animation>,
 }
 
@@ -427,16 +428,19 @@ impl View3d {
             for (&id, &target) in &targets {
                 if first_frame {
                     self.displayed.insert(id, target);
-                } else if self.displayed.get(&id) != Some(&target) {
+                    self.destinations.insert(id, target);
+                } else if self.destinations.get(&id) != Some(&target) {
                     let from = self
                         .displayed
                         .get(&id)
                         .copied()
                         .unwrap_or_else(|| collapsed(target));
+                    self.destinations.insert(id, target);
                     self.animations.insert(id, Animation { from, started: now });
                 }
             }
             self.displayed.retain(|id, _| targets.contains_key(id));
+            self.destinations.retain(|id, _| targets.contains_key(id));
             self.animations.retain(|id, _| targets.contains_key(id));
             let mut starts = BTreeMap::new();
             let mut finished = Vec::new();
@@ -454,7 +458,8 @@ impl View3d {
                 }
             };
             for (&id, &target) in &targets {
-                let (from, progress) = progress(id, target);
+                let destination = self.destinations.get(&id).copied().unwrap_or(target);
+                let (from, progress) = progress(id, destination);
                 starts.insert(id, (from, progress));
                 let done = progress >= 1.0;
                 self.displayed
@@ -1125,6 +1130,48 @@ mod tests {
             kitchen(long),
             kitchen([wall(), big]),
         ]
+    }
+
+    #[test]
+    fn production_view_glides_retargets_and_settles() {
+        let context = eframe::egui::Context::default();
+        let mut view = View3d::default();
+        let mut cabinets = kitchen([base(), base()]);
+        let openings = BTreeMap::new();
+        let frame = |time: f64, view: &mut View3d, cabinets: &BTreeMap<EntityId, Cabinet>| {
+            let mut output = context.run_ui(
+                eframe::egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| view.ui(ui, None, cabinets, &openings),
+            );
+            output.textures_delta.clear();
+        };
+        frame(0.0, &mut view, &cabinets);
+        let first = view.displayed.clone();
+        cabinets
+            .get_mut(&EntityId::from_u128(1))
+            .unwrap()
+            .spec
+            .size
+            .width = Length::from_inches_f64(40.0).unwrap();
+        frame(0.1, &mut view, &cabinets);
+        assert!(!view.animations.is_empty());
+        frame(0.2, &mut view, &cabinets);
+        let moving = view.displayed[&EntityId::from_u128(1)];
+        assert_ne!(moving, first[&EntityId::from_u128(1)]);
+        cabinets
+            .get_mut(&EntityId::from_u128(1))
+            .unwrap()
+            .spec
+            .size
+            .width = Length::from_inches_f64(20.0).unwrap();
+        frame(0.3, &mut view, &cabinets);
+        assert_eq!(view.animations[&EntityId::from_u128(1)].from, moving);
+        frame(0.6, &mut view, &cabinets);
+        assert!(view.animations.is_empty());
+        assert_eq!(view.displayed, view.destinations);
     }
 
     #[test]
