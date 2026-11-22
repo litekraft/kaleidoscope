@@ -5,7 +5,10 @@ use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
-use eframe::egui::{Color32, Frame, Rect, TextureId, Theme, Ui, Vec2, pos2};
+use eframe::egui::{
+    Color32, Event, Frame, MouseWheelSource, MouseWheelUnit, PointerButton, Rect, Response, Role,
+    Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
+};
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
@@ -34,27 +37,19 @@ struct Scene {
     parts: Vec<Instance>,
 }
 
-impl Scene {
-    /// Every part where the room lays it out, on a floor and wall that fit them, in the colours of `theme`.
-    fn new(cabinets: &BTreeMap<EntityId, Cabinet>, aspect: f32, theme: Theme) -> Self {
-        let parts: Vec<Instance> = layout(cabinets)
-            .into_iter()
-            .flat_map(|c| c.part_boxes)
-            .map(|b| Instance {
-                min: b.min.map(inches),
-                size: b.size.map(inches),
-                face: BIRCH,
-                edge: shade(BIRCH),
-            })
-            .collect();
-        let room = room(&parts, theme);
-        let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
-        Scene {
-            view_proj: home_view(&corners, aspect),
-            room,
-            parts,
-        }
-    }
+/// Every part of every cabinet, and the floor and wall that fit them, in the colours of `theme`.
+fn furnish(cabinets: &BTreeMap<EntityId, Cabinet>, theme: Theme) -> ([Instance; 2], Vec<Instance>) {
+    let parts: Vec<Instance> = layout(cabinets)
+        .into_iter()
+        .flat_map(|c| c.part_boxes)
+        .map(|b| Instance {
+            min: b.min.map(inches),
+            size: b.size.map(inches),
+            face: BIRCH,
+            edge: shade(BIRCH),
+        })
+        .collect();
+    (room(&parts, theme), parts)
 }
 
 /// The floor and wall reach this far past the cabinets at each end, and the floor this far in front of them.
@@ -114,33 +109,186 @@ const HOME_UP: f32 = 16.0_f32.to_radians();
 const FRAME_PAD: f32 = 1.08;
 /// The least distance from the eye to any point, in inches, so the near plane never reaches zero.
 const MIN_DEPTH: f32 = 1.0;
+/// How far a point of drag turns the view.
+const ORBIT_PER_POINT: f32 = 0.3;
+/// How far the view may turn from straight on, and how high and low it may look.
+const MAX_RIGHT: f32 = 85.0;
+const MIN_UP: f32 = 0.0;
+const MAX_UP: f32 = 75.0;
+/// How close and how far the eye may sit, as a fraction of the distance that frames the room.
+const NEAREST: f32 = 0.1;
+const FARTHEST: f32 = 10.0;
+/// A line and a page of wheel, in points.
+const POINTS_PER_LINE: f32 = 50.0;
+const POINTS_PER_PAGE: f32 = 400.0;
+/// How much a point of wheel moves the eye, on a log scale.
+const WHEEL_ZOOM_PER_POINT: f32 = 0.005;
 
-/// Looks at the middle of `points` from the home direction, as close as fits every point in a viewport of `aspect`.
-fn home_view(points: &[Vec3], aspect: f32) -> Mat4 {
-    let (right_sin, right_cos) = HOME_RIGHT.sin_cos();
-    let (up_sin, up_cos) = HOME_UP.sin_cos();
-    let back = Vec3::new(up_cos * right_sin, up_sin, up_cos * right_cos);
-    let right = Vec3::new(right_cos, 0.0, -right_sin);
-    let up = back.cross(right);
-    let target = points
-        .iter()
-        .map(|&p| (p, p))
-        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
-        .map_or(Vec3::ZERO, |(min, max)| (min + max) / 2.0);
-    let half_lens = (LENS / 2.0).tan();
-    let points = points.iter().map(|&p| p - target);
-    // A point `toward` the camera from the target sits that much nearer the eye, so it needs that much more room.
-    let distance = points.clone().fold(MIN_DEPTH, |distance, c| {
-        let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
-        let toward = c.dot(back);
-        distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
-    });
-    let (nearest, farthest) = points
-        .map(|c| distance - c.dot(back))
-        .fold((distance, distance), |(n, f), d| (n.min(d), f.max(d)));
-    let eye = target + back * distance;
-    glam::camera::rh::proj::directx::perspective(LENS, aspect, nearest / 2.0, farthest * 2.0)
-        * glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Y)
+/// Where the shop looks from: around the room's middle, as close as they have zoomed, and panned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Camera {
+    /// Degrees right of straight on.
+    right: f32,
+    /// Degrees up from level.
+    up: f32,
+    /// The eye's distance, as a fraction of the distance that frames the room.
+    distance: f32,
+    /// How far the room's middle is moved from where it frames itself, in inches.
+    pan: Vec3,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            right: HOME_RIGHT.to_degrees(),
+            up: HOME_UP.to_degrees(),
+            distance: 1.0,
+            pan: Vec3::ZERO,
+        }
+    }
+}
+
+impl Camera {
+    /// The eye's direction from the room's middle, and the view's right and up.
+    fn directions(self) -> (Vec3, Vec3, Vec3) {
+        let (right_sin, right_cos) = self.right.to_radians().sin_cos();
+        let (up_sin, up_cos) = self.up.to_radians().sin_cos();
+        let back = Vec3::new(up_cos * right_sin, up_sin, up_cos * right_cos);
+        let right = Vec3::new(right_cos, 0.0, -right_sin);
+        (back, right, back.cross(right))
+    }
+
+    /// Applies this frame's drags, scrolls and pinches over `response`, which covers `rect`.
+    fn input(&mut self, ui: &Ui, response: &Response, framing: &Framing, rect: Rect) {
+        let drag = response.drag_delta();
+        if drag != Vec2::ZERO {
+            let shift = ui.input(|i| i.modifiers.shift);
+            let panning = response.dragged_by(PointerButton::Secondary)
+                || response.dragged_by(PointerButton::Middle)
+                || (shift && response.dragged_by(PointerButton::Primary));
+            if panning {
+                self.pan_by(drag, framing, rect.height());
+            } else if response.dragged_by(PointerButton::Primary) {
+                self.orbit_by(drag);
+            }
+        }
+        if !response.hovered() {
+            return;
+        }
+        let zoom_modifier = ui.ctx().options(|o| o.input_options.zoom_modifier);
+        let (scroll, wheel) = ui.input(|i| {
+            let mut scroll = Vec2::ZERO;
+            let mut wheel = Vec2::ZERO;
+            for event in &i.events {
+                let Event::MouseWheel {
+                    unit,
+                    delta,
+                    source,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    continue;
+                };
+                // egui turns ctrl or cmd with the wheel into the frame's zoom, which comes in below.
+                if modifiers.matches_any(zoom_modifier) {
+                    continue;
+                }
+                let delta = match unit {
+                    MouseWheelUnit::Point => *delta,
+                    MouseWheelUnit::Line => *delta * POINTS_PER_LINE,
+                    MouseWheelUnit::Page => *delta * POINTS_PER_PAGE,
+                };
+                match source {
+                    MouseWheelSource::Wheel => wheel += delta,
+                    MouseWheelSource::Trackpad | MouseWheelSource::Momentum => scroll += delta,
+                    MouseWheelSource::Unknown => match unit {
+                        MouseWheelUnit::Point => scroll += delta,
+                        MouseWheelUnit::Line | MouseWheelUnit::Page => wheel += delta,
+                    },
+                }
+            }
+            (scroll, wheel)
+        });
+        self.pan_by(scroll, framing, rect.height());
+        let pinch = ui.input(|i| i.zoom_delta());
+        self.zoom_by((wheel.y * WHEEL_ZOOM_PER_POINT).exp() * pinch);
+    }
+
+    /// Orbits around the room's middle, within the limits that keep the wall behind the cabinets and the floor below them.
+    fn orbit_by(&mut self, drag: Vec2) {
+        self.right = (self.right - drag.x * ORBIT_PER_POINT).clamp(-MAX_RIGHT, MAX_RIGHT);
+        self.up = (self.up + drag.y * ORBIT_PER_POINT).clamp(MIN_UP, MAX_UP);
+    }
+
+    /// Moves the point the view looks at with `drag`, so the room follows the pointer.
+    fn pan_by(&mut self, drag: Vec2, framing: &Framing, viewport_height: f32) {
+        let (_, right, up) = self.directions();
+        let scale = 2.0 * self.eye_distance(framing) * (LENS / 2.0).tan() / viewport_height;
+        self.pan += up * (drag.y * scale) - right * (drag.x * scale);
+    }
+
+    /// Brings the eye `factor` times nearer, within the range that keeps it out of the room.
+    fn zoom_by(&mut self, factor: f32) {
+        if factor.is_finite() && factor > 0.0 {
+            self.distance = (self.distance / factor).clamp(NEAREST, FARTHEST);
+        }
+    }
+
+    fn eye_distance(&self, framing: &Framing) -> f32 {
+        framing.distance * self.distance
+    }
+}
+
+/// The room's middle and the distance that fits it in a viewport.
+struct Framing {
+    /// The middle of the room.
+    target: Vec3,
+    /// The eye's distance from the target at the home view that fits every point.
+    distance: f32,
+    /// How far the farthest point lies from the target.
+    radius: f32,
+    /// The viewport's width over its height.
+    aspect: f32,
+}
+
+impl Framing {
+    /// Frames `points` through the home view in a viewport of `aspect`.
+    fn new(points: &[Vec3], aspect: f32) -> Self {
+        let (back, right, up) = Camera::default().directions();
+        let target = points
+            .iter()
+            .map(|&p| (p, p))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .map_or(Vec3::ZERO, |(min, max)| (min + max) / 2.0);
+        let half_lens = (LENS / 2.0).tan();
+        let points = points.iter().map(|&p| p - target);
+        // A point `toward` the camera from the target sits that much nearer the eye, so it needs that much more room.
+        let distance = points.clone().fold(MIN_DEPTH, |distance, c| {
+            let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
+            let toward = c.dot(back);
+            distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
+        });
+        let radius = points.fold(MIN_DEPTH, |radius, c| radius.max(c.length()));
+        Self {
+            target,
+            distance,
+            radius,
+            aspect,
+        }
+    }
+
+    /// The view of the room from `camera`.
+    fn view_proj(&self, camera: &Camera) -> Mat4 {
+        let (back, _, _) = camera.directions();
+        let target = self.target + camera.pan;
+        let distance = camera.eye_distance(self);
+        let eye = target + back * distance;
+        let near = (distance - self.radius).max(MIN_DEPTH) / 2.0;
+        let far = (distance + self.radius).max(near * 2.0) * 2.0;
+        glam::camera::rh::proj::directx::perspective(LENS, self.aspect, near, far)
+            * glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Y)
+    }
 }
 
 const BIRCH: [f32; 4] = [0.86, 0.76, 0.6, 1.0];
@@ -165,6 +313,7 @@ const SAMPLES: u32 = 4;
 pub struct View3d {
     /// Why the view can't draw, once it fails. The view shows it in its place from then on.
     error: Option<String>,
+    camera: Camera,
 }
 
 impl View3d {
@@ -179,22 +328,35 @@ impl View3d {
         let rect = ui
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
-        if self.error.is_none() && rect.width() >= 1.0 && rect.height() >= 1.0 {
-            let scene = Scene::new(cabinets, rect.aspect_ratio(), ui.ctx().theme());
-            let pixels = (rect.size() * ui.pixels_per_point())
-                .round()
-                .max(Vec2::splat(1.0));
-            let drawn = render_state
-                .ok_or_else(|| "the window has no wgpu renderer".to_owned())
-                .and_then(|render_state| {
-                    draw(render_state, &scene, [pixels.x as u32, pixels.y as u32])
-                });
-            match drawn {
-                Ok(texture) => {
-                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    ui.painter().image(texture, rect, uv, Color32::WHITE);
+        if rect.width() >= 1.0 && rect.height() >= 1.0 {
+            // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
+            let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
+            response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
+            let (room, parts) = furnish(cabinets, ui.ctx().theme());
+            let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
+            let framing = Framing::new(&corners, rect.aspect_ratio());
+            self.camera.input(ui, &response, &framing, rect);
+            let scene = Scene {
+                view_proj: framing.view_proj(&self.camera),
+                room,
+                parts,
+            };
+            if self.error.is_none() {
+                let pixels = (rect.size() * ui.pixels_per_point())
+                    .round()
+                    .max(Vec2::splat(1.0));
+                let drawn = render_state
+                    .ok_or_else(|| "the window has no wgpu renderer".to_owned())
+                    .and_then(|render_state| {
+                        draw(render_state, &scene, [pixels.x as u32, pixels.y as u32])
+                    });
+                match drawn {
+                    Ok(texture) => {
+                        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                        ui.painter().image(texture, rect, uv, Color32::WHITE);
+                    }
+                    Err(error) => self.error = Some(error),
                 }
-                Err(error) => self.error = Some(error),
             }
         }
         if let Some(error) = &self.error {
@@ -664,6 +826,8 @@ fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
 mod tests {
     use std::collections::BTreeMap;
 
+    use eframe::egui::{Modifiers, PointerButton, Pos2, TouchPhase, pos2, vec2};
+    use egui_kittest::Harness;
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
 
@@ -691,8 +855,25 @@ mod tests {
         (1..).map(EntityId::from_u128).zip(cabinets).collect()
     }
 
+    /// `cabinets` in a room of `theme`, in a viewport of `aspect`, seen from `camera`.
+    fn framed(
+        cabinets: &BTreeMap<EntityId, Cabinet>,
+        aspect: f32,
+        theme: Theme,
+        camera: &Camera,
+    ) -> Scene {
+        let (room, parts) = furnish(cabinets, theme);
+        let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
+        let framing = Framing::new(&corners, aspect);
+        Scene {
+            view_proj: framing.view_proj(camera),
+            room,
+            parts,
+        }
+    }
+
     fn scene(cabinets: &BTreeMap<EntityId, Cabinet>) -> Scene {
-        Scene::new(cabinets, 1.6, Theme::Light)
+        framed(cabinets, 1.6, Theme::Light, &Camera::default())
     }
 
     #[test]
@@ -771,8 +952,8 @@ mod tests {
     #[test]
     fn the_floor_and_wall_darken_in_the_dark_theme_and_the_birch_stays() {
         let cabinets = kitchen([base(), wall()]);
-        let light = Scene::new(&cabinets, 1.6, Theme::Light);
-        let dark = Scene::new(&cabinets, 1.6, Theme::Dark);
+        let light = framed(&cabinets, 1.6, Theme::Light, &Camera::default());
+        let dark = framed(&cabinets, 1.6, Theme::Dark, &Camera::default());
         let lightness = |b: &Instance| b.face[..3].iter().sum::<f32>();
         for (light, dark) in light.room.iter().zip(&dark.room) {
             assert!(lightness(dark) < lightness(light) / 2.0, "{dark:?}");
@@ -806,7 +987,7 @@ mod tests {
     fn the_home_view_fits_the_floor_and_wall_snugly_in_frame() {
         for cabinets in kitchens() {
             for aspect in [0.5, 1.6, 3.0] {
-                let scene = Scene::new(&cabinets, aspect, Theme::Dark);
+                let scene = framed(&cabinets, aspect, Theme::Dark, &Camera::default());
                 let mut reach = 0.0_f32;
                 for corner in scene.room.iter().flat_map(Instance::corners) {
                     let p = scene.view_proj.project_point3(corner);
@@ -824,6 +1005,186 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn orbiting_stops_at_85_degrees_either_side_and_between_level_and_75_up() {
+        let mut camera = Camera::default();
+        camera.orbit_by(vec2(-10_000.0, 10_000.0));
+        assert_eq!((camera.right, camera.up), (85.0, 75.0));
+        camera.orbit_by(vec2(20_000.0, -20_000.0));
+        assert_eq!((camera.right, camera.up), (-85.0, 0.0));
+    }
+
+    /// A view filling 200 × 200 points at the top left of the test window, with `cabinets`.
+    fn harness(cabinets: BTreeMap<EntityId, Cabinet>) -> Harness<'static, View3d> {
+        Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                move |ui, view: &mut View3d| {
+                    ui.allocate_ui(vec2(200.0, 200.0), |ui| {
+                        view.ui(ui, None, &cabinets);
+                    });
+                },
+                View3d::default(),
+            )
+    }
+
+    /// Drags from `start` to `end` with `button` held down, optionally with Shift.
+    fn drag(
+        app: &mut Harness<'_, View3d>,
+        start: Pos2,
+        end: Pos2,
+        button: PointerButton,
+        modifiers: Modifiers,
+    ) {
+        app.hover_at(start);
+        app.run();
+        if modifiers != Modifiers::NONE {
+            app.event(Event::ModifiersChanged(modifiers));
+        }
+        let press = |pos| Event::PointerButton {
+            pos,
+            button,
+            pressed: true,
+            modifiers,
+        };
+        let release = |pos| Event::PointerButton {
+            pos,
+            button,
+            pressed: false,
+            modifiers,
+        };
+        app.event(press(start));
+        app.run();
+        app.event(Event::PointerMoved(end));
+        app.run();
+        app.event(release(end));
+        app.event(Event::ModifiersChanged(Modifiers::NONE));
+        app.run();
+    }
+
+    #[test]
+    fn dragging_the_view_orbits_it_and_dragging_outside_leaves_it_alone() {
+        let mut app = harness(kitchen([base()]));
+        let home = app.state().camera;
+        drag(
+            &mut app,
+            pos2(300.0, 250.0),
+            pos2(260.0, 250.0),
+            PointerButton::Primary,
+            Modifiers::NONE,
+        );
+        assert_eq!(app.state().camera, home, "dragging outside the view");
+
+        drag(
+            &mut app,
+            pos2(100.0, 100.0),
+            pos2(140.0, 120.0),
+            PointerButton::Primary,
+            Modifiers::NONE,
+        );
+        let camera = app.state().camera;
+        assert!((camera.right - 16.0).abs() < 1e-4, "{camera:?}");
+        assert!((camera.up - 22.0).abs() < 1e-4, "{camera:?}");
+        assert_eq!((camera.distance, camera.pan), (home.distance, home.pan));
+    }
+
+    #[test]
+    fn right_middle_and_shift_drags_pan_the_room() {
+        let home = Camera::default();
+        for (button, modifiers) in [
+            (PointerButton::Secondary, Modifiers::NONE),
+            (PointerButton::Middle, Modifiers::NONE),
+            (PointerButton::Primary, Modifiers::SHIFT),
+        ] {
+            let mut app = harness(kitchen([base()]));
+            drag(
+                &mut app,
+                pos2(100.0, 100.0),
+                pos2(140.0, 120.0),
+                button,
+                modifiers,
+            );
+            let camera = app.state().camera;
+            assert_eq!(
+                (camera.right, camera.up, camera.distance),
+                (home.right, home.up, home.distance),
+                "{button:?} with {modifiers:?}"
+            );
+            assert!(camera.pan.x < 0.0 && camera.pan.y > 0.0, "{:?}", camera.pan);
+        }
+    }
+
+    #[test]
+    fn a_two_finger_scroll_pans_while_the_wheel_and_pinch_zoom() {
+        let mut app = harness(kitchen([base()]));
+        app.hover_at(pos2(100.0, 100.0));
+        app.run();
+        let home = app.state().camera;
+        let scroll = |delta, unit, source| Event::MouseWheel {
+            unit,
+            delta,
+            phase: TouchPhase::Move,
+            source,
+            modifiers: Modifiers::NONE,
+        };
+        app.event(scroll(
+            vec2(20.0, 40.0),
+            MouseWheelUnit::Point,
+            MouseWheelSource::Trackpad,
+        ));
+        app.run();
+        let panned = app.state().camera;
+        assert_eq!(
+            (panned.right, panned.up, panned.distance),
+            (home.right, home.up, home.distance)
+        );
+        assert_ne!(panned.pan, home.pan);
+
+        app.event(scroll(
+            vec2(0.0, 1.0),
+            MouseWheelUnit::Line,
+            MouseWheelSource::Wheel,
+        ));
+        app.run();
+        let wheeled = app.state().camera;
+        assert!(wheeled.distance < panned.distance, "{wheeled:?}");
+        assert_eq!((wheeled.right, wheeled.up), (home.right, home.up));
+
+        app.event(Event::Zoom(1.25));
+        app.run();
+        let pinched = app.state().camera;
+        assert!(pinched.distance < wheeled.distance, "{pinched:?}");
+        assert_eq!((pinched.right, pinched.up), (home.right, home.up));
+    }
+
+    #[test]
+    fn scrolling_and_pinching_outside_the_view_leave_the_camera_alone() {
+        let mut app = harness(kitchen([base()]));
+        app.hover_at(pos2(300.0, 250.0));
+        app.run();
+        for event in [
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(20.0, 40.0),
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Trackpad,
+                modifiers: Modifiers::NONE,
+            },
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: vec2(0.0, 1.0),
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Wheel,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Zoom(1.25),
+        ] {
+            app.event(event);
+            app.run();
+        }
+        assert_eq!(app.state().camera, Camera::default());
     }
 
     #[test]
