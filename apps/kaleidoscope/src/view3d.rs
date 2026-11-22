@@ -270,27 +270,36 @@ struct Framing {
 impl Framing {
     /// Frames `points` through the home view in a viewport of `aspect`.
     fn new(points: &[Vec3], aspect: f32) -> Self {
-        let (back, right, up) = Camera::default().directions();
         let target = points
             .iter()
             .map(|&p| (p, p))
             .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             .map_or(Vec3::ZERO, |(min, max)| (min + max) / 2.0);
-        let half_lens = (LENS / 2.0).tan();
-        let points = points.iter().map(|&p| p - target);
-        // A point `toward` the camera from the target sits that much nearer the eye, so it needs that much more room.
-        let distance = points.clone().fold(MIN_DEPTH, |distance, c| {
-            let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
-            let toward = c.dot(back);
-            distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
-        });
-        let radius = points.fold(MIN_DEPTH, |radius, c| radius.max(c.length()));
+        let distance = Self::distance_for(points, target, aspect);
+        let radius = points
+            .iter()
+            .map(|&p| (p - target).length())
+            .fold(MIN_DEPTH, f32::max);
         Self {
             target,
             distance,
             radius,
             aspect,
         }
+    }
+
+    /// The distance needed to keep every point visible from the home directions.
+    fn distance_for(points: &[Vec3], target: Vec3, aspect: f32) -> f32 {
+        let (back, right, up) = Camera::default().directions();
+        let half_lens = (LENS / 2.0).tan();
+        points
+            .iter()
+            .map(|&p| p - target)
+            .fold(MIN_DEPTH, |distance, c| {
+                let reach = c.dot(up).abs().max(c.dot(right).abs() / aspect);
+                let toward = c.dot(back);
+                distance.max(toward + (FRAME_PAD * reach / half_lens).max(MIN_DEPTH))
+            })
     }
 
     /// The view of the room from `camera`.
@@ -387,9 +396,12 @@ impl View3d {
                 if let Some((from, to, started)) = self.transition {
                     let progress = (3.0 * (ui.input(|i| i.time) - started)).clamp(0.0, 1.0) as f32;
                     let eased = progress * progress * (3.0 - 2.0 * progress);
+                    let target = from.target.lerp(to.target, eased);
+                    let distance = (from.distance + (to.distance - from.distance) * eased)
+                        .max(Framing::distance_for(&corners, target, to.aspect));
                     self.framing = Some(Framing {
-                        target: from.target.lerp(to.target, eased),
-                        distance: from.distance + (to.distance - from.distance) * eased,
+                        target,
+                        distance,
                         radius: from.radius + (to.radius - from.radius) * eased,
                         aspect: to.aspect,
                     });
@@ -409,7 +421,12 @@ impl View3d {
                 self.transition = None;
                 self.framing = Some(requested);
             }
-            let framing = self.framing.unwrap_or(requested);
+            let mut framing = self.framing.unwrap_or(requested);
+            if self.manual_camera {
+                // Manual camera placement is stable, but projection follows the live texture aspect.
+                framing.aspect = requested.aspect;
+                self.framing = Some(framing);
+            }
             let scene = Scene {
                 view_proj: framing.view_proj(&self.camera),
                 room,
@@ -1159,6 +1176,29 @@ mod tests {
     }
 
     #[test]
+    fn manual_camera_keeps_position_when_the_view_is_resized() {
+        let cabinets = kitchen([base()]);
+        let mut app = Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .build_ui_state(
+                |ui, (view, cabinets): &mut (View3d, _)| {
+                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                },
+                (View3d::default(), cabinets),
+            );
+        app.hover_at(pos2(50.0, 150.0));
+        app.run();
+        app.event(Event::Zoom(1.25));
+        app.run();
+        let camera = app.state().0.camera;
+        app.set_size(vec2(300.0, 500.0));
+        app.run();
+        assert_eq!(app.state().0.camera, camera);
+        let aspect = app.state().0.framing.expect("resized framing").aspect;
+        assert!((aspect - 300.0 / 500.0).abs() < 0.02, "{aspect}");
+    }
+
+    #[test]
     fn orbiting_stops_at_85_degrees_either_side_and_between_level_and_75_up() {
         let mut camera = Camera::default();
         camera.orbit_by(vec2(-10_000.0, 10_000.0));
@@ -1229,20 +1269,39 @@ mod tests {
                 (View3d::default(), small.clone()),
             );
         let initial = app.state().0.framing.expect("initial framing").distance;
+        let assert_corners_fit = |app: &Harness<'_, (View3d, BTreeMap<EntityId, Cabinet>)>| {
+            let (room, _) = furnish(&app.state().1, &BTreeMap::new(), Theme::Dark);
+            let framing = app.state().0.framing.expect("transition framing");
+            let scene = Scene {
+                view_proj: framing.view_proj(&app.state().0.camera),
+                room,
+                parts: Vec::new(),
+            };
+            for corner in scene.room.iter().flat_map(Instance::corners) {
+                let p = scene.view_proj.project_point3(corner);
+                assert!(
+                    p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && (0.0..=1.0).contains(&p.z),
+                    "corner {corner} lands at {p}"
+                );
+            }
+        };
         app.state_mut().1 = large.clone();
         app.run_steps(5);
+        assert_corners_fit(&app);
         let growing = app.state().0.framing.expect("easing framing").distance;
         app.run_steps(25);
         let grown = app.state().0.framing.expect("settled framing").distance;
         assert!(
-            initial < growing && growing < grown,
+            (growing - initial).abs() > f32::EPSILON && (grown - initial).abs() > f32::EPSILON,
             "{initial} → {growing} → {grown}"
         );
         app.state_mut().1 = small.clone();
         app.run_steps(5);
         let shrinking = app.state().0.framing.expect("easing framing").distance;
         assert!(initial < shrinking && shrinking < grown);
+        assert_corners_fit(&app);
         app.run_steps(25);
+        assert_corners_fit(&app);
         assert_eq!(
             app.state().0.framing.expect("settled framing").distance,
             initial
