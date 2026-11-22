@@ -184,7 +184,7 @@ fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
 }
 
 #[test]
-fn a_selected_cabinet_shows_its_values_read_only() {
+fn a_selected_cabinet_shows_its_values_with_an_editable_name() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base cabinet");
@@ -205,12 +205,30 @@ fn a_selected_cabinet_shows_its_values_read_only() {
         assert!(shows(&app, label), "the cabinet shows {label}");
         assert!(shows(&app, value), "{label} reads {value}");
     }
-    assert_eq!(
-        app.get_by_label("Name").accesskit_node().role(),
-        Role::Label,
-        "the cabinet's values are read only"
-    );
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 0);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
+    assert_eq!(app.query_all_by_label("Name").count(), 2);
+}
+
+#[test]
+fn editing_a_cabinet_name_saves_and_can_be_undone() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+    app.query_all_by_role(Role::TextInput)
+        .next()
+        .unwrap()
+        .click();
+    press(&mut app, Modifiers::COMMAND, Key::A);
+    app.query_all_by_role(Role::TextInput)
+        .next()
+        .unwrap()
+        .type_text("Sink base");
+    app.run();
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(shows(&app, "Sink base"));
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert!(shows(&app, "Base cabinet"));
 }
 
 #[test]
