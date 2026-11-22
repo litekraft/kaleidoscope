@@ -34,6 +34,10 @@ impl Tree {
         self.selection = None;
     }
 
+    pub fn selection(&self) -> Option<Node> {
+        self.selection
+    }
+
     /// The tree of the room named `kitchen` and its `placed` cabinets, as [`kaleidoscope_model::layout`] numbers them.
     pub fn ui(&mut self, ui: &mut Ui, kitchen: &str, placed: &[Placed<'_>]) {
         ui.spacing_mut().item_spacing.y = 0.0;

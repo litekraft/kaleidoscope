@@ -6,15 +6,15 @@ use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
     self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
-    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
-    vec2,
+    Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2,
+    pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Job, Status, layout};
+use kaleidoscope_model::{Job, Placed, Status, layout};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
-use self::tree::Tree;
+use self::tree::{Node, Tree};
 
 const NEW_NAME: &str = "Untitled job";
 /// A template tile holds its drawing over two lines of name.
@@ -87,6 +87,8 @@ impl OpenJob {
         // Undo and redo land before anything draws, so this frame shows their result.
         self.shortcuts(ui, store);
         let mut open = true;
+        let job = self.job();
+        let placed = layout(&job.cabinets, &job.openings);
         shell::side_panel(ui, "job_fields", |ui| {
             if ui
                 .add(Button::new("‹ Jobs").frame_when_inactive(false))
@@ -95,30 +97,21 @@ impl OpenJob {
                 open = false;
             }
             ui.add_space(SPACE_2);
-            let job = self.job();
             egui::Panel::top("job_tree")
                 .frame(Frame::new())
                 .resizable(true)
                 .default_size(TREE_HEIGHT)
                 .show(ui, |ui| {
                     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        self.tree
-                            .ui(ui, &job.room.name, &layout(&job.cabinets, &job.openings))
+                        self.tree.ui(ui, &job.room.name, &placed);
                     });
                 });
             egui::CentralPanel::default()
                 .frame(Frame::new())
                 .show(ui, |ui| {
-                    ui.add_space(SPACE_3);
-                    self.name(ui, store);
-                    ui.add_space(SPACE_2);
-                    self.status(ui, store);
-                    ui.add_space(SPACE_3);
-                    self.add_cabinet(ui, store);
-                    if let Some(error) = &self.error {
-                        ui.add_space(SPACE_2);
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        self.inspector(ui, store, &job, &placed);
+                    });
                 });
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
@@ -130,6 +123,39 @@ impl OpenJob {
             }
         });
         open
+    }
+
+    /// The inspector under the tree, showing whatever its one selected node holds.
+    fn inspector(&mut self, ui: &mut Ui, store: &mut Store, job: &Job, placed: &[Placed<'_>]) {
+        ui.add_space(SPACE_3);
+        match self.tree.selection() {
+            None => self.nothing(ui, store),
+            Some(Node::Kitchen) => {
+                cabinet_list(ui, &job.room.name, &placed.iter().collect::<Vec<_>>())
+            }
+            Some(Node::Run(run)) => cabinet_list(
+                ui,
+                run.label(),
+                &placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
+            ),
+            Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
+                Some(cabinet) => cabinet_values(ui, cabinet),
+                None => self.nothing(ui, store),
+            },
+        }
+    }
+
+    /// The job's own fields and the way to add cabinets, shown when nothing is selected.
+    fn nothing(&mut self, ui: &mut Ui, store: &mut Store) {
+        self.name(ui, store);
+        ui.add_space(SPACE_2);
+        self.status(ui, store);
+        ui.add_space(SPACE_3);
+        self.add_cabinet(ui, store);
+        if let Some(error) = &self.error {
+            ui.add_space(SPACE_2);
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
     }
 
     fn name(&mut self, ui: &mut Ui, store: &mut Store) {
@@ -225,6 +251,59 @@ impl OpenJob {
             }
         }
     }
+}
+
+/// Every cabinet of the selected Kitchen or run, numbered as the tree numbers them.
+fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
+    ui.heading(title);
+    let count = cabinets.len();
+    ui.weak(format!(
+        "{count} cabinet{}",
+        if count == 1 { "" } else { "s" }
+    ));
+    ui.add_space(SPACE_2);
+    for cabinet in cabinets {
+        let spec = &cabinet.cabinet.spec;
+        ui.label(format!("{} {}", cabinet.number, spec.name));
+        shell::size_label(ui, [spec.size.width, spec.size.height, spec.size.depth]);
+        ui.add_space(SPACE_2);
+    }
+}
+
+/// Everything a shop sets on an MVP cabinet, read only.
+fn cabinet_values(ui: &mut Ui, cabinet: &Placed<'_>) {
+    let spec = &cabinet.cabinet.spec;
+    ui.heading(format!("{} {}", cabinet.number, spec.name));
+    ui.weak(cabinet.run.label());
+    ui.add_space(SPACE_2);
+    egui::Grid::new("cabinet_inspector")
+        .num_columns(2)
+        .spacing(vec2(SPACE_2, SPACE_1))
+        .show(ui, |ui| {
+            text_row(ui, "Name", &spec.name);
+            text_row(ui, "Type", &spec.cabinet_type);
+            length_row(ui, "Width", spec.size.width);
+            length_row(ui, "Height", spec.size.height);
+            length_row(ui, "Depth", spec.size.depth);
+            length_row(ui, "Toe height", spec.toe.height);
+            length_row(ui, "Toe setback", spec.toe.setback);
+            text_row(ui, "Top", &spec.top);
+            text_row(ui, "Shelves", &spec.shelves.to_string());
+            length_row(ui, "Off floor", spec.elevation);
+        });
+}
+
+fn text_row(ui: &mut Ui, label: &str, value: &str) {
+    ui.weak(label);
+    ui.label(value);
+    ui.end_row();
+}
+
+fn length_row(ui: &mut Ui, label: &str, value: Length) {
+    ui.weak(label);
+    ui.label(RichText::new(value.to_string()).monospace())
+        .on_hover_text(value.to_exact_string());
+    ui.end_row();
 }
 
 /// A tile per template, two to a row, or the message from a Library that cannot load. Returns the template whose tile was clicked.

@@ -152,6 +152,68 @@ fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
 }
 
 #[test]
+fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Wall cabinet");
+    click(&mut app, "Base cabinet");
+    click(&mut app, "Fold Base run");
+    click(&mut app, "Fold Wall run");
+
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "3 cabinets"));
+    for cabinet in ["1 Base cabinet", "2 Wall cabinet", "3 Base cabinet"] {
+        assert!(shows(&app, cabinet), "the Kitchen lists {cabinet}");
+    }
+
+    select(&mut app, "Base run");
+    assert!(shows(&app, "2 cabinets"));
+    assert!(shows(&app, "1 Base cabinet"));
+    assert!(shows(&app, "3 Base cabinet"));
+    assert!(!shows(&app, "2 Wall cabinet"));
+
+    select(&mut app, "Wall run");
+    assert!(shows(&app, "1 cabinet"));
+    assert!(shows(&app, "2 Wall cabinet"));
+    assert!(!shows(&app, "1 Base cabinet"));
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(shows(&app, "Add a cabinet"));
+    assert!(!shows(&app, "1 cabinet"));
+}
+
+#[test]
+fn a_selected_cabinet_shows_its_values_read_only() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base cabinet");
+    select(&mut app, "1 Base cabinet");
+
+    for (label, value) in [
+        ("Name", "Base cabinet"),
+        ("Type", "base"),
+        ("Width", "24\""),
+        ("Height", "34 1/2\""),
+        ("Depth", "24\""),
+        ("Toe height", "4\""),
+        ("Toe setback", "3\""),
+        ("Top", "stretchers"),
+        ("Shelves", "1"),
+        ("Off floor", "0\""),
+    ] {
+        assert!(shows(&app, label), "the cabinet shows {label}");
+        assert!(shows(&app, value), "{label} reads {value}");
+    }
+    assert_eq!(
+        app.get_by_label("Name").accesskit_node().role(),
+        Role::Label,
+        "the cabinet's values are read only"
+    );
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 0);
+}
+
+#[test]
 fn an_arrow_folds_a_node_without_selecting_it() {
     let mut app = app();
     new_job(&mut app);
