@@ -52,11 +52,11 @@ fn the_top_bar_switches_views() {
     assert!(shows(&app, "No jobs yet"));
 
     click(&mut app, "Library");
-    assert!(shows(&app, "Base cabinet"));
+    assert!(shows(&app, "Base, 1 door"));
     assert!(!shows(&app, "No jobs yet"));
     click(&mut app, "Hardware");
     assert!(shows(&app, "Shelf pin"));
-    assert!(!shows(&app, "Base cabinet"));
+    assert!(!shows(&app, "Base, 1 door"));
 
     click(&mut app, "Machine");
     assert!(shows(&app, "No machine set up yet"));
@@ -104,18 +104,18 @@ fn the_tree_reads_kitchen_then_each_run_and_its_cabinets_numbered_in_creation_or
     new_job(&mut app);
     assert_eq!(tree(&app), ["Kitchen"]);
 
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Wall cabinet");
-    click(&mut app, "Base cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
     assert_eq!(
         tree(&app),
         [
             "Kitchen",
             "  Base run",
-            "    1 Base cabinet",
-            "    3 Base cabinet",
+            "    1 Base, 1 door",
+            "    3 Base, 1 door",
             "  Wall run",
-            "    2 Wall cabinet",
+            "    2 Wall, 2 doors",
         ]
     );
 }
@@ -137,11 +137,11 @@ fn selected(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
 fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Wall cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
     assert_eq!(selected(&app), Vec::<String>::new());
 
-    for node in ["1 Base cabinet", "Kitchen", "Wall run", "2 Wall cabinet"] {
+    for node in ["1 Base, 1 door", "Kitchen", "Wall run", "2 Wall, 2 doors"] {
         select(&mut app, node);
         assert_eq!(selected(&app), [node]);
     }
@@ -162,7 +162,7 @@ fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
 fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
+    click(&mut app, "Base, 1 door");
     assert!(shows(&app, "Panels · 8"));
     click(&mut app, "Panels · 8");
     assert!(shows(
@@ -174,7 +174,7 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
     click(&mut app, "Panels · 8");
-    click(&mut app, "Wall cabinet");
+    click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
     click(&mut app, &ribbon);
     assert!(shows(&app, "Cabinets"));
@@ -193,28 +193,28 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
 fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Wall cabinet");
-    click(&mut app, "Base cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
     click(&mut app, "Fold Base run");
     click(&mut app, "Fold Wall run");
 
     select(&mut app, "Kitchen");
     assert!(shows(&app, "3 cabinets"));
-    for cabinet in ["1 Base cabinet", "2 Wall cabinet", "3 Base cabinet"] {
+    for cabinet in ["1 Base, 1 door", "2 Wall, 2 doors", "3 Base, 1 door"] {
         assert!(shows(&app, cabinet), "the Kitchen lists {cabinet}");
     }
 
     select(&mut app, "Base run");
     assert!(shows(&app, "2 cabinets"));
-    assert!(shows(&app, "1 Base cabinet"));
-    assert!(shows(&app, "3 Base cabinet"));
-    assert!(!shows(&app, "2 Wall cabinet"));
+    assert!(shows(&app, "1 Base, 1 door"));
+    assert!(shows(&app, "3 Base, 1 door"));
+    assert!(!shows(&app, "2 Wall, 2 doors"));
 
     select(&mut app, "Wall run");
     assert!(shows(&app, "1 cabinet"));
-    assert!(shows(&app, "2 Wall cabinet"));
-    assert!(!shows(&app, "1 Base cabinet"));
+    assert!(shows(&app, "2 Wall, 2 doors"));
+    assert!(!shows(&app, "1 Base, 1 door"));
 
     press(&mut app, Modifiers::NONE, Key::Escape);
     assert!(shows(&app, "Add a cabinet"));
@@ -225,15 +225,15 @@ fn the_inspector_lists_the_cabinets_of_the_kitchen_and_of_a_run() {
 fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     for (label, value) in [("Type", "base"), ("Top", "stretchers"), ("Shelves", "1")] {
         assert!(shows(&app, label), "the cabinet shows {label}");
         assert!(shows(&app, value), "{label} reads {value}");
     }
     for (label, value) in [
-        ("Name", "Base cabinet"),
+        ("Name", "Base, 1 door"),
         ("Width", "24\""),
         ("Height", "34 1/2\""),
         ("Depth", "24\""),
@@ -257,8 +257,8 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
 fn editing_a_cabinet_name_saves_and_can_be_undone() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
     app.get_by_role_and_label(Role::TextInput, "Name").click();
     press(&mut app, Modifiers::COMMAND, Key::A);
     app.get_by_role_and_label(Role::TextInput, "Name")
@@ -267,7 +267,7 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
     press(&mut app, Modifiers::NONE, Key::Enter);
     assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Sink base"]);
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base cabinet"]);
+    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base, 1 door"]);
 }
 
 /// A length field, ready to be typed into: focused, then its text selected.
@@ -302,8 +302,8 @@ fn length_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
 fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     set_length(&mut app, "Width", "36\"/2");
     assert_eq!(length_value(&app, "Width"), "18\"");
@@ -315,14 +315,14 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "    1 Base cabinet",],
+        ["Kitchen", "  Base run", "    1 Base, 1 door",],
         "one undo reverts an expression, which was one undo step"
     );
-    select(&mut app, "1 Base cabinet");
+    select(&mut app, "1 Base, 1 door");
     assert_eq!(length_value(&app, "Width"), "24\"");
 
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    select(&mut app, "1 Base cabinet");
+    select(&mut app, "1 Base, 1 door");
     assert_eq!(length_value(&app, "Width"), "18\"");
 }
 
@@ -330,8 +330,8 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
 fn a_leading_operator_adds_to_the_stored_value() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     set_length(&mut app, "Width", "+1/16\"");
     assert_eq!(length_value(&app, "Width"), "24 1/16\"");
@@ -341,8 +341,8 @@ fn a_leading_operator_adds_to_the_stored_value() {
 fn invalid_text_stays_red_with_a_hint_and_commits_nothing() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     set_length(&mut app, "Width", "abc");
     assert!(
@@ -363,8 +363,8 @@ fn invalid_text_stays_red_with_a_hint_and_commits_nothing() {
 fn zero_is_refused_where_a_length_must_be_positive() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     set_length(&mut app, "Width", "0");
     assert!(shows(&app, "`size.width` must be greater than zero"));
@@ -379,8 +379,8 @@ fn zero_is_refused_where_a_length_must_be_positive() {
 fn esc_puts_the_stored_value_back_without_committing() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    select(&mut app, "1 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
 
     type_length(&mut app, "Width", "30\"");
     press(&mut app, Modifiers::NONE, Key::Escape);
@@ -398,25 +398,25 @@ fn esc_puts_the_stored_value_back_without_committing() {
 fn an_arrow_folds_a_node_without_selecting_it() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Wall cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
     select(&mut app, "Wall run");
 
     click(&mut app, "Fold Base run");
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "  Wall run", "    2 Wall cabinet"]
+        ["Kitchen", "  Base run", "  Wall run", "    2 Wall, 2 doors"]
     );
     click(&mut app, "Fold Kitchen");
     assert_eq!(tree(&app), ["Kitchen"]);
     click(&mut app, "Unfold Kitchen");
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "  Wall run", "    2 Wall cabinet"],
+        ["Kitchen", "  Base run", "  Wall run", "    2 Wall, 2 doors"],
         "Base run stays folded"
     );
     click(&mut app, "Unfold Base run");
-    assert_eq!(tree(&app)[2], "    1 Base cabinet");
+    assert_eq!(tree(&app)[2], "    1 Base, 1 door");
     assert_eq!(selected(&app), ["Wall run"]);
 }
 
@@ -424,9 +424,9 @@ fn an_arrow_folds_a_node_without_selecting_it() {
 fn an_undone_node_leaves_no_selection_or_fold_behind() {
     let mut app = app();
     new_job(&mut app);
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Base cabinet");
-    select(&mut app, "2 Base cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "2 Base, 1 door");
     press(&mut app, Modifiers::COMMAND, Key::Z);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(selected(&app), Vec::<String>::new());
@@ -434,8 +434,8 @@ fn an_undone_node_leaves_no_selection_or_fold_behind() {
     click(&mut app, "Fold Kitchen");
     press(&mut app, Modifiers::COMMAND, Key::Z);
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    click(&mut app, "Wall cabinet");
-    assert_eq!(tree(&app), ["Kitchen", "  Wall run", "    1 Wall cabinet"]);
+    click(&mut app, "Wall, 2 doors");
+    assert_eq!(tree(&app), ["Kitchen", "  Wall run", "    1 Wall, 2 doors"]);
 }
 
 #[test]
@@ -450,15 +450,15 @@ fn each_template_tile_click_adds_one_cabinet_as_one_undo_step() {
     let two_bases = [
         "Kitchen",
         "  Base run",
-        "    1 Base cabinet",
-        "    2 Base cabinet",
+        "    1 Base, 1 door",
+        "    2 Base, 1 door",
     ];
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Base cabinet");
-    click(&mut app, "Wall cabinet");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
     assert_eq!(
         tree(&app),
-        [&two_bases[..], &["  Wall run", "    3 Wall cabinet"]].concat()
+        [&two_bases[..], &["  Wall run", "    3 Wall, 2 doors"]].concat()
     );
     assert!(!shows(&app, "Pick a template to add a cabinet"));
 

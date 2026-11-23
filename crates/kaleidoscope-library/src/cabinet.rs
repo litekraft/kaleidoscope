@@ -12,6 +12,26 @@ pub(crate) const CABINETS: Files<'static> = &[
         "vanity",
         include_str!("../../../library/cabinets/vanity.toml"),
     ),
+    (
+        "base-2-doors",
+        include_str!("../../../library/cabinets/base-2-doors.toml"),
+    ),
+    (
+        "base-drawer-door",
+        include_str!("../../../library/cabinets/base-drawer-door.toml"),
+    ),
+    (
+        "base-3-drawers",
+        include_str!("../../../library/cabinets/base-3-drawers.toml"),
+    ),
+    (
+        "sink-base",
+        include_str!("../../../library/cabinets/sink-base.toml"),
+    ),
+    (
+        "wall-1-door",
+        include_str!("../../../library/cabinets/wall-1-door.toml"),
+    ),
 ];
 
 /// A Library entry a new cabinet copies its values from.

@@ -311,7 +311,7 @@ fn cabinet_from_template_copies_its_values() {
         cabinet.props,
         BTreeMap::from([
             ("template_ref".into(), text(BASE_TEMPLATE)),
-            ("name".into(), text("Base cabinet")),
+            ("name".into(), text("Base, 1 door")),
             ("type".into(), text("base")),
             ("size.width".into(), inches(24.0)),
             ("size.height".into(), inches(34.5)),
@@ -323,7 +323,7 @@ fn cabinet_from_template_copies_its_values() {
             ("elevation".into(), inches(0.0)),
         ])
     );
-    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+    assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
 }
 
 #[test]
@@ -437,8 +437,19 @@ fn templates_list_the_library_and_property_suggestions() {
         .collect();
     assert_eq!(
         names,
-        ["Base cabinet", "Wall cabinet", "Tall cabinet", "Vanity"]
+        [
+            "Base, 1 door",
+            "Wall, 2 doors",
+            "Tall pantry",
+            "Vanity",
+            "Base, 2 doors",
+            "Base, drawer and door",
+            "Base, 3 drawers",
+            "Sink base",
+            "Wall, 1 door"
+        ]
     );
+    assert_eq!(templates.len(), 9);
     assert_eq!(templates[0]["id"], BASE_TEMPLATE);
     assert_eq!(
         templates[1]["props"]["size.width"],
@@ -522,17 +533,57 @@ fn templates_carry_toe_top_shelves_and_elevation_by_type() {
                 text("tall"),
                 toe.clone(),
                 setback.clone(),
-                full_top,
+                full_top.clone(),
                 Value::Int(4),
                 none.clone()
             ],
             [
                 text("vanity"),
-                toe,
-                setback,
-                stretchers,
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
                 Value::Int(0),
-                none
+                none.clone()
+            ],
+            [
+                text("base"),
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
+                Value::Int(1),
+                none.clone()
+            ],
+            [
+                text("base"),
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
+                Value::Int(1),
+                none.clone()
+            ],
+            [
+                text("base"),
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
+                Value::Int(0),
+                none.clone()
+            ],
+            [
+                text("base"),
+                toe.clone(),
+                setback.clone(),
+                stretchers.clone(),
+                Value::Int(0),
+                none.clone()
+            ],
+            [
+                text("wall"),
+                none.clone(),
+                none.clone(),
+                full_top,
+                Value::Int(2),
+                inches(54.0)
             ],
         ]
     );
@@ -694,7 +745,7 @@ fn cabinet_set_many_sets_every_cabinet_as_one_undo_step() {
 
     s.undo().unwrap();
     assert_eq!(toe_heights(&s, &cabs), vec![inches(4.0); 3]);
-    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+    assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
 }
 
 #[test]
@@ -738,7 +789,7 @@ fn cabinet_set_many_that_changes_nothing_adds_no_undo_step() {
             json!({"ids": ids, "key": "toe.height", "value": inches(4.0)}),
         )
         .unwrap();
-        assert_eq!(s.undo_label(), Some("Create Base cabinet"), "{ids}");
+        assert_eq!(s.undo_label(), Some("Create Base, 1 door"), "{ids}");
     }
 }
 
@@ -1286,7 +1337,7 @@ fn cabinet_parts_stores_and_journals_nothing() {
     assert_eq!(s.document(), &before);
     assert_eq!(s.revision(), revision);
     assert_eq!(s.journal, journal);
-    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+    assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
 }
 
 #[test]
@@ -1468,7 +1519,7 @@ fn report_panels_stores_and_journals_nothing() {
     assert_eq!(s.document(), &before);
     assert_eq!(s.revision(), revision);
     assert_eq!(s.journal, journal);
-    assert_eq!(s.undo_label(), Some("Create Base cabinet"));
+    assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
 }
 
 #[test]
