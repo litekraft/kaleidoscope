@@ -159,6 +159,45 @@ fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
 }
 
 #[test]
+fn clicking_the_selected_node_again_returns_to_cabinet_templates() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+
+    for node in ["Kitchen", "Base run", "1 Base, 1 door"] {
+        select(&mut app, node);
+        assert_eq!(selected(&app), [node]);
+        select(&mut app, node);
+        assert_eq!(selected(&app), Vec::<String>::new(), "{node} toggles off");
+        app.get_by_role_and_label(Role::Button, "Base, 1 door");
+    }
+}
+
+#[test]
+fn the_sidebar_header_offers_a_direct_way_to_add_another_cabinet() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    assert!(!shows(&app, "Wall, 2 doors"));
+
+    click(&mut app, "+ Add a cabinet");
+    assert!(selected(&app).is_empty());
+    click(&mut app, "Wall, 2 doors");
+    assert_eq!(
+        tree(&app),
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base, 1 door",
+            "  Wall run",
+            "    2 Wall, 2 doors"
+        ]
+    );
+}
+
+#[test]
 fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     let mut app = app();
     new_job(&mut app);

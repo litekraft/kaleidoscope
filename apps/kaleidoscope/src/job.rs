@@ -124,18 +124,24 @@ impl OpenJob {
         store: &mut Store,
         render_state: Option<&RenderState>,
     ) -> bool {
+        let previous_selection = self.tree.selection();
         // Undo and redo land before anything draws, so this frame shows their result.
         self.shortcuts(ui, store);
         let mut open = true;
         let job = self.job();
         let placed = layout(&job.cabinets, &job.openings);
         shell::side_panel(ui, "job_fields", |ui| {
-            if ui
-                .add(Button::new("‹ Jobs").frame_when_inactive(false))
-                .clicked()
-            {
-                open = false;
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add(Button::new("‹ Jobs").frame_when_inactive(false))
+                    .clicked()
+                {
+                    open = false;
+                }
+                if self.tree.selection().is_some() && ui.button("+ Add a cabinet").clicked() {
+                    self.tree.select_nothing();
+                }
+            });
             ui.add_space(SPACE_2);
             egui::Panel::top("job_tree")
                 .frame(Frame::new())
@@ -149,9 +155,11 @@ impl OpenJob {
             egui::CentralPanel::default()
                 .frame(Frame::new())
                 .show(ui, |ui| {
-                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                        self.inspector(ui, store, &job, &placed);
-                    });
+                    let mut scroll = ScrollArea::vertical().auto_shrink(false);
+                    if self.tree.selection() != previous_selection {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                    }
+                    scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
                 });
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
