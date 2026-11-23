@@ -1,4 +1,4 @@
-//! The object tree: Kitchen, then each run that has cabinets, then each cabinet numbered in creation order. One node at most is selected.
+//! The object tree: Kitchen, then each run that has cabinets, then each cabinet numbered in creation order. One node at most is selected; clicking the selected node again deselects it, as Esc would.
 
 use std::collections::HashSet;
 
@@ -95,7 +95,7 @@ impl Tree {
         let fold = has_children.then(|| ui.interact(arrow, id.with("arrow"), Sense::click()));
 
         if response.clicked() {
-            self.selection = Some(node);
+            self.selection = (self.selection != Some(node)).then_some(node);
         }
         if fold.as_ref().is_some_and(Response::clicked) && !self.folded.remove(&node) {
             self.folded.insert(node);
