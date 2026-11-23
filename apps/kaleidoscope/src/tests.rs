@@ -361,7 +361,7 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     assert_eq!(length_value(&app, "Width"), "24\"");
 
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    select(&mut app, "1 Base, 1 door");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
     assert_eq!(length_value(&app, "Width"), "18\"");
 }
 
