@@ -267,12 +267,13 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    for (label, value) in [("Type", "base"), ("Top", "stretchers"), ("Shelves", "1")] {
+    for (label, value) in [("Top", "stretchers"), ("Shelves", "1")] {
         assert!(shows(&app, label), "the cabinet shows {label}");
         assert!(shows(&app, value), "{label} reads {value}");
     }
     for (label, value) in [
         ("Name", "Base, 1 door"),
+        ("Type", "base"),
         ("Width", "24\""),
         ("Height", "34 1/2\""),
         ("Depth", "24\""),
@@ -289,7 +290,7 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
             "{label} reads {value}"
         );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 7);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 8);
 }
 
 #[test]
@@ -309,8 +310,56 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
     assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base, 1 door"]);
 }
 
-/// A length field, ready to be typed into: focused, then its text selected.
-fn length_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
+#[test]
+fn a_type_suggestion_replaces_a_pending_draft_in_one_undo_step() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    type_text_field(&mut app, "Type", "discard this draft");
+    app.run();
+    assert_eq!(length_value(&app, "Type"), "discard this draft");
+
+    press(&mut app, Modifiers::NONE, Key::Tab);
+    assert!(app.get_by_label("Choices").is_focused());
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    app.get_by_label("wall").click();
+    app.run();
+    assert_eq!(length_value(&app, "Type"), "wall");
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(length_value(&app, "Type"), "base");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(length_value(&app, "Type"), "wall");
+}
+
+#[test]
+fn a_custom_cabinet_type_survives_reopening_the_job() {
+    let mut app = app();
+    click(&mut app, "New job");
+    app.get_by_label("Name").type_text("Custom types");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    type_text_field(&mut app, "Type", "custom");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(length_value(&app, "Type"), "base");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(length_value(&app, "Type"), "custom");
+
+    type_text_field(&mut app, "Type", "sink base");
+    app.run();
+    select(&mut app, "Kitchen");
+
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Custom types");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(length_value(&app, "Type"), "sink base");
+}
+
+/// A text field, ready to be typed into: focused, then its text selected.
+fn focus_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
     app.get_by_role_and_label(Role::TextInput, label).click();
     app.run();
     press(app, Modifiers::COMMAND, Key::A);
@@ -318,15 +367,13 @@ fn length_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
 
 /// Types `text` into a length field and commits it with Enter.
 fn set_length(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
-    length_field(app, label);
-    app.get_by_role_and_label(Role::TextInput, label)
-        .type_text(text);
+    type_text_field(app, label, text);
     press(app, Modifiers::NONE, Key::Enter);
 }
 
-/// Types `text` into a length field and leaves it as it is, with no Enter.
-fn type_length(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
-    length_field(app, label);
+/// Replaces the text in a field without pressing Enter.
+fn type_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
+    focus_text_field(app, label);
     app.get_by_role_and_label(Role::TextInput, label)
         .type_text(text);
 }
@@ -421,7 +468,7 @@ fn esc_puts_the_stored_value_back_without_committing() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    type_length(&mut app, "Width", "30\"");
+    type_text_field(&mut app, "Width", "30\"");
     press(&mut app, Modifiers::NONE, Key::Escape);
     assert_eq!(length_value(&app, "Width"), "24\"");
 

@@ -51,6 +51,7 @@ pub struct OpenJob {
     cabinet_name: String,
     /// Focuses the cabinet's name field with its text selected on the next frame.
     cabinet_name_rename: bool,
+    cabinet_type: Option<TypeDraft>,
     /// The length fields' text, per cabinet and property, so a typed expression survives re-rendering until it commits or is put back.
     lengths: BTreeMap<(EntityId, &'static str), LengthField>,
     /// The length field being edited, so Esc puts it back even once it has lost focus by then.
@@ -84,6 +85,12 @@ impl LengthField {
     }
 }
 
+struct TypeDraft {
+    id: EntityId,
+    stored: String,
+    text: String,
+}
+
 impl OpenJob {
     pub fn open(store: &mut Store, id: Uuid) -> Result<Self, String> {
         let saved = store.job(id).map_err(|e| e.to_string())?;
@@ -95,6 +102,7 @@ impl OpenJob {
             rename: false,
             cabinet_name: "".to_string(),
             cabinet_name_rename: false,
+            cabinet_type: None,
             saved,
             lengths: BTreeMap::new(),
             focused_length: None,
@@ -152,6 +160,16 @@ impl OpenJob {
                         self.tree.ui(ui, &job.room.name, &placed);
                     });
                 });
+            if self.cabinet_type.as_ref().is_some_and(|draft| {
+                !open || self.tree.selection() != Some(Node::Cabinet(draft.id))
+            }) && let Some(draft) = self.cabinet_type.take()
+                && placed
+                    .iter()
+                    .any(|c| c.id == draft.id && c.cabinet.spec.cabinet_type == draft.stored)
+                && draft.text != draft.stored
+            {
+                self.set_cabinet_type(store, draft.id, &draft.text);
+            }
             egui::CentralPanel::default()
                 .frame(Frame::new())
                 .show(ui, |ui| {
@@ -445,6 +463,79 @@ impl OpenJob {
         }
     }
 
+    fn cabinet_type_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: &str) {
+        let label = ui.weak("Type");
+        let reset = self
+            .cabinet_type
+            .as_ref()
+            .is_none_or(|draft| draft.id != id || draft.stored != stored);
+        if reset {
+            self.cabinet_type = Some(TypeDraft {
+                id,
+                stored: stored.to_owned(),
+                text: stored.to_owned(),
+            });
+        }
+        let Some(draft) = &mut self.cabinet_type else {
+            return;
+        };
+        let (field, menu, picked) = ui
+            .vertical(|ui| {
+                let field_id = ui.make_persistent_id((id, "type"));
+                if reset {
+                    clear_text_undo(ui, field_id);
+                }
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.text)
+                            .id(field_id)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                let mut picked = None;
+                let menu = ComboBox::from_id_salt((id, "type_suggestions"))
+                    .selected_text("Choices")
+                    .show_ui(ui, |ui| {
+                        if let Some(kaleidoscope_model::PropertyKind::Choice(values)) =
+                            property("type").map(|p| p.kind)
+                        {
+                            for &value in values {
+                                if ui.selectable_label(value == stored, value).clicked() {
+                                    picked = Some(value);
+                                    ui.close();
+                                }
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Choices");
+                (field, menu, picked)
+            })
+            .inner;
+        // Opening the menu can take focus from the text. Wait for the choice or dismissal.
+        if let Some(value) = picked {
+            value.clone_into(&mut draft.text);
+            menu.surrender_focus();
+            clear_text_undo(ui, field.id);
+        }
+        if (picked.is_some()
+            || (!ComboBox::is_open(ui.ctx(), menu.id) && !menu.has_focus() && !field.has_focus()))
+            && draft.text != stored
+        {
+            let value = draft.text.clone();
+            self.set_cabinet_type(store, id, &value);
+        }
+        ui.end_row();
+    }
+
+    fn set_cabinet_type(&mut self, store: &mut Store, id: EntityId, value: &str) {
+        self.run(
+            store,
+            "cabinet.set",
+            json!({"id": id, "key": "type", "value": {"text": value}}),
+        );
+    }
+
     /// Everything a shop sets on an MVP cabinet. Its lengths are fields that commit one undo step each.
     fn cabinet_values(&mut self, ui: &mut Ui, store: &mut Store, cabinet: &Placed<'_>) {
         let spec = &cabinet.cabinet.spec;
@@ -465,7 +556,7 @@ impl OpenJob {
             .num_columns(2)
             .spacing(vec2(SPACE_2, SPACE_1))
             .show(ui, |ui| {
-                text_row(ui, "Type", &spec.cabinet_type);
+                self.cabinet_type_row(ui, store, id, &spec.cabinet_type);
                 for (key, label, value) in rows {
                     self.length_row(ui, store, id, key, label, value);
                 }
@@ -545,6 +636,13 @@ fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
         ui.label(format!("{} {}", cabinet.number, spec.name));
         shell::size_label(ui, [spec.size.width, spec.size.height, spec.size.depth]);
         ui.add_space(SPACE_2);
+    }
+}
+
+fn clear_text_undo(ui: &Ui, id: egui::Id) {
+    if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+        state.clear_undoer();
+        state.store(ui.ctx(), id);
     }
 }
 
