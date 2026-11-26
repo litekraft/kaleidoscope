@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 
-use crate::{Cabinet, FrontBox, Opening, PartBox};
+use crate::{Cabinet, FrontBox, Opening, PartBox, Parts};
 
 /// A row of cabinets side by side along the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,6 +39,16 @@ pub struct Placed<'a> {
     pub part_boxes: Vec<PartBox>,
     /// Each door and drawer front on the face of its box, top to bottom.
     pub front_boxes: Vec<FrontBox>,
+    skipped_fronts: bool,
+}
+
+impl Placed<'_> {
+    /// The cabinet's cut parts and warnings, using the same fronts as the 3D view.
+    pub fn parts(&self) -> Parts {
+        self.cabinet
+            .spec
+            .parts_with_fronts(&self.front_boxes, self.skipped_fronts)
+    }
 }
 
 /// A box in the room, square to the wall: x along the wall from its left end, y up from the floor and z out from the wall.
@@ -74,6 +84,7 @@ pub fn layout<'a>(
             let size = cabinet.spec.size;
             let min = [span.left, cabinet.spec.elevation, Length::ZERO];
             let stack = stacks.get(&id).map_or(&[][..], Vec::as_slice);
+            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(min, stack);
             Placed {
                 id,
                 cabinet,
@@ -84,7 +95,8 @@ pub fn layout<'a>(
                     size: [size.width, size.height, size.depth],
                 },
                 part_boxes: cabinet.spec.boxes(min),
-                front_boxes: cabinet.spec.fronts(min, stack),
+                front_boxes,
+                skipped_fronts,
             }
         })
         .collect()

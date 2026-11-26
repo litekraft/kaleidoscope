@@ -202,17 +202,20 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
-    assert!(shows(&app, "Panels · 8"));
-    click(&mut app, "Panels · 8");
+    assert!(shows(&app, "Panels · 9"));
+    click(&mut app, "Panels · 9");
     assert!(shows(
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
+    for label in ["Door", "30 3/8\"", "23 7/8\"", "All 4"] {
+        assert!(shows(&app, label), "the panels table shows {label}");
+    }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
-    click(&mut app, "Panels · 8");
+    click(&mut app, "Panels · 9");
     click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
     click(&mut app, &ribbon);
@@ -226,6 +229,19 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
+}
+
+#[test]
+fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabinet() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    set_length(&mut app, "Width", "30\"");
+
+    click(&mut app, "Panels · 9 · 1 warning");
+    assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+    assert!(shows(&app, "29 7/8\""));
 }
 
 #[test]
