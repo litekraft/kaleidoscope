@@ -5,6 +5,7 @@ use std::fmt;
 use kaleidoscope_core::Length;
 use serde::{Serialize, Serializer};
 
+use crate::Opening;
 use crate::cabinet::{FULL_TOP, STRETCHERS, Size, Spec, Toe};
 
 /// `n/d` inches, exact for every fraction down to 1/64".
@@ -47,6 +48,8 @@ pub enum PartName {
     Back,
     ToeKick,
     Shelf,
+    Door,
+    DrawerFront,
 }
 
 impl fmt::Display for PartName {
@@ -60,6 +63,8 @@ impl fmt::Display for PartName {
             PartName::Back => "Back",
             PartName::ToeKick => "Toe kick",
             PartName::Shelf => "Shelf",
+            PartName::Door => "Door",
+            PartName::DrawerFront => "Drawer front",
         })
     }
 }
@@ -102,6 +107,43 @@ type Span = (Length, Length);
 impl Spec {
     pub fn parts(&self) -> Parts {
         self.build([Length::ZERO; 3]).parts
+    }
+
+    /// Cabinet parts including the fronts made by its ordered openings.
+    pub fn parts_with_openings(&self, openings: &[&Opening]) -> Parts {
+        let (fronts, skipped) = self.fronts([Length::ZERO; 3], openings);
+        self.parts_with_fronts(&fronts, skipped)
+    }
+
+    pub(crate) fn parts_with_fronts(&self, fronts: &[crate::FrontBox], skipped: bool) -> Parts {
+        let mut parts = self.parts();
+        for front in fronts {
+            let (length, width) = if front.drawer {
+                (front.size[0], front.size[1])
+            } else {
+                (front.size[1], front.size[0])
+            };
+            let name = if front.drawer {
+                PartName::DrawerFront
+            } else {
+                PartName::Door
+            };
+            parts
+                .parts
+                .push(Part::new(name, 1, length, width, Band::All));
+        }
+        if fronts
+            .iter()
+            .any(|front| !front.drawer && front.size[0] > inches(24, 1))
+        {
+            parts.warnings.push("A door is wider than 24 inches".into());
+        }
+        if skipped {
+            parts
+                .warnings
+                .push("The opening stack does not fit on the cabinet face".into());
+        }
+        parts
     }
 
     /// Where each listed part stands with the cabinet's least corner at `at`, in the list's order. Each piece of a part is its own box, and a notched side is two.

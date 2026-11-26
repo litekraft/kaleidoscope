@@ -1163,7 +1163,7 @@ fn notched(mut part: Json, height: f64, depth: f64) -> Json {
     part
 }
 
-/// The worked example in "How the MVP cabinet is built" (`docs/decisions.md`), all but its door.
+/// The worked example in "How the MVP cabinet is built" (`docs/decisions.md`).
 #[test]
 fn a_base_with_one_shelf_builds_the_worked_example_with_length_along_the_grain() {
     let mut s = job_session();
@@ -1179,6 +1179,7 @@ fn a_base_with_one_shelf_builds_the_worked_example_with_length_along_the_grain()
                 part("Back", 1, 30.5, 24.0, "none"),
                 part("Toe kick", 1, 22.5, 4.0, "none"),
                 part("Shelf", 1, 22.4375, 22.75, "front"),
+                part("Door", 1, 30.375, 23.875, "all"),
             ],
             "warnings": [],
         })
@@ -1201,10 +1202,86 @@ fn a_full_top_and_no_toe_build_no_stretchers_toe_kick_or_notch() {
                 part("Top", 1, 28.5, 11.25, "front"),
                 part("Back", 1, 30.0, 30.0, "none"),
                 part("Shelf", 2, 28.4375, 10.75, "front"),
+                part("Door", 1, 29.875, 14.875, "all"),
+                part("Door", 1, 29.875, 14.875, "all"),
             ],
             "warnings": [],
         })
     );
+}
+
+#[test]
+fn doors_and_drawers_list_finished_dimensions_along_their_grain() {
+    let mut s = job_session();
+    let templates = s.execute("cabinet.templates", json!({})).unwrap();
+    for (template, name, expected) in [
+        (
+            "Base, 2 doors",
+            "Door",
+            vec![part("Door", 1, 30.375, 17.875, "all"); 2],
+        ),
+        (
+            "Base, 3 drawers",
+            "Drawer front",
+            vec![
+                part("Drawer front", 1, 17.875, 6.0, "all"),
+                part("Drawer front", 1, 17.875, 12.0625, "all"),
+                part("Drawer front", 1, 17.875, 12.0625, "all"),
+            ],
+        ),
+    ] {
+        let template = templates["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == template)
+            .unwrap();
+        let cabinet = id_of(
+            &s.execute("cabinet.create", json!({"template": template["id"]}))
+                .unwrap(),
+        );
+        let parts = cabinet_parts(&mut s, cabinet);
+        let fronts: Vec<_> = parts["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|part| part["name"] == name)
+            .cloned()
+            .collect();
+        assert_eq!(fronts, expected);
+        assert_eq!(parts["warnings"], json!([]));
+    }
+}
+
+#[test]
+fn oversized_doors_and_a_partly_fitting_stack_warn_without_rejecting_edits() {
+    let mut s = job_session();
+    let cabinet = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": cabinet, "key": "size.width", "value": {"length": nm(30.0)}}),
+    )
+    .unwrap();
+    assert_eq!(
+        cabinet_parts(&mut s, cabinet)["warnings"],
+        json!(["A door is wider than 24 inches"])
+    );
+
+    add_opening(&mut s, cabinet, &opening_spec("drawer", 1, Some(6.0)));
+    add_opening(&mut s, cabinet, &opening_spec("drawer", 1, Some(30.0)));
+    let parts = cabinet_parts(&mut s, cabinet);
+    assert_eq!(
+        parts["warnings"],
+        json!(["The opening stack does not fit on the cabinet face"])
+    );
+    let fronts: Vec<_> = parts["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|part| part["name"] == "Drawer front" || part["name"] == "Door")
+        .cloned()
+        .collect();
+    assert_eq!(fronts, [part("Drawer front", 1, 29.875, 6.0, "all")]);
 }
 
 #[test]
@@ -1252,6 +1329,7 @@ fn parts_that_work_out_to_zero_or_less_stay_off_with_a_warning() {
             "parts": [
                 notched(part("Side", 2, 34.5, 23.25, "front"), 4.0, 3.0),
                 part("Back", 1, 30.5, 1.5, "none"),
+                part("Door", 1, 30.375, 1.375, "all"),
             ],
             "warnings": [
                 "Bottom works out to 0\" × 23 1/4\", too small to cut",
@@ -1283,6 +1361,7 @@ fn a_cabinet_with_no_shelves_lists_and_warns_of_none() {
                 part("Rear stretcher", 1, 22.5, 4.0, "none"),
                 part("Back", 1, 30.5, 24.0, "none"),
                 part("Toe kick", 1, 22.5, 4.0, "none"),
+                part("Door", 1, 30.375, 23.875, "all"),
             ],
             "warnings": [],
         })
@@ -1322,6 +1401,7 @@ fn a_top_the_parts_do_not_know_lists_no_top_with_a_warning() {
                 part("Back", 1, 30.5, 24.0, "none"),
                 part("Toe kick", 1, 22.5, 4.0, "none"),
                 part("Shelf", 1, 22.4375, 22.75, "front"),
+                part("Door", 1, 30.375, 23.875, "all"),
             ],
             "warnings": ["Top `open` is unknown, so no top or stretchers are listed"],
         })
@@ -1505,6 +1585,7 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
                 line("Back", 2, 30.5, 24.0, "—", &[1, 3]),
                 line("Toe kick", 2, 22.5, 4.0, "—", &[1, 3]),
                 line("Shelf", 2, 22.4375, 22.75, "Front", &[1, 3]),
+                line("Door", 2, 30.375, 23.875, "All 4", &[1, 3]),
             ],
         })
     );
