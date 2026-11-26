@@ -202,8 +202,8 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
-    assert!(shows(&app, "Panels · 9"));
-    click(&mut app, "Panels · 9");
+    assert!(shows(&app, "Panels · 9 · 1 cabinet"));
+    click(&mut app, "Panels · 9 · 1 cabinet");
     assert!(shows(
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
@@ -215,7 +215,7 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
-    click(&mut app, "Panels · 9");
+    click(&mut app, "Panels · 9 · 1 cabinet");
     click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
     click(&mut app, &ribbon);
@@ -239,9 +239,73 @@ fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabine
     select(&mut app, "1 Base, 1 door");
     set_length(&mut app, "Width", "30\"");
 
-    click(&mut app, "Panels · 9 · 1 warning");
+    click(&mut app, "Panels · 9 · 1 warning · 1 Base, 1 door");
     assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
     assert!(shows(&app, "29 7/8\""));
+
+    click(&mut app, "+ Add a cabinet");
+    click(&mut app, "Wall, 2 doors");
+    assert_eq!(panels_label(&app), "Panels · 18 · 1 warning · 2 cabinets");
+    select(&mut app, "Wall run");
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 cabinet");
+    assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+}
+
+#[test]
+fn the_panels_ribbon_counts_the_selection_and_steps_in_creation_order() {
+    let mut app = app();
+    new_job(&mut app);
+    assert_eq!(panels_label(&app), "Panels · 0 · 0 cabinets");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
+    let whole_job = "Panels · 27 · 3 cabinets";
+    assert_eq!(panels_label(&app), whole_job);
+    select(&mut app, "Kitchen");
+    assert_eq!(panels_label(&app), whole_job);
+    select(&mut app, "Base run");
+    let base_run = "Panels · 18 · 2 cabinets";
+    assert_eq!(panels_label(&app), base_run);
+    click(&mut app, base_run);
+    assert!(
+        shows(&app, "1, 3"),
+        "panel rows keep the original cabinet numbers"
+    );
+    assert!(!shows(&app, "Top"), "the wall cabinet is excluded");
+
+    click(&mut app, "Fold Base run");
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 Base, 1 door");
+    assert!(shows(&app, "Door"), "the table stays open");
+    assert!(
+        !shows(&app, "Cabinets"),
+        "one cabinet needs no cabinet column"
+    );
+    click(&mut app, "‹ Previous cabinet");
+    assert_eq!(
+        selected(&app),
+        ["1 Base, 1 door"],
+        "no wrapping at first cabinet"
+    );
+
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(selected(&app), ["2 Wall, 2 doors"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 2 Wall, 2 doors");
+    assert!(shows(&app, "Top"), "the open table follows the new cabinet");
+    assert!(
+        !shows(&app, "Front stretcher"),
+        "the previous cabinet's parts are excluded"
+    );
+    click(&mut app, "Next cabinet ›");
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(
+        selected(&app),
+        ["3 Base, 1 door"],
+        "no wrapping at last cabinet"
+    );
+    click(&mut app, "‹ Previous cabinet");
+    assert_eq!(selected(&app), ["2 Wall, 2 doors"]);
 }
 
 #[test]

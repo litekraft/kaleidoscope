@@ -57,6 +57,7 @@ pub struct OpenJob {
     focused_length: Option<(EntityId, &'static str)>,
     error: Option<String>,
     tree: Tree,
+    inspector_selection: Option<Node>,
     view: View3d,
     panels_open: bool,
 }
@@ -100,6 +101,7 @@ impl OpenJob {
             focused_length: None,
             error: None,
             tree: Tree::default(),
+            inspector_selection: None,
             view: View3d::default(),
             panels_open: false,
         })
@@ -124,7 +126,6 @@ impl OpenJob {
         store: &mut Store,
         render_state: Option<&RenderState>,
     ) -> bool {
-        let previous_selection = self.tree.selection();
         // Undo and redo land before anything draws, so this frame shows their result.
         self.shortcuts(ui, store);
         let mut open = true;
@@ -156,8 +157,10 @@ impl OpenJob {
                 .frame(Frame::new())
                 .show(ui, |ui| {
                     let mut scroll = ScrollArea::vertical().auto_shrink(false);
-                    if self.tree.selection() != previous_selection {
+                    let selection = self.tree.selection();
+                    if self.inspector_selection != selection {
                         scroll = scroll.vertical_scroll_offset(0.0);
+                        self.inspector_selection = selection;
                     }
                     scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
                 });
@@ -186,7 +189,13 @@ impl OpenJob {
     }
 
     fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
-        let parts: Vec<_> = placed
+        let selection = self.tree.selection();
+        let selected = match selection {
+            Some(Node::Run(run)) => placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
+            Some(Node::Cabinet(id)) => placed.iter().filter(|c| c.id == id).collect(),
+            _ => placed.iter().collect(),
+        };
+        let parts: Vec<_> = selected
             .iter()
             .map(|cabinet| (cabinet.number, cabinet.parts()))
             .collect();
@@ -197,18 +206,50 @@ impl OpenJob {
         );
         let total: u32 = lines.iter().map(|line| line.qty).sum();
         let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
-        let label = match warnings {
-            0 => format!("Panels · {total}"),
-            1 => format!("Panels · {total} · 1 warning"),
-            _ => format!("Panels · {total} · {warnings} warnings"),
+        let index = match selection {
+            Some(Node::Cabinet(id)) => placed.iter().position(|c| c.id == id),
+            _ => None,
         };
-        if ui
-            .add(Button::new(label).sense(Sense::click()))
-            .on_hover_text("Open panels table")
-            .clicked()
-        {
-            self.panels_open = !self.panels_open;
-        }
+        let caption = match (index, selected.as_slice()) {
+            (Some(_), [cabinet]) => format!("{} {}", cabinet.number, cabinet.cabinet.spec.name),
+            (_, [_]) => "1 cabinet".to_owned(),
+            _ => format!("{} cabinets", selected.len()),
+        };
+        let label = match warnings {
+            0 => format!("Panels · {total} · {caption}"),
+            1 => format!("Panels · {total} · 1 warning · {caption}"),
+            _ => format!("Panels · {total} · {warnings} warnings · {caption}"),
+        };
+        let previous = index
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| placed.get(i));
+        let next = match index {
+            Some(i) => placed.get(i + 1),
+            None => selected.first().copied(),
+        };
+        ui.horizontal(|ui| {
+            for (label, cabinet) in [("‹ Previous cabinet", previous), ("Next cabinet ›", next)]
+            {
+                if ui
+                    .add_enabled(cabinet.is_some(), Button::new(label))
+                    .clicked()
+                    && let Some(cabinet) = cabinet
+                {
+                    self.tree.reveal_cabinet(cabinet);
+                    ui.ctx().request_repaint();
+                }
+            }
+            let verb = if self.panels_open { "Close" } else { "Open" };
+            let toggle = ui
+                .add(Button::new(&label).truncate())
+                .on_hover_text(format!("{label}\n{verb} panels table"));
+            if toggle.clicked() {
+                self.panels_open = !self.panels_open;
+            }
+            ui.ctx().accesskit_node_builder(toggle.id, |node| {
+                node.set_expanded(self.panels_open);
+            });
+        });
         if self.panels_open {
             work_area.max.y -= ui.min_rect().height();
             let frame = Frame::popup(ui.style());
@@ -242,7 +283,7 @@ impl OpenJob {
                                 egui::Grid::new("panels_table")
                                     .striped(true)
                                     .show(ui, |ui| {
-                                        let has_cabinets = placed.len() > 1;
+                                        let has_cabinets = selected.len() > 1;
                                         for heading in ["Part", "Qty", "Length", "Width", "Band"] {
                                             ui.strong(heading);
                                         }
