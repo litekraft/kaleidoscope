@@ -25,6 +25,7 @@ pub enum Node {
 pub struct Tree {
     /// `None` is nothing selected, which is how a job opens.
     selection: Option<Node>,
+    reveal: Option<EntityId>,
     /// Nodes folded by their arrow. Every node starts open.
     folded: HashSet<Node>,
 }
@@ -38,6 +39,7 @@ impl Tree {
         self.folded.remove(&Node::Kitchen);
         self.folded.remove(&Node::Run(cabinet.run));
         self.selection = Some(Node::Cabinet(cabinet.id));
+        self.reveal = Some(cabinet.id);
     }
 
     pub fn selection(&self) -> Option<Node> {
@@ -93,6 +95,14 @@ impl Tree {
         );
         let id = ui.make_persistent_id(node);
         let response = ui.interact(rect, id, Sense::click());
+        if let Node::Cabinet(cabinet) = node
+            && self.reveal == Some(cabinet)
+        {
+            self.reveal = None;
+            if !ui.clip_rect().contains_rect(rect) {
+                response.scroll_to_me(Some(eframe::egui::Align::Center));
+            }
+        }
         let arrow = Rect::from_min_size(
             rect.min + vec2(depth as f32 * INDENT, 0.0),
             vec2(INDENT, rect.height()),
