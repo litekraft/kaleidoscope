@@ -281,9 +281,12 @@ fn room(far: Vec3, theme: Theme) -> [Instance; 2] {
 
 impl Instance {
     fn corners(&self) -> [Vec3; 8] {
-        let (min, size) = (Vec3::from(self.min), Vec3::from(self.size));
-        std::array::from_fn(|i| min + size * unit_corner(i))
+        box_corners(self.min.into(), self.size.into())
     }
+}
+
+fn box_corners(min: Vec3, size: Vec3) -> [Vec3; 8] {
+    std::array::from_fn(|i| min + size * unit_corner(i))
 }
 
 /// Corner `i` of the unit cube, from 0 at the origin to 7 opposite it.
@@ -466,7 +469,11 @@ impl Framing {
 
     /// The distance needed to keep every point visible from the home directions.
     fn distance_for(points: &[Vec3], target: Vec3, aspect: f32) -> f32 {
-        let (back, right, up) = Camera::default().directions();
+        Self::distance_from(points, target, aspect, Camera::default())
+    }
+
+    fn distance_from(points: &[Vec3], target: Vec3, aspect: f32, camera: Camera) -> f32 {
+        let (back, right, up) = camera.directions();
         let half_lens = (LENS / 2.0).tan();
         points
             .iter()
@@ -682,12 +689,59 @@ impl View3d {
                 framing.aspect = requested.aspect;
                 self.framing = Some(framing);
             }
-            let view_proj = framing.view_proj(&self.camera);
             if response.clicked_by(PointerButton::Primary)
                 && let Some(point) = response.interact_pointer_pos()
             {
-                picked = Some(pick_cabinet(point, rect, view_proj, &self.displayed));
+                picked = Some(pick_cabinet(
+                    point,
+                    rect,
+                    framing.view_proj(&self.camera),
+                    &self.displayed,
+                ));
             }
+            let double_clicked = response.double_clicked_by(PointerButton::Primary);
+            let frame_key = !ui.ctx().egui_wants_keyboard_input()
+                && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::F));
+            if double_clicked || frame_key {
+                let hit = picked.flatten();
+                let points: Vec<_> = self
+                    .displayed
+                    .iter()
+                    .filter(|(id, _)| {
+                        if double_clicked {
+                            hit.as_ref() == Some(*id)
+                        } else {
+                            selected.contains(id)
+                        }
+                    })
+                    .flat_map(|(_, bounds)| {
+                        box_corners(
+                            bounds.min.map(inches).into(),
+                            bounds.size.map(inches).into(),
+                        )
+                    })
+                    .collect();
+                if !points.is_empty() {
+                    framing = Framing::new(&points, requested.aspect);
+                    framing.distance = Framing::distance_from(
+                        &points,
+                        framing.target,
+                        framing.aspect,
+                        self.camera,
+                    );
+                    // Keep the whole room within the clipping range even when framing only part of it.
+                    framing.radius = corners
+                        .iter()
+                        .map(|p| p.distance(framing.target))
+                        .fold(framing.radius, f32::max);
+                    self.camera.pan = Vec3::ZERO;
+                    self.camera.distance = 1.0;
+                    self.framing = Some(framing);
+                    self.manual_camera = true;
+                    self.transition = None;
+                }
+            }
+            let view_proj = framing.view_proj(&self.camera);
             if self.error.is_none() {
                 let hovered = response
                     .hover_pos()
@@ -1999,6 +2053,56 @@ mod tests {
             }
             app.run();
             assert_eq!(app.state().1, Some(expected), "click at {point:?}");
+        }
+    }
+
+    #[test]
+    fn framing_requires_f_or_a_double_click_and_reset_restores_the_room() {
+        let cabinets = kitchen([base(), base()]);
+        let id = EntityId::from_u128(2);
+        let mut app = Harness::builder().with_step_dt(1.0 / 60.0).build_ui_state(
+            move |ui, (view, selected): &mut (View3d, BTreeSet<EntityId>)| {
+                view.ui(ui, None, &cabinets, &BTreeMap::new(), selected);
+            },
+            (View3d::default(), BTreeSet::new()),
+        );
+        app.run();
+        let view = &app.state().0;
+        let room = view.framing.unwrap();
+        let bounds = view.displayed[&id];
+        let center = Vec3::from(bounds.min.map(inches)) + Vec3::from(bounds.size.map(inches)) * 0.5;
+        let projected = room.view_proj(&view.camera).project_point3(center);
+        let viewport = app.get_by_label("3D view").rect();
+        let hit = pos2(
+            viewport.left() + (projected.x + 1.0) * viewport.width() * 0.5,
+            viewport.top() + (1.0 - projected.y) * viewport.height() * 0.5,
+        );
+        app.state_mut().1.insert(id);
+        app.run();
+        assert_eq!(app.state().0.framing.unwrap().target, room.target);
+        app.key_press(Key::F);
+        app.run();
+        let framed = app.state().0.framing.unwrap();
+        assert_eq!(framed.target, center);
+        assert!(framed.distance < room.distance);
+
+        app.key_press(Key::Home);
+        app.run();
+        assert_eq!(app.state().0.framing.unwrap().target, room.target);
+        app.state_mut().1.clear();
+        app.hover_at(hit);
+        app.run();
+        for target in [room.target, center] {
+            for pressed in [true, false] {
+                app.event(Event::PointerButton {
+                    pos: hit,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            app.step();
+            assert_eq!(app.state().0.framing.unwrap().target, target);
         }
     }
 
