@@ -30,6 +30,7 @@ workspace = true
 
 [dev-dependencies]
 egui_kittest = { workspace = true, features = ["wgpu"] }
+pollster = "1"
 
 [package.metadata.packager]
 product-name = "Kaleidoscope"
