@@ -53,8 +53,15 @@ impl Tree {
     pub fn reveal_cabinet(&mut self, cabinet: &Placed<'_>) {
         self.toggled.remove(&Node::Kitchen);
         self.toggled.remove(&Node::Run(cabinet.run));
-        self.selection = Some(Node::Cabinet(cabinet.id));
+        self.select_cabinet(cabinet.id);
         self.reveal = Some(cabinet.id);
+    }
+
+    fn select_cabinet(&mut self, id: EntityId) {
+        self.toggled
+            .retain(|node| !matches!(node, Node::Cabinet(_)));
+        self.toggled.insert(Node::Cabinet(id));
+        self.selection = Some(Node::Cabinet(id));
     }
 
     pub fn selection(&self) -> Option<Node> {
@@ -161,7 +168,14 @@ impl Tree {
         let fold = has_children.then(|| ui.interact(arrow, id.with("arrow"), Sense::click()));
 
         if response.clicked() {
-            self.selection = (self.selection != Some(node)).then_some(node);
+            if self.selection == Some(node) {
+                self.selection = None;
+            } else if let Node::Cabinet(id) = node {
+                self.select_cabinet(id);
+                ui.ctx().request_repaint();
+            } else {
+                self.selection = Some(node);
+            }
         }
         if fold.as_ref().is_some_and(Response::clicked) && !self.toggled.remove(&node) {
             self.toggled.insert(node);
