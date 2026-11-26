@@ -134,6 +134,49 @@ fn selected(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
 }
 
 #[test]
+fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    click(&mut app, "Unfold 1 Base, 1 door");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(
+        tree(&app),
+        ["Kitchen", "  Base run", "    1 Base, 1 door", "      Box"]
+    );
+
+    click(&mut app, "Unfold Box");
+    assert_eq!(
+        &tree(&app)[4..],
+        [
+            "        Side",
+            "        Bottom",
+            "        Front stretcher",
+            "        Rear stretcher",
+            "        Back",
+            "        Toe kick",
+            "        Shelf"
+        ]
+    );
+    select(&mut app, "Side");
+    assert_eq!(selected(&app), ["Side"]);
+    assert!(app.query_by_role_and_label(Role::Label, "Side").is_some());
+    for label in [
+        "Length: 34 1/2\"",
+        "Width: 23 1/4\"",
+        "Band: Front",
+        "Grain: Along length",
+    ] {
+        assert!(
+            app.query_by_role_and_label(Role::Label, label).is_some(),
+            "missing {label}"
+        );
+    }
+    assert!(app.query_all_by_role(Role::TextInput).next().is_none());
+}
+
+#[test]
 fn clicking_a_node_selects_only_it_and_esc_returns_to_nothing_selected() {
     let mut app = app();
     new_job(&mut app);
