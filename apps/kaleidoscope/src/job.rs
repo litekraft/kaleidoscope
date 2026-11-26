@@ -188,7 +188,7 @@ impl OpenJob {
     fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
         let parts: Vec<_> = placed
             .iter()
-            .map(|cabinet| (cabinet.number, cabinet.cabinet.spec.parts()))
+            .map(|cabinet| (cabinet.number, cabinet.parts()))
             .collect();
         let lines = panel_lines(
             parts
@@ -196,7 +196,12 @@ impl OpenJob {
                 .map(|(number, parts)| (*number, parts.parts.as_slice())),
         );
         let total: u32 = lines.iter().map(|line| line.qty).sum();
-        let label = format!("Panels · {total}");
+        let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
+        let label = match warnings {
+            0 => format!("Panels · {total}"),
+            1 => format!("Panels · {total} · 1 warning"),
+            _ => format!("Panels · {total} · {warnings} warnings"),
+        };
         if ui
             .add(Button::new(label).sense(Sense::click()))
             .on_hover_text("Open panels table")
@@ -226,6 +231,14 @@ impl OpenJob {
                             .max_height(height)
                             .show(ui, |ui| {
                                 ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
+                                for (number, parts) in &parts {
+                                    for warning in &parts.warnings {
+                                        ui.colored_label(
+                                            ui.visuals().warn_fg_color,
+                                            format!("Cabinet {number}: {warning}"),
+                                        );
+                                    }
+                                }
                                 egui::Grid::new("panels_table")
                                     .striped(true)
                                     .show(ui, |ui| {
