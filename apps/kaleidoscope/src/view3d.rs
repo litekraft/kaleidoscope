@@ -708,10 +708,8 @@ impl View3d {
                                 .show(|ui| {
                                     ui.strong(&cabinet.spec.name);
                                     ui.label(format!(
-                                        "({}) × ({}) × ({})",
-                                        size.width.to_exact_string(),
-                                        size.height.to_exact_string(),
-                                        size.depth.to_exact_string(),
+                                        "{} × {} × {}",
+                                        size.width, size.height, size.depth,
                                     ));
                                 });
                         }
@@ -1951,7 +1949,7 @@ mod tests {
     }
 
     #[test]
-    fn hovering_the_rendered_cabinet_shows_its_outline_and_exact_size_until_obstructed() {
+    fn hovering_the_rendered_cabinet_shows_its_outline_and_size_until_obstructed() {
         let setup = egui_kittest::wgpu::default_wgpu_setup();
         let instance = pollster::block_on(setup.new_instance());
         let render_state = match pollster::block_on(RenderState::create(
@@ -1976,7 +1974,7 @@ mod tests {
             egui_kittest::wgpu::WgpuTestRenderer::from_render_state(render_state.clone());
         let mut cabinet = base();
         cabinet.spec.name = "Island storage".into();
-        cabinet.spec.size.width = Length::from_nm(609_346_001);
+        cabinet.spec.size.width = Length::from_inches_f64(23.875).unwrap();
         let cabinets = kitchen([cabinet]);
         let accent = Color32::MAGENTA;
         let mut app = Harness::builder()
@@ -2011,10 +2009,7 @@ mod tests {
                 "{step}"
             );
             assert_eq!(
-                app.query_by_label(
-                    "(23.99\" = 609.346001 mm) × (34.5\" = 876.3 mm) × (24\" = 609.6 mm)"
-                )
-                .is_some(),
+                app.query_by_label("23 7/8\" × 34 1/2\" × 24\"").is_some(),
                 expected,
             );
             let image = app.render().unwrap();
