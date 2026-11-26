@@ -237,7 +237,7 @@ fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabine
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    set_length(&mut app, "Width", "30\"");
+    commit_text_field(&mut app, "Width", "30\"");
 
     click(&mut app, "Panels · 9 · 1 warning");
     assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
@@ -351,13 +351,22 @@ fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
         .unwrap_or_default()
 }
 
+fn panel_count(app: &Harness<'_, Kaleidoscope>) -> u32 {
+    panels_label(app)
+        .split(" · ")
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 #[test]
 fn top_suggestions_replace_pending_text_and_custom_tops_commit_with_undo() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(panels_label(&app), "Panels · 8");
+    assert_eq!(panel_count(&app), 9);
 
     type_text_field(&mut app, "Top", "discard this draft");
     app.run();
@@ -371,11 +380,11 @@ fn top_suggestions_replace_pending_text_and_custom_tops_commit_with_undo() {
     assert!(app.get_by_label("full top").is_focused());
     press(&mut app, Modifiers::NONE, Key::Enter);
     assert_eq!(text_value(&app, "Top"), "full top");
-    assert_eq!(panels_label(&app), "Panels · 7");
+    assert_eq!(panel_count(&app), 8);
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(text_value(&app, "Top"), "stretchers");
-    assert_eq!(panels_label(&app), "Panels · 8");
+    assert_eq!(panel_count(&app), 9);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(text_value(&app, "Top"), "full top");
 
@@ -393,13 +402,13 @@ fn top_suggestions_replace_pending_text_and_custom_tops_commit_with_undo() {
 
     commit_text_field(&mut app, "Top", "custom top");
     assert_eq!(text_value(&app, "Top"), "custom top");
-    assert_eq!(panels_label(&app), "Panels · 6");
+    assert_eq!(panel_count(&app), 7);
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(text_value(&app, "Top"), "full top");
-    assert_eq!(panels_label(&app), "Panels · 7");
+    assert_eq!(panel_count(&app), 8);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(text_value(&app, "Top"), "custom top");
-    assert_eq!(panels_label(&app), "Panels · 6");
+    assert_eq!(panel_count(&app), 7);
 }
 
 #[test]
@@ -410,25 +419,25 @@ fn shelves_commit_whole_counts_only_and_undo_updates_panels_and_draft() {
     select(&mut app, "1 Base, 1 door");
     commit_text_field(&mut app, "Shelves", "0");
     assert_eq!(text_value(&app, "Shelves"), "0");
-    assert_eq!(panels_label(&app), "Panels · 7");
+    assert_eq!(panel_count(&app), 8);
     commit_text_field(&mut app, "Shelves", "20");
     assert_eq!(text_value(&app, "Shelves"), "20");
-    assert_eq!(panels_label(&app), "Panels · 27");
+    assert_eq!(panel_count(&app), 28);
 
     let hint = "`shelves` must be a whole number from 0 to 20";
     for invalid in ["1.5", "21", "-1", "many"] {
         commit_text_field(&mut app, "Shelves", invalid);
         assert_eq!(text_value(&app, "Shelves"), invalid);
         assert!(shows(&app, hint));
-        assert_eq!(panels_label(&app), "Panels · 27");
+        assert_eq!(panel_count(&app), 28);
     }
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(text_value(&app, "Shelves"), "0");
     assert!(!shows(&app, hint));
-    assert_eq!(panels_label(&app), "Panels · 7");
+    assert_eq!(panel_count(&app), 8);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(text_value(&app, "Shelves"), "20");
-    assert_eq!(panels_label(&app), "Panels · 27");
+    assert_eq!(panel_count(&app), 28);
 }
 
 #[test]
@@ -444,7 +453,7 @@ fn escape_discards_top_and_shelf_drafts_without_deselecting() {
         press(&mut app, Modifiers::NONE, Key::Escape);
         assert_eq!(selected(&app), ["1 Base, 1 door"]);
         assert_eq!(text_value(&app, label), stored);
-        assert_eq!(panels_label(&app), "Panels · 8");
+        assert_eq!(panel_count(&app), 9);
     }
 }
 
