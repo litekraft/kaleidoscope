@@ -16,7 +16,7 @@ use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Job, Placed, Status, layout, property};
+use kaleidoscope_model::{Job, Placed, PropertyKind, Status, layout, property};
 use kaleidoscope_report::panel_lines;
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
@@ -55,6 +55,8 @@ pub struct OpenJob {
     lengths: BTreeMap<(EntityId, &'static str), LengthField>,
     /// The length field being edited, so Esc puts it back even once it has lost focus by then.
     focused_length: Option<(EntityId, &'static str)>,
+    top: Option<PropertyDraft>,
+    shelves: Option<PropertyDraft>,
     error: Option<String>,
     tree: Tree,
     view: View3d,
@@ -84,6 +86,57 @@ impl LengthField {
     }
 }
 
+struct PropertyDraft {
+    id: EntityId,
+    stored: String,
+    text: String,
+    focused: bool,
+}
+
+impl PropertyDraft {
+    fn field<'a>(
+        draft: &'a mut Option<Self>,
+        ui: &Ui,
+        id: EntityId,
+        key: &'static str,
+        stored: &str,
+    ) -> (egui::Id, &'a mut Self) {
+        let field_id = ui.make_persistent_id((id, key));
+        if draft
+            .as_ref()
+            .is_none_or(|d| d.id != id || d.stored != stored)
+        {
+            *draft = None;
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), field_id) {
+                state.clear_undoer();
+                state.store(ui.ctx(), field_id);
+            }
+        }
+        let draft = draft.get_or_insert_with(|| Self {
+            id,
+            stored: stored.to_owned(),
+            text: stored.to_owned(),
+            focused: false,
+        });
+        (field_id, draft)
+    }
+
+    fn take_departing(draft: &mut Option<Self>, selection: Option<Node>) -> Option<Self> {
+        if draft
+            .as_ref()
+            .is_some_and(|d| selection != Some(Node::Cabinet(d.id)))
+        {
+            draft.take()
+        } else {
+            None
+        }
+    }
+
+    fn changed(&self) -> bool {
+        self.text != self.stored
+    }
+}
+
 impl OpenJob {
     pub fn open(store: &mut Store, id: Uuid) -> Result<Self, String> {
         let saved = store.job(id).map_err(|e| e.to_string())?;
@@ -98,6 +151,8 @@ impl OpenJob {
             saved,
             lengths: BTreeMap::new(),
             focused_length: None,
+            top: None,
+            shelves: None,
             error: None,
             tree: Tree::default(),
             view: View3d::default(),
@@ -152,6 +207,8 @@ impl OpenJob {
                         self.tree.ui(ui, &job.room.name, &placed);
                     });
                 });
+            let selection = if open { self.tree.selection() } else { None };
+            self.finish_departing_drafts(store, selection);
             egui::CentralPanel::default()
                 .frame(Frame::new())
                 .show(ui, |ui| {
@@ -445,6 +502,125 @@ impl OpenJob {
         }
     }
 
+    fn finish_departing_drafts(&mut self, store: &mut Store, selection: Option<Node>) {
+        if let Some(top) = PropertyDraft::take_departing(&mut self.top, selection)
+            && top.changed()
+        {
+            self.set_top(store, top.id, &top.text);
+        }
+        if let Some(shelves) = PropertyDraft::take_departing(&mut self.shelves, selection)
+            && shelves.changed()
+            && let Ok(value) = shelf_count(&shelves.text)
+            && value.to_string() != shelves.stored
+        {
+            self.set_shelves(store, shelves.id, value);
+        }
+    }
+
+    fn top_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: &str) {
+        let label = ui.weak("Top");
+        let completed = ui
+            .vertical(|ui| {
+                let (field_id, draft) = PropertyDraft::field(&mut self.top, ui, id, "top", stored);
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.text)
+                            .id(field_id)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                let mut picked = None;
+                let menu = ComboBox::from_id_salt((id, "top_suggestions"))
+                    .width(ui.available_width())
+                    .selected_text("Choices")
+                    .show_ui(ui, |ui| {
+                        if let Some(PropertyKind::Choice(values)) = property("top").map(|p| p.kind)
+                        {
+                            for &value in values {
+                                if ui.selectable_label(value == stored, value).clicked() {
+                                    picked = Some(value);
+                                    ui.close();
+                                }
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text("Top suggestions");
+                draft.focused = field.has_focus();
+                // Focus can move into the menu before a choice is picked. Commit only the final text.
+                if let Some(value) = picked {
+                    menu.surrender_focus();
+                    Some(value.to_owned())
+                } else if !ComboBox::is_open(ui.ctx(), menu.id)
+                    && !menu.has_focus()
+                    && !field.has_focus()
+                    && draft.changed()
+                {
+                    Some(draft.text.clone())
+                } else {
+                    None
+                }
+            })
+            .inner;
+        if let Some(text) = completed {
+            self.top = None;
+            if text != stored {
+                self.set_top(store, id, &text);
+            }
+        }
+        ui.end_row();
+    }
+
+    fn set_top(&mut self, store: &mut Store, id: EntityId, text: &str) {
+        self.run(
+            store,
+            "cabinet.set",
+            json!({"id": id, "key": "top", "value": {"text": text}}),
+        );
+    }
+
+    fn shelves_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: u8) {
+        let label = ui.weak("Shelves");
+        let committed = ui
+            .vertical(|ui| {
+                let (field_id, draft) =
+                    PropertyDraft::field(&mut self.shelves, ui, id, "shelves", &stored.to_string());
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.text)
+                            .id(field_id)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                draft.focused = field.has_focus();
+                match shelf_count(&draft.text) {
+                    Ok(value) if !field.has_focus() && draft.changed() => {
+                        draft.text = value.to_string();
+                        (value != i64::from(stored)).then_some(value)
+                    }
+                    Ok(_) => None,
+                    Err(hint) => {
+                        ui.colored_label(ui.visuals().error_fg_color, hint);
+                        None
+                    }
+                }
+            })
+            .inner;
+        if let Some(value) = committed {
+            self.shelves = None;
+            self.set_shelves(store, id, value);
+        }
+        ui.end_row();
+    }
+
+    fn set_shelves(&mut self, store: &mut Store, id: EntityId, value: i64) {
+        self.run(
+            store,
+            "cabinet.set",
+            json!({"id": id, "key": "shelves", "value": {"int": value}}),
+        );
+    }
+
     /// Everything a shop sets on an MVP cabinet. Its lengths are fields that commit one undo step each.
     fn cabinet_values(&mut self, ui: &mut Ui, store: &mut Store, cabinet: &Placed<'_>) {
         let spec = &cabinet.cabinet.spec;
@@ -461,16 +637,21 @@ impl OpenJob {
             ("toe.setback", "Toe setback", spec.toe.setback),
             ("elevation", "Off floor", spec.elevation),
         ];
+        let hide_toe = spec.elevation > Length::ZERO
+            && spec.toe.height == Length::ZERO
+            && spec.toe.setback == Length::ZERO;
         egui::Grid::new("cabinet_inspector")
             .num_columns(2)
             .spacing(vec2(SPACE_2, SPACE_1))
             .show(ui, |ui| {
                 text_row(ui, "Type", &spec.cabinet_type);
                 for (key, label, value) in rows {
-                    self.length_row(ui, store, id, key, label, value);
+                    if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
+                        self.length_row(ui, store, id, key, label, value);
+                    }
                 }
-                text_row(ui, "Top", &spec.top);
-                text_row(ui, "Shelves", &spec.shelves.to_string());
+                self.top_row(ui, store, id, &spec.top);
+                self.shelves_row(ui, store, id, spec.shelves);
             });
     }
 
@@ -490,11 +671,20 @@ impl OpenJob {
         if !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            self.tree.select_nothing();
+            // egui has already surrendered focus in response to Escape.
+            if self.top.as_ref().is_some_and(|draft| draft.focused) {
+                self.top = None;
+            } else if self.shelves.as_ref().is_some_and(|draft| draft.focused) {
+                self.shelves = None;
+            } else {
+                self.tree.select_nothing();
+            }
         }
         // Redo first, since Cmd+Z also matches Cmd+Shift+Z.
         for (shortcut, command) in [(REDO, "edit.redo"), (UNDO, "edit.undo")] {
             if self.session.is_enabled(command) && ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.top = None;
+                self.shelves = None;
                 self.run(store, command, Json::Null);
                 return;
             }
@@ -529,6 +719,18 @@ impl OpenJob {
             }
         }
     }
+}
+
+fn shelf_count(text: &str) -> Result<i64, String> {
+    let metadata = property("shelves").ok_or_else(|| "no cabinet property `shelves`".to_owned())?;
+    let value = text
+        .trim()
+        .parse::<i64>()
+        .map_or_else(|_| Value::Text(text.to_owned()), Value::Int);
+    metadata.check(&value)?;
+    value
+        .as_int()
+        .ok_or_else(|| "Shelves must be a whole number".to_owned())
 }
 
 /// Every cabinet of the selected Kitchen or run, numbered as the tree numbers them.
