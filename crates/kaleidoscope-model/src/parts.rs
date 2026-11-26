@@ -38,7 +38,7 @@ pub struct Part {
 }
 
 /// Which part of the cabinet a piece is. Declared in the decision's order, which lists keep. Serialized as its name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PartName {
     Side,
     Bottom,

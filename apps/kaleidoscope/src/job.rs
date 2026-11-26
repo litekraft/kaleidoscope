@@ -16,7 +16,7 @@ use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Job, Placed, PropertyKind, Status, layout, property};
+use kaleidoscope_model::{Band, Job, Placed, PropertyKind, Status, layout, property};
 use kaleidoscope_report::panel_lines;
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
@@ -251,7 +251,9 @@ impl OpenJob {
         let selection = self.tree.selection();
         let selected = match selection {
             Some(Node::Run(run)) => placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
-            Some(Node::Cabinet(id)) => placed.iter().filter(|c| c.id == id).collect(),
+            Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
+                placed.iter().filter(|c| c.id == id).collect()
+            }
             _ => placed.iter().collect(),
         };
         let parts: Vec<_> = selected
@@ -266,7 +268,9 @@ impl OpenJob {
         let total: u32 = lines.iter().map(|line| line.qty).sum();
         let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
         let index = match selection {
-            Some(Node::Cabinet(id)) => placed.iter().position(|c| c.id == id),
+            Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
+                placed.iter().position(|c| c.id == id)
+            }
             _ => None,
         };
         let caption = match (index, selected.as_slice()) {
@@ -397,6 +401,29 @@ impl OpenJob {
                 Some(cabinet) => self.cabinet_values(ui, store, cabinet),
                 None => self.nothing(ui, store),
             },
+            Some(Node::Box(_)) => {
+                ui.heading("Box");
+            }
+            Some(Node::Part(id, name)) => {
+                if let Some(part) = placed
+                    .iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| c.parts().parts.into_iter().find(|part| part.name == name))
+                {
+                    ui.heading(part.name.to_string());
+                    ui.label(format!("Length: {}", part.length))
+                        .on_hover_text(part.length.to_exact_string());
+                    ui.label(format!("Width: {}", part.width))
+                        .on_hover_text(part.width.to_exact_string());
+                    let band = match part.band {
+                        Band::None => "None",
+                        Band::Front => "Front",
+                        Band::All => "All 4",
+                    };
+                    ui.label(format!("Band: {band}"));
+                    ui.label("Grain: Along length");
+                }
+            }
         }
     }
 
