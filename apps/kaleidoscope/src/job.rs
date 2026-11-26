@@ -170,7 +170,14 @@ impl OpenJob {
             .frame(Frame::new())
             .show(ui, |ui| self.panels(ui, &current_placed, work_area));
         shell::canvas(ui, |ui| {
-            self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            let picked = self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            if let Some(picked) = picked {
+                match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
+                    Some(cabinet) => self.tree.reveal_cabinet(cabinet),
+                    None => self.tree.select_nothing(),
+                }
+                ui.ctx().request_repaint();
+            }
             if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }

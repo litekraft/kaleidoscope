@@ -34,6 +34,12 @@ impl Tree {
         self.selection = None;
     }
 
+    pub fn reveal_cabinet(&mut self, cabinet: &Placed<'_>) {
+        self.folded.remove(&Node::Kitchen);
+        self.folded.remove(&Node::Run(cabinet.run));
+        self.selection = Some(Node::Cabinet(cabinet.id));
+    }
+
     pub fn selection(&self) -> Option<Node> {
         self.selection
     }

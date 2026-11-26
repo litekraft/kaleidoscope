@@ -507,17 +507,19 @@ struct Animation {
 
 impl View3d {
     /// Fills the space left in `ui`, or shows why it can't.
+    /// Returns a pick only on a primary click; an empty pick clears selection.
     pub fn ui(
         &mut self,
         ui: &mut Ui,
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
-    ) {
+    ) -> Option<Option<EntityId>> {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
+        let mut picked = None;
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
@@ -642,8 +644,14 @@ impl View3d {
                 framing.aspect = requested.aspect;
                 self.framing = Some(framing);
             }
+            let view_proj = framing.view_proj(&self.camera);
+            if response.clicked_by(PointerButton::Primary)
+                && let Some(point) = response.interact_pointer_pos()
+            {
+                picked = Some(pick_cabinet(point, rect, view_proj, &self.displayed));
+            }
             let scene = Scene {
-                view_proj: framing.view_proj(&self.camera),
+                view_proj,
                 room,
                 shadows,
                 parts,
@@ -675,7 +683,58 @@ impl View3d {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             });
         }
+        picked
     }
+}
+
+fn pick_cabinet(
+    point: eframe::egui::Pos2,
+    viewport: Rect,
+    view_proj: Mat4,
+    bounds: &BTreeMap<EntityId, Bounds>,
+) -> Option<EntityId> {
+    let ndc = Vec2::new(
+        (point.x - viewport.left()) / viewport.width() * 2.0 - 1.0,
+        1.0 - (point.y - viewport.top()) / viewport.height() * 2.0,
+    );
+    let inverse = view_proj.inverse();
+    let near = inverse.project_point3(Vec3::new(ndc.x, ndc.y, 0.0));
+    let far = inverse.project_point3(Vec3::new(ndc.x, ndc.y, 1.0));
+    let segment = far - near;
+    let direction = segment.try_normalize()?;
+    let reach = segment.length();
+    bounds
+        .iter()
+        .filter_map(|(&id, bounds)| {
+            let min = bounds.min.map(inches).into();
+            let size: Vec3 = bounds.size.map(inches).into();
+            ray_box(near, direction, min, min + size)
+                .filter(|&distance| distance <= reach)
+                .map(|distance| (id, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
+fn ray_box(origin: Vec3, direction: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
+    let mut entry: f32 = 0.0;
+    let mut exit = f32::INFINITY;
+    for axis in 0..3 {
+        if direction[axis].abs() < f32::EPSILON {
+            if origin[axis] < min[axis] || origin[axis] > max[axis] {
+                return None;
+            }
+        } else {
+            let a = (min[axis] - origin[axis]) / direction[axis];
+            let b = (max[axis] - origin[axis]) / direction[axis];
+            entry = entry.max(a.min(b));
+            exit = exit.min(a.max(b));
+            if entry > exit {
+                return None;
+            }
+        }
+    }
+    Some(entry)
 }
 
 /// Draws `scene` into the view's texture at `size` physical pixels and returns the texture for egui to show.
@@ -1153,6 +1212,63 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn ray_box_handles_hit_miss_parallel_and_grazing_rays() {
+        let unit_min = Vec3::ZERO;
+        let unit_max = Vec3::ONE;
+        assert_eq!(
+            ray_box(Vec3::new(0.5, 0.5, -3.0), Vec3::Z, unit_min, unit_max),
+            Some(3.0)
+        );
+        assert_eq!(
+            ray_box(Vec3::new(2.0, 2.0, -3.0), Vec3::Z, unit_min, unit_max),
+            None
+        );
+        assert_eq!(
+            ray_box(
+                Vec3::new(0.0, 0.5, -1.0),
+                Vec3::new(0.0, 0.0, 1.0),
+                unit_min,
+                unit_max
+            ),
+            Some(1.0)
+        );
+        assert_eq!(
+            ray_box(Vec3::new(-1.0, 0.5, 0.5), Vec3::X, unit_min, unit_max),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn picking_overlapping_cabinets_prefers_the_nearest_not_the_first_id() {
+        let near_id = EntityId::from_u128(2);
+        let far_id = EntityId::from_u128(1);
+        let bounds = |z| Bounds {
+            min: [
+                Length::ZERO,
+                Length::ZERO,
+                Length::from_inches_f64(z).unwrap(),
+            ],
+            size: [Length::from_inches_f64(0.125).unwrap(); 3],
+        };
+        let cabinets = BTreeMap::from([(far_id, bounds(0.75)), (near_id, bounds(0.25))]);
+        let viewport = Rect::from_min_size(pos2(30.0, 20.0), vec2(200.0, 100.0));
+        // Under the identity projection, screen center is the corner shared by both silhouettes.
+        assert_eq!(
+            pick_cabinet(viewport.center(), viewport, Mat4::IDENTITY, &cabinets),
+            Some(near_id)
+        );
+        assert_eq!(
+            pick_cabinet(viewport.left_top(), viewport, Mat4::IDENTITY, &cabinets),
+            None
+        );
+        let clipped = BTreeMap::from([(far_id, bounds(1.25))]);
+        assert_eq!(
+            pick_cabinet(viewport.center(), viewport, Mat4::IDENTITY, &clipped),
+            None
+        );
+    }
+
     fn template(name: &str) -> Cabinet {
         let templates = cabinet_templates().unwrap();
         Cabinet::from_template(templates.iter().find(|t| t.name == name).unwrap())
@@ -1356,7 +1472,9 @@ mod tests {
                     time: Some(time),
                     ..Default::default()
                 },
-                |ui| view.ui(ui, None, cabinets, &openings),
+                |ui| {
+                    view.ui(ui, None, cabinets, &openings);
+                },
             );
             output.textures_delta.clear();
         };
@@ -1592,9 +1710,58 @@ mod tests {
             )
     }
 
+    #[test]
+    fn the_view_picks_on_click_clears_on_miss_and_does_not_pick_on_drag() {
+        let cabinets = kitchen([base()]);
+        let mut app = Harness::builder().build_ui_state(
+            move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
+                if let Some(clicked) = view.ui(ui, None, &cabinets, &BTreeMap::new()) {
+                    *pick = Some(clicked);
+                }
+            },
+            (View3d::default(), None),
+        );
+        app.run();
+        let viewport = app.get_by_label("3D view").rect();
+        let id = EntityId::from_u128(1);
+        let view = &app.state().0;
+        let bounds = view.displayed[&id];
+        let center = Vec3::from_array(bounds.min.map(inches))
+            + Vec3::from_array(bounds.size.map(inches)) * 0.5;
+        let projected = view
+            .framing
+            .unwrap()
+            .view_proj(&view.camera)
+            .project_point3(center);
+        let hit = pos2(
+            viewport.left() + (projected.x + 1.0) * viewport.width() * 0.5,
+            viewport.top() + (1.0 - projected.y) * viewport.height() * 0.5,
+        );
+        let miss = viewport.left_top() + vec2(12.0, 12.0);
+        drag(&mut app, hit, miss, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(app.state().1, None);
+
+        app.get_by_label("Reset view").click();
+        app.run();
+        for (point, expected) in [(hit, Some(id)), (miss, None)] {
+            app.hover_at(point);
+            app.run();
+            for pressed in [true, false] {
+                app.event(Event::PointerButton {
+                    pos: point,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            app.run();
+            assert_eq!(app.state().1, Some(expected), "click at {point:?}");
+        }
+    }
+
     /// Drags from `start` to `end` with `button` held down, optionally with Shift.
-    fn drag(
-        app: &mut Harness<'_, View3d>,
+    fn drag<S>(
+        app: &mut Harness<'_, S>,
         start: Pos2,
         end: Pos2,
         button: PointerButton,
