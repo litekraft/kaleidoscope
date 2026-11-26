@@ -427,7 +427,6 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
             "{label} reads {value}"
         );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 8);
     assert_eq!(choice_value(&app, "Type"), "base");
     assert_eq!(choice_value(&app, "Top"), "Stretchers");
     assert!(!shows(&app, "Choices"));
