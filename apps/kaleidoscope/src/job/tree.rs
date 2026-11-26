@@ -74,6 +74,11 @@ impl Tree {
             if self.row(ui, Node::Run(run), 1, run.label(), true) {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
+                    let label = if cabinet.parts().warnings.is_empty() {
+                        label
+                    } else {
+                        format!("⚠ {label}")
+                    };
                     self.row(ui, Node::Cabinet(cabinet.id), 2, &label, false);
                 }
             }

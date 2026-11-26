@@ -232,13 +232,14 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
 }
 
 #[test]
-fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabinet() {
+fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
     commit_text_field(&mut app, "Width", "30\"");
 
+    assert_eq!(selected(&app), ["⚠ 1 Base, 1 door"]);
     click(&mut app, "Panels · 9 · 1 warning · 1 Base, 1 door");
     assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
     assert!(shows(&app, "29 7/8\""));
@@ -248,6 +249,22 @@ fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabine
     assert_eq!(panels_label(&app), "Panels · 18 · 1 warning · 2 cabinets");
     select(&mut app, "Wall run");
     assert_eq!(panels_label(&app), "Panels · 9 · 1 cabinet");
+    assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+    assert_eq!(
+        tree(&app),
+        [
+            "Kitchen",
+            "  Base run",
+            "    ⚠ 1 Base, 1 door",
+            "  Wall run",
+            "    2 Wall, 2 doors"
+        ]
+    );
+
+    select(&mut app, "⚠ 1 Base, 1 door");
+    commit_text_field(&mut app, "Width", "18\"");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 Base, 1 door");
     assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
 }
 
@@ -585,7 +602,7 @@ fn cabinet_property_drafts_do_not_follow_the_selection() {
     select(&mut app, "2 Base, 2 doors");
     assert_eq!(text_value(&app, "Top"), "stretchers");
     assert_eq!(text_value(&app, "Shelves"), "1");
-    select(&mut app, "1 Base, 1 door");
+    select(&mut app, "⚠ 1 Base, 1 door");
     assert_eq!(text_value(&app, "Top"), "custom top");
     assert_eq!(text_value(&app, "Shelves"), "1");
 }
