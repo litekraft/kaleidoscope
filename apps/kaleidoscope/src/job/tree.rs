@@ -24,6 +24,14 @@ pub enum Node {
 }
 
 impl Node {
+    pub fn includes_cabinet(self, cabinet: &Placed<'_>) -> bool {
+        match self {
+            Self::Kitchen => true,
+            Self::Run(run) => cabinet.run == run,
+            Self::Cabinet(id) | Self::Box(id) | Self::Part(id, _) => cabinet.id == id,
+        }
+    }
+
     fn starts_open(self) -> bool {
         matches!(self, Self::Kitchen | Self::Run(_))
     }
