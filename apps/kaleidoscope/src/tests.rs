@@ -534,6 +534,45 @@ fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
         .unwrap_or_default()
 }
 
+#[test]
+fn cabinet_opening_edits_keep_their_order_and_are_undoable() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    let choose = |app: &mut Harness<'_, Kaleidoscope>, menu: &str, item: &str| {
+        app.get_by_role_and_label(Role::ComboBox, menu).click();
+        app.run();
+        app.get_by_label(item).click();
+        app.run();
+    };
+    choose(&mut app, "Opening 1 kind", "Drawer");
+    assert!(!shows(&app, "Opening 1 door count"));
+    commit_text_field(&mut app, "Opening 1 height", "6\"");
+    click(&mut app, "Add opening");
+    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
+    assert_eq!(text_value(&app, "Opening 2 height"), "");
+    choose(&mut app, "Opening 2 door count", "2 doors");
+    assert_eq!(panel_count(&app), 11);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(panel_count(&app), 10);
+
+    focus_text_field(&mut app, "Opening 1 height");
+    press(&mut app, Modifiers::NONE, Key::Backspace);
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(text_value(&app, "Opening 1 height"), "");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
+    click(&mut app, "Delete opening 1");
+    assert_eq!(text_value(&app, "Opening 1 height"), "");
+    assert!(!shows(&app, "Delete opening 2"));
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
+    assert_eq!(text_value(&app, "Opening 2 height"), "");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+}
+
 fn panel_count(app: &Harness<'_, Kaleidoscope>) -> u32 {
     panels_label(app)
         .split(" · ")

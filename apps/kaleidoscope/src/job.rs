@@ -1,5 +1,6 @@
 //! One open job, edited through its session's commands and saved after every change.
 
+mod openings;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use crate::view3d::View3d;
 
 use self::tree::{Node, Tree};
 
+const OPENING_HEIGHT: &str = "opening.height";
 const NEW_NAME: &str = "Untitled job";
 /// A template tile holds its drawing over two lines of name.
 const TILE_HEIGHT: f32 = 88.0;
@@ -71,19 +73,19 @@ struct LengthField {
     text: String,
     error: Option<String>,
     /// The stored value the text started from, so an undo or redo puts the display form back.
-    stored: Length,
+    stored: Option<Length>,
 }
 
 impl LengthField {
-    fn new(stored: Length) -> Self {
+    fn new(stored: Option<Length>) -> Self {
         LengthField {
-            text: stored.to_string(),
+            text: stored.map_or_else(String::new, |length| length.to_string()),
             error: None,
             stored,
         }
     }
 
-    fn reset(&mut self, stored: Length) {
+    fn reset(&mut self, stored: Option<Length>) {
         *self = LengthField::new(stored);
     }
 }
@@ -403,7 +405,10 @@ impl OpenJob {
                 &placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
             ),
             Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
-                Some(cabinet) => self.cabinet_values(ui, store, cabinet),
+                Some(cabinet) => {
+                    self.cabinet_values(ui, store, cabinet);
+                    self.openings(ui, store, id);
+                }
                 None => self.nothing(ui, store),
             },
             Some(Node::Box(_)) => {
@@ -473,8 +478,9 @@ impl OpenJob {
         id: EntityId,
         key: &'static str,
         label: &str,
-        stored: Length,
+        stored: Option<Length>,
     ) {
+        let is_opening = key == OPENING_HEIGHT;
         let label_response = ui.weak(label);
         let mut field = self
             .lengths
@@ -491,10 +497,15 @@ impl OpenJob {
             if field.error.is_some() {
                 edit = edit.text_color(ui.visuals().error_fg_color);
             }
-            let response = ui
-                .add(edit)
-                .labelled_by(label_response.id)
-                .on_hover_text(stored.to_exact_string());
+            if is_opening {
+                edit = edit.hint_text("Equal share");
+            }
+            let response = ui.add(edit).labelled_by(label_response.id);
+            let response = if let Some(length) = stored {
+                response.on_hover_text(length.to_exact_string())
+            } else {
+                response
+            };
             if response.has_focus() {
                 let editing = (id, key);
                 // Esc is handled in `shortcuts`, since focus is already gone when the field sees it.
@@ -505,23 +516,31 @@ impl OpenJob {
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 field.reset(stored);
             } else if response.lost_focus() {
-                let parsed = Length::parse(&field.text, stored).and_then(|parsed| {
-                    property(key)
-                        .ok_or_else(|| format!("no cabinet property `{key}`"))?
-                        .check(&Value::Length(parsed))
-                        .map(|()| parsed)
-                });
+                let parsed = if is_opening && field.text.trim().is_empty() {
+                    Ok(None)
+                } else {
+                    Length::parse(&field.text, stored.unwrap_or(Length::ZERO)).and_then(|length| {
+                        if is_opening {
+                            if length <= Length::ZERO {
+                                return Err("Height must be above zero".into());
+                            }
+                        } else {
+                            property(key)
+                                .ok_or_else(|| format!("no cabinet property `{key}`"))?
+                                .check(&Value::Length(length))?;
+                        }
+                        Ok(Some(length))
+                    })
+                };
                 match parsed {
                     Ok(parsed) => {
-                        field.error = None;
-                        field.text = parsed.to_string();
-                        field.stored = parsed;
+                        field.reset(parsed);
                         if parsed != stored {
-                            self.run(
-                                store,
-                                "cabinet.set",
-                                json!({ "id": id, "key": key, "value": { "length": parsed.nm() } }),
-                            );
+                            if is_opening {
+                                self.run(store, "opening.set", json!({ "id": id, "height": parsed }));
+                            } else if let Some(length) = parsed {
+                                self.run(store, "cabinet.set", json!({ "id": id, "key": key, "value": { "length": length.nm() } }));
+                            }
                         }
                     }
                     Err(hint) => field.error = Some(hint),
@@ -537,7 +556,6 @@ impl OpenJob {
                 );
             }
         });
-        ui.end_row();
         self.lengths.insert((id, key), field);
     }
 
@@ -784,7 +802,8 @@ impl OpenJob {
                 self.choice_row(ui, store, id, "type", "Type", &spec.cabinet_type);
                 for (key, label, value) in rows {
                     if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
-                        self.length_row(ui, store, id, key, label, value);
+                        self.length_row(ui, store, id, key, label, Some(value));
+                        ui.end_row();
                     }
                 }
                 self.choice_row(ui, store, id, "top", "Top", &spec.top);
