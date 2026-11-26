@@ -1551,6 +1551,35 @@ fn generic_commands_cannot_touch_the_kitchen() {
     }
 }
 
+#[test]
+fn report_hardware_merges_selected_shelf_pins_without_journalling() {
+    let mut s = job_session();
+    let first = base_cabinet(&mut s);
+    let second = base_cabinet(&mut s);
+    let empty = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": empty, "key": "shelves", "value": {"int": 0}}),
+    )
+    .unwrap();
+    let before = (s.document().clone(), s.revision(), s.journal.clone());
+    let query = |s: &mut Session, ids: &[EntityId]| {
+        s.execute("report.hardware", json!({"ids": ids})).unwrap()
+    };
+    assert_eq!(query(&mut s, &[empty]), json!({"lines": []}));
+    assert_eq!(
+        query(&mut s, &[first, empty]),
+        json!({"lines": [{"item": "5 mm shelf pin", "qty": 4, "spec": "5 mm"}]})
+    );
+    assert_eq!(
+        query(&mut s, &[second, first, first]),
+        json!({"lines": [{"item": "5 mm shelf pin", "qty": 8, "spec": "5 mm"}]})
+    );
+    assert_eq!(s.document(), &before.0);
+    assert_eq!(s.revision(), before.1);
+    assert_eq!(s.journal, before.2);
+}
+
 fn report_panels(s: &mut Session, ids: &[EntityId]) -> Json {
     s.execute("report.panels", json!({"ids": ids})).unwrap()
 }

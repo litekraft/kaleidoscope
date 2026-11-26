@@ -2,6 +2,9 @@
 //!
 //! [`panel_lines`] merges cabinets' parts into the lines of the panels table (see "What the MVP panels and hardware list shows" in `docs/decisions.md`).
 
+mod hardware;
+pub use hardware::{HardwareLine, shelf_pin_line};
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
