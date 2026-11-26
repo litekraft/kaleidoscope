@@ -90,7 +90,7 @@ fn furnish_at(
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
-    let accent = eframe::egui::Rgba::from(accent).to_array();
+    let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
     let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
     let mut far = Vec3::ZERO;
@@ -136,8 +136,8 @@ fn furnish_at(
                 (face, shade(face))
             }
         };
-        let carcass = tint(BIRCH, 0.22);
-        let front_face = tint(front, 0.72);
+        let carcass = tint(BIRCH, 0.10);
+        let front_face = tint(front, 0.36);
         let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, carcass));
         let fronts = cabinet
             .front_boxes
@@ -1618,7 +1618,7 @@ mod tests {
         let cabinets = kitchen([base(), wall()]);
         let openings = openings([opening("doors", 1)]);
         let id = *cabinets.keys().next().unwrap();
-        let accent = Color32::from_rgb(0, 0, 255);
+        let accent = Color32::from_rgb(0, 128, 255);
         let (room, shadows, plain) = furnish(&cabinets, &openings, Theme::Light);
         let (tinted_room, tinted_shadows, tinted) = furnish_at(
             &cabinets,
@@ -1635,14 +1635,14 @@ mod tests {
         assert_eq!(tinted_shadows, shadows);
         assert_eq!(tinted[n..], plain[n..]);
         for (before, after) in plain[..n].iter().zip(&tinted[..n]) {
-            assert_eq!(after.edge, [0.0, 0.0, 1.0, 1.0]);
+            assert_eq!(after.edge, [0.0, 128.0 / 255.0, 1.0, 1.0]);
             assert_eq!(after.min, before.min);
             assert_eq!(after.size, before.size);
             let tint = 1.0 - after.face[0] / before.face[0];
             let range = if before.face == BIRCH {
-                0.1..0.35
+                0.05..0.16
             } else {
-                0.6..0.9
+                0.25..0.45
             };
             assert!(range.contains(&tint), "unexpected tint: {tint}");
         }
