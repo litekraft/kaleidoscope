@@ -7,7 +7,7 @@ use eframe::egui::{
     Ui, WidgetInfo, WidgetText, pos2, vec2,
 };
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Placed, Run};
+use kaleidoscope_model::{PartName, Placed, Run};
 
 use crate::theme::{SPACE_1, SPACE_3};
 
@@ -19,6 +19,14 @@ pub enum Node {
     Kitchen,
     Run(Run),
     Cabinet(EntityId),
+    Box(EntityId),
+    Part(EntityId, PartName),
+}
+
+impl Node {
+    fn starts_open(self) -> bool {
+        matches!(self, Self::Kitchen | Self::Run(_))
+    }
 }
 
 #[derive(Default)]
@@ -26,8 +34,7 @@ pub struct Tree {
     /// `None` is nothing selected, which is how a job opens.
     selection: Option<Node>,
     reveal: Option<EntityId>,
-    /// Nodes folded by their arrow. Every node starts open.
-    folded: HashSet<Node>,
+    toggled: HashSet<Node>,
 }
 
 impl Tree {
@@ -36,8 +43,8 @@ impl Tree {
     }
 
     pub fn reveal_cabinet(&mut self, cabinet: &Placed<'_>) {
-        self.folded.remove(&Node::Kitchen);
-        self.folded.remove(&Node::Run(cabinet.run));
+        self.toggled.remove(&Node::Kitchen);
+        self.toggled.remove(&Node::Run(cabinet.run));
         self.selection = Some(Node::Cabinet(cabinet.id));
         self.reveal = Some(cabinet.id);
     }
@@ -59,12 +66,16 @@ impl Tree {
         self.selection = self.selection.filter(|&node| match node {
             Node::Kitchen => true,
             Node::Run(run) => has_run(run),
-            Node::Cabinet(id) => placed.iter().any(|c| c.id == id),
+            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
+            Node::Part(id, name) => placed
+                .iter()
+                .any(|c| c.id == id && c.parts().parts.iter().any(|part| part.name == name)),
         });
-        self.folded.retain(|&node| match node {
+        self.toggled.retain(|&node| match node {
             Node::Kitchen => !runs.is_empty(),
             Node::Run(run) => has_run(run),
-            Node::Cabinet(_) => false,
+            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
+            Node::Part(..) => false,
         });
 
         if !self.row(ui, Node::Kitchen, 0, kitchen, !runs.is_empty()) {
@@ -74,7 +85,38 @@ impl Tree {
             if self.row(ui, Node::Run(run), 1, run.label(), true) {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
-                    self.row(ui, Node::Cabinet(cabinet.id), 2, &label, false);
+                    let parts = cabinet.parts();
+                    let label = if parts.warnings.is_empty() {
+                        label
+                    } else {
+                        format!("⚠ {label}")
+                    };
+                    if self.row(ui, Node::Cabinet(cabinet.id), 2, &label, true) {
+                        let mut box_parts = parts
+                            .parts
+                            .iter()
+                            .filter(|part| {
+                                !matches!(part.name, PartName::Door | PartName::DrawerFront)
+                            })
+                            .peekable();
+                        if self.row(
+                            ui,
+                            Node::Box(cabinet.id),
+                            3,
+                            "Box",
+                            box_parts.peek().is_some(),
+                        ) {
+                            for part in box_parts {
+                                self.row(
+                                    ui,
+                                    Node::Part(cabinet.id, part.name),
+                                    4,
+                                    &part.name.to_string(),
+                                    false,
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -113,10 +155,10 @@ impl Tree {
         if response.clicked() {
             self.selection = (self.selection != Some(node)).then_some(node);
         }
-        if fold.as_ref().is_some_and(Response::clicked) && !self.folded.remove(&node) {
-            self.folded.insert(node);
+        if fold.as_ref().is_some_and(Response::clicked) && !self.toggled.remove(&node) {
+            self.toggled.insert(node);
         }
-        let open = has_children && !self.folded.contains(&node);
+        let open = has_children && (node.starts_open() ^ self.toggled.contains(&node));
         let selected = self.selection == Some(node);
 
         response.widget_info(|| WidgetInfo::labeled(Role::TreeItem, ui.is_enabled(), label));
