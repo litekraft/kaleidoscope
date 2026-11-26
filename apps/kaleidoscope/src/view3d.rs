@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
     Button, Color32, Event, Frame, Key, MouseWheelSource, MouseWheelUnit, PointerButton, Rect,
-    Response, Role, Sense, TextureId, Theme, Ui, Vec2, WidgetInfo, pos2,
+    Response, Role, Sense, TextureId, Theme, Tooltip, Ui, Vec2, WidgetInfo, pos2,
 };
 use eframe::egui_wgpu::{self, RenderState};
 use eframe::wgpu::{self, util::DeviceExt as _};
@@ -37,6 +37,7 @@ struct Scene {
     shadows: Vec<Instance>,
     /// Every part of every cabinet.
     parts: Vec<Instance>,
+    outline: Option<Outline>,
 }
 
 /// Every part of every cabinet, and the floor and wall that fit them, in the colours of `theme`.
@@ -451,16 +452,19 @@ impl Framing {
             })
     }
 
+    fn eye(&self, camera: &Camera) -> Vec3 {
+        let (back, _, _) = camera.directions();
+        self.target + camera.pan + back * camera.eye_distance(self)
+    }
+
     /// The view of the room from `camera`.
     fn view_proj(&self, camera: &Camera) -> Mat4 {
-        let (back, _, _) = camera.directions();
         let target = self.target + camera.pan;
         let distance = camera.eye_distance(self);
-        let eye = target + back * distance;
         let near = (distance - self.radius).max(MIN_DEPTH) / 2.0;
         let far = (distance + self.radius).max(near * 2.0) * 2.0;
         glam::camera::rh::proj::directx::perspective(LENS, self.aspect, near, far)
-            * glam::camera::rh::view::look_at_mat4(eye, target, Vec3::Y)
+            * glam::camera::rh::view::look_at_mat4(self.eye(camera), target, Vec3::Y)
     }
 }
 
@@ -583,13 +587,13 @@ impl View3d {
             }
             let (room, shadows, parts) = furnish_at(cabinets, openings, ui.ctx().theme(), &starts);
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
-            let reset_clicked = rect.width() >= 118.0 && rect.height() >= 44.0 && {
+            let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
                     pos2(rect.right() - 110.0, rect.top() + 8.0),
                     Vec2::new(102.0, 28.0),
                 );
-                ui.place(reset_rect, Button::new("Reset view")).clicked()
-            };
+                ui.place(reset_rect, Button::new("Reset view"))
+            });
             let requested = Framing::new(&corners, rect.aspect_ratio());
             if self.framing.is_none() {
                 self.framing = Some(requested);
@@ -630,7 +634,7 @@ impl View3d {
                     }
                 }
             }
-            if reset_clicked
+            if reset.as_ref().is_some_and(|button| button.clicked())
                 || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Home)))
             {
                 self.camera = Camera::default();
@@ -650,13 +654,37 @@ impl View3d {
             {
                 picked = Some(pick_cabinet(point, rect, view_proj, &self.displayed));
             }
-            let scene = Scene {
-                view_proj,
-                room,
-                shadows,
-                parts,
-            };
             if self.error.is_none() {
+                let hovered = response
+                    .hover_pos()
+                    .filter(|&point| {
+                        response.contains_pointer()
+                            && response.interact_rect.contains(point)
+                            && !response.dragged()
+                            && !hovered_by_another_control(&response)
+                            && reset.as_ref().is_none_or(|button| {
+                                !button.clicked() && !button.interact_rect.contains(point)
+                            })
+                    })
+                    .and_then(|point| {
+                        pick_visible_cabinet(point, rect, view_proj, &self.displayed, &room)
+                    })
+                    .and_then(|id| Some((cabinets.get(&id)?, self.displayed.get(&id)?)));
+                let scene = Scene {
+                    view_proj,
+                    room,
+                    shadows,
+                    parts,
+                    outline: hovered.and_then(|(_, bounds)| {
+                        Outline::new(
+                            bounds,
+                            framing.eye(&self.camera),
+                            view_proj,
+                            ui.visuals().selection.stroke.color,
+                            ui.pixels_per_point(),
+                        )
+                    }),
+                };
                 let pixels = (rect.size() * ui.pixels_per_point())
                     .round()
                     .max(Vec2::splat(1.0));
@@ -672,6 +700,21 @@ impl View3d {
                             scene_shape,
                             eframe::egui::Shape::image(texture, rect, uv, Color32::WHITE),
                         );
+                        if let Some((cabinet, _)) = hovered {
+                            let size = cabinet.spec.size;
+                            Tooltip::for_widget(&response)
+                                .at_pointer()
+                                .gap(12.0)
+                                .show(|ui| {
+                                    ui.strong(&cabinet.spec.name);
+                                    ui.label(format!(
+                                        "({}) × ({}) × ({})",
+                                        size.width.to_exact_string(),
+                                        size.height.to_exact_string(),
+                                        size.depth.to_exact_string(),
+                                    ));
+                                });
+                        }
                     }
                     Err(error) => self.error = Some(error),
                 }
@@ -687,11 +730,39 @@ impl View3d {
     }
 }
 
+fn hovered_by_another_control(response: &Response) -> bool {
+    // egui can give a covering button the click hit while the viewport still gets the drag hit.
+    let hovered = response
+        .ctx
+        .interaction_snapshot(|hits| hits.hovered.clone());
+    hovered
+        .into_iter()
+        .filter(|&id| id != response.id)
+        .any(|id| {
+            response.ctx.read_response(id).is_some_and(|other| {
+                (other.sense.senses_click() || other.sense.senses_drag())
+                    && other
+                        .hover_pos()
+                        .is_some_and(|point| other.interact_rect.contains(point))
+            })
+        })
+}
+
 fn pick_cabinet(
     point: eframe::egui::Pos2,
     viewport: Rect,
     view_proj: Mat4,
     bounds: &BTreeMap<EntityId, Bounds>,
+) -> Option<EntityId> {
+    pick_visible_cabinet(point, viewport, view_proj, bounds, &[])
+}
+
+fn pick_visible_cabinet(
+    point: eframe::egui::Pos2,
+    viewport: Rect,
+    view_proj: Mat4,
+    bounds: &BTreeMap<EntityId, Bounds>,
+    opaque_room: &[Instance],
 ) -> Option<EntityId> {
     let ndc = Vec2::new(
         (point.x - viewport.left()) / viewport.width() * 2.0 - 1.0,
@@ -703,13 +774,20 @@ fn pick_cabinet(
     let segment = far - near;
     let direction = segment.try_normalize()?;
     let reach = segment.length();
+    let first_slab = opaque_room
+        .iter()
+        .filter_map(|slab| {
+            let min = Vec3::from(slab.min);
+            ray_box(near, direction, min, min + Vec3::from(slab.size))
+        })
+        .fold(f32::INFINITY, f32::min);
     bounds
         .iter()
         .filter_map(|(&id, bounds)| {
             let min = bounds.min.map(inches).into();
             let size: Vec3 = bounds.size.map(inches).into();
             ray_box(near, direction, min, min + size)
-                .filter(|&distance| distance <= reach)
+                .filter(|&distance| distance <= reach && distance < first_slab)
                 .map(|distance| (id, distance))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -837,32 +915,92 @@ fn cube_faces() -> (Vec<FaceVertex>, Vec<u16>) {
     (vertices, indices)
 }
 
-/// Two triangles for each of the unit cube's 12 edges, widened to a pixel by the shader.
+fn cube_edge_corners() -> impl Iterator<Item = (usize, usize)> {
+    (0..8).flat_map(|a| {
+        [1, 2, 4]
+            .into_iter()
+            .filter(move |&axis| a & axis == 0)
+            .map(move |axis| (a, a | axis))
+    })
+}
+
+/// Two triangles widen an edge to a quad, with one vertex per `(along, side)` pair.
+fn edge_quad(a: Vec3, b: Vec3, width: f32) -> [EdgeVertex; 6] {
+    [
+        (0.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 1.0),
+        (0.0, -1.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+    ]
+    .map(|(along, side)| EdgeVertex {
+        a: a.into(),
+        b: b.into(),
+        along,
+        side: side * width,
+    })
+}
+
 fn cube_edges() -> Vec<EdgeVertex> {
-    let mut vertices = Vec::new();
-    for a in 0..8 {
-        for axis in [1, 2, 4] {
-            if a & axis != 0 {
-                continue;
-            }
-            for (along, side) in [
-                (0.0, -1.0),
-                (1.0, -1.0),
-                (1.0, 1.0),
-                (0.0, -1.0),
-                (1.0, 1.0),
-                (0.0, 1.0),
-            ] {
-                vertices.push(EdgeVertex {
-                    a: unit_corner(a).into(),
-                    b: unit_corner(a | axis).into(),
-                    along,
-                    side,
-                });
-            }
+    cube_edge_corners()
+        .flat_map(|(a, b)| edge_quad(unit_corner(a), unit_corner(b), 1.0))
+        .collect()
+}
+
+struct Outline {
+    instance: Instance,
+    vertices: Vec<EdgeVertex>,
+}
+
+impl Outline {
+    fn new(
+        bounds: &Bounds,
+        eye: Vec3,
+        view_proj: Mat4,
+        colour: Color32,
+        scale: f32,
+    ) -> Option<Self> {
+        let min = Vec3::from(bounds.min.map(inches));
+        let size = Vec3::from(bounds.size.map(inches));
+        if size.min_element() <= 0.0 {
+            return None;
         }
+        let low = eye.cmplt(min).bitmask();
+        let high = eye.cmpgt(min + size).bitmask();
+        let vertices: Vec<_> = cube_edge_corners()
+            .filter_map(|(a, b)| {
+                // Only an edge between one front-facing and one back-facing face is on the silhouette.
+                let fixed = !(a ^ b) as u32;
+                let visible = (low & !(a as u32)) | (high & a as u32);
+                if (visible & fixed).count_ones() != 1 {
+                    return None;
+                }
+                let (a, b) = (unit_corner(a), unit_corner(b));
+                // Clip to the near plane before the edge shader divides by w to widen the line.
+                // The render pass clips the remaining planes and depth-tests against the scene.
+                let depth = |p: Vec3| (view_proj * (min + size * p).extend(1.0)).z;
+                let (za, zb) = (depth(a), depth(b));
+                let (a, b) = match (za < 0.0, zb < 0.0) {
+                    (true, true) => return None,
+                    (true, false) => (a.lerp(b, za / (za - zb)), b),
+                    (false, true) => (a, b.lerp(a, zb / (zb - za))),
+                    (false, false) => (a, b),
+                };
+                Some(edge_quad(a, b, 2.5 * scale))
+            })
+            .flatten()
+            .collect();
+        (!vertices.is_empty()).then(|| Self {
+            instance: Instance {
+                min: min.into(),
+                size: size.into(),
+                face: [0.0; 4],
+                edge: colour.to_array().map(|channel| f32::from(channel) / 255.0),
+            },
+            vertices,
+        })
     }
-    vertices
 }
 
 /// The view's pipelines, buffers and texture.
@@ -876,6 +1014,7 @@ struct Gpu {
     face_index_count: u32,
     edge_vertices: wgpu::Buffer,
     edge_vertex_count: u32,
+    outline_vertices: wgpu::Buffer,
     instances: wgpu::Buffer,
     /// Made at the view's size on first draw, and again whenever the size changes.
     target: Option<Target>,
@@ -1103,6 +1242,12 @@ impl Gpu {
                 wgpu::BufferUsages::VERTEX,
             ),
             edge_vertex_count: edge_vertices.len() as u32,
+            outline_vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("view3d outline vertices"),
+                size: (edge_vertices.len() * size_of::<EdgeVertex>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             instances: instance_buffer(device, INSTANCE_BUFFER_START),
             target: None,
         }
@@ -1130,7 +1275,12 @@ impl Gpu {
         let room: &[u8] = bytemuck::cast_slice(&scene.room);
         let shadows: &[u8] = bytemuck::cast_slice(&scene.shadows);
         let parts: &[u8] = bytemuck::cast_slice(&scene.parts);
-        let needed = (room.len() + shadows.len() + parts.len()) as u64;
+        let outline_offset = (room.len() + shadows.len() + parts.len()) as u64;
+        let needed = outline_offset
+            + scene
+                .outline
+                .as_ref()
+                .map_or(0, |_| size_of::<Instance>() as u64);
         if needed > self.instances.size() {
             self.instances = instance_buffer(device, needed.next_power_of_two());
         }
@@ -1140,6 +1290,18 @@ impl Gpu {
         }
         if !parts.is_empty() {
             queue.write_buffer(&self.instances, (room.len() + shadows.len()) as u64, parts);
+        }
+        if let Some(outline) = &scene.outline {
+            queue.write_buffer(
+                &self.instances,
+                outline_offset,
+                bytemuck::bytes_of(&outline.instance),
+            );
+            queue.write_buffer(
+                &self.outline_vertices,
+                0,
+                bytemuck::cast_slice(&outline.vertices),
+            );
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("view3d"),
@@ -1180,6 +1342,10 @@ impl Gpu {
             pass.set_pipeline(&self.edges);
             pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
             pass.draw(0..self.edge_vertex_count, first_part..count);
+            if let Some(outline) = &scene.outline {
+                pass.set_vertex_buffer(0, self.outline_vertices.slice(..));
+                pass.draw(0..outline.vertices.len() as u32, count..count + 1);
+            }
         }
         queue.submit([encoder.finish()]);
         let texture = target.texture;
@@ -1324,6 +1490,7 @@ mod tests {
             room,
             shadows,
             parts,
+            outline: None,
         }
     }
 
@@ -1757,6 +1924,222 @@ mod tests {
             app.run();
             assert_eq!(app.state().1, Some(expected), "click at {point:?}");
         }
+    }
+
+    #[test]
+    fn the_room_floor_occludes_hover_but_not_click_picking() {
+        let id = EntityId::from_u128(1);
+        let cabinet = Bounds {
+            min: [Length::ZERO; 3],
+            size: [Length::from_inches_f64(24.0).unwrap(); 3],
+        };
+        let bounds = BTreeMap::from([(id, cabinet)]);
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0));
+        let view_proj = glam::camera::rh::proj::directx::perspective(LENS, 1.0, 1.0, 100.0)
+            * glam::camera::rh::view::look_at_mat4(
+                Vec3::new(12.0, -10.0, 10.0),
+                Vec3::new(12.0, 12.0, 10.0),
+                Vec3::Z,
+            );
+        let point = viewport.center();
+        assert_eq!(pick_cabinet(point, viewport, view_proj, &bounds), Some(id));
+        let slabs = room(Vec3::splat(24.0), Theme::Light);
+        assert_eq!(
+            pick_visible_cabinet(point, viewport, view_proj, &bounds, &slabs),
+            None
+        );
+    }
+
+    #[test]
+    fn hovering_the_rendered_cabinet_shows_its_outline_and_exact_size_until_obstructed() {
+        let setup = egui_kittest::wgpu::default_wgpu_setup();
+        let instance = pollster::block_on(setup.new_instance());
+        let render_state = match pollster::block_on(RenderState::create(
+            &egui_wgpu::WgpuConfiguration {
+                wgpu_setup: setup,
+                ..Default::default()
+            },
+            &instance,
+            None,
+            egui_wgpu::RendererOptions::PREDICTABLE,
+        )) {
+            Ok(state) => state,
+            Err(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError(message))
+                if message == "No adapter found" =>
+            {
+                eprintln!("Skipping rendered hover test: no wgpu adapter");
+                return;
+            }
+            Err(error) => panic!("Could not initialize the hover test renderer: {error}"),
+        };
+        let renderer =
+            egui_kittest::wgpu::WgpuTestRenderer::from_render_state(render_state.clone());
+        let mut cabinet = base();
+        cabinet.spec.name = "Island storage".into();
+        cabinet.spec.size.width = Length::from_nm(609_346_001);
+        let cabinets = kitchen([cabinet]);
+        let accent = Color32::MAGENTA;
+        let mut app = Harness::builder()
+            .with_size(vec2(500.0, 400.0))
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, (view, overlay): &mut (View3d, Option<Pos2>)| {
+                    ui.style_mut().visuals.selection.stroke.color = accent;
+                    view.ui(ui, Some(&render_state), &cabinets, &BTreeMap::new());
+                    if let Some(point) = overlay {
+                        ui.place(
+                            Rect::from_center_size(*point, vec2(60.0, 30.0)),
+                            Button::new("Overlay"),
+                        );
+                    }
+                },
+                (View3d::default(), None),
+            );
+        let viewport = app.get_by_label("3D view").rect();
+        let view = &app.state().0;
+        let bounds = view.displayed[&EntityId::from_u128(1)];
+        let center = Vec3::from(bounds.min.map(inches)) + Vec3::from(bounds.size.map(inches)) * 0.5;
+        let view_proj = view.framing.unwrap().view_proj(&view.camera);
+        let ndc = view_proj.project_point3(center);
+        let hit = viewport.center() + viewport.size() * vec2(ndc.x, -ndc.y) * 0.5;
+        let miss = viewport.left_top() + vec2(12.0, 12.0);
+        let assert_hover = |app: &mut Harness<'_, (View3d, Option<Pos2>)>, expected, step| {
+            assert!(app.state().0.error.is_none(), "{:?}", app.state().0.error);
+            assert_eq!(
+                app.query_by_label("Island storage").is_some(),
+                expected,
+                "{step}"
+            );
+            assert_eq!(
+                app.query_by_label(
+                    "(23.99\" = 609.346001 mm) × (34.5\" = 876.3 mm) × (24\" = 609.6 mm)"
+                )
+                .is_some(),
+                expected,
+            );
+            let image = app.render().unwrap();
+            assert_eq!(
+                image.pixels().any(|pixel| pixel.0 == accent.to_array()),
+                expected
+            );
+        };
+        app.hover_at(hit);
+        app.run();
+        assert_hover(&mut app, true, "hit");
+        app.hover_at(miss);
+        app.run();
+        assert_hover(&mut app, false, "miss");
+        app.hover_at(hit);
+        app.run();
+        app.event(Event::PointerGone);
+        app.run();
+        assert_hover(&mut app, false, "leave");
+
+        app.state_mut().1 = Some(hit);
+        app.run();
+        app.hover_at(hit);
+        app.run();
+        assert_hover(&mut app, false, "overlay");
+        app.state_mut().1 = None;
+        // Hit-testing uses the previous pass, and a newly shown tooltip needs a sizing pass.
+        app.run_steps(3);
+        assert_hover(&mut app, true, "remove overlay");
+
+        app.event(Event::PointerButton {
+            pos: hit,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        app.run();
+        let dragged_to = hit + vec2(9.0, 0.0);
+        app.hover_at(dragged_to);
+        app.run();
+        let view = &app.state().0;
+        assert_eq!(
+            pick_cabinet(
+                dragged_to,
+                viewport,
+                view.framing.unwrap().view_proj(&view.camera),
+                &view.displayed
+            ),
+            Some(EntityId::from_u128(1)),
+        );
+        assert_hover(&mut app, false, "drag");
+        app.event(Event::PointerButton {
+            pos: dragged_to,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        });
+        app.run();
+        assert_hover(&mut app, true, "release");
+
+        // Put the cabinet behind Reset so the test distinguishes blocking from a ray miss.
+        let reset = app.get_by_label("Reset view").rect().center();
+        let rel = (reset - viewport.center()) * 2.0 / viewport.size();
+        let behind_reset = view_proj
+            .inverse()
+            .project_point3(Vec3::new(rel.x, -rel.y, ndc.z));
+        app.state_mut().0.camera = Camera {
+            pan: center - behind_reset,
+            ..Camera::default()
+        };
+        let view = &app.state().0;
+        assert_eq!(
+            pick_cabinet(
+                reset,
+                viewport,
+                view.framing.unwrap().view_proj(&view.camera),
+                &view.displayed
+            ),
+            Some(EntityId::from_u128(1)),
+        );
+        app.hover_at(reset);
+        app.run();
+        assert_hover(&mut app, false, "over reset");
+        app.get_by_label("Reset view").click();
+        app.run();
+        assert_eq!(app.state().0.camera, Camera::default());
+        assert_hover(&mut app, false, "clicked reset");
+        app.hover_at(hit);
+        app.run();
+        assert_hover(&mut app, true, "return");
+    }
+
+    #[test]
+    fn the_outline_uses_only_silhouette_edges_and_clips_at_the_near_plane() {
+        let bounds = Bounds {
+            min: [Length::ZERO; 3],
+            size: [Length::from_inches_f64(1.0).unwrap(); 3],
+        };
+        let edges = |eye, view_proj| {
+            Outline::new(&bounds, eye, view_proj, Color32::WHITE, 1.0)
+                .unwrap()
+                .vertices
+                .iter()
+                .step_by(6)
+                .map(|edge| (edge.a, edge.b))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            edges(Vec3::new(0.5, 0.5, 3.0), Mat4::IDENTITY),
+            [
+                ([0., 0., 1.], [1., 0., 1.]),
+                ([0., 0., 1.], [0., 1., 1.]),
+                ([1., 0., 1.], [1., 1., 1.]),
+                ([0., 1., 1.], [1., 1., 1.])
+            ],
+        );
+        let angled = edges(Vec3::splat(3.0), Mat4::IDENTITY);
+        assert_eq!(angled.len(), 6);
+        assert!(angled.iter().all(|(a, b)| *a != [0.; 3] && *b != [1.; 3]));
+        let clipped = edges(
+            Vec3::splat(3.0),
+            Mat4::from_translation(Vec3::new(0., 0., -0.5)),
+        );
+        assert_eq!(clipped.len(), 4);
+        assert!(clipped.iter().all(|(a, b)| a[2] >= 0.5 && b[2] == 1.0));
     }
 
     /// Drags from `start` to `end` with `button` held down, optionally with Shift.

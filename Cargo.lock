@@ -1840,6 +1840,7 @@ dependencies = [
  "kaleidoscope-model",
  "kaleidoscope-report",
  "libsqlite3-sys",
+ "pollster",
  "serde",
  "serde_json",
  "uuid",
