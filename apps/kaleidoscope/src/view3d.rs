@@ -1,6 +1,6 @@
 //! The job's 3D view: every part of every cabinet as a box, on a floor and against a wall, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::task::{Context, Poll, Waker};
 
 use bytemuck::{Pod, Zeroable};
@@ -47,7 +47,14 @@ fn furnish(
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
-    furnish_at(cabinets, openings, theme, &BTreeMap::new())
+    furnish_at(
+        cabinets,
+        openings,
+        theme,
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+        Color32::TRANSPARENT,
+    )
 }
 
 fn collapsed(bounds: Bounds) -> Bounds {
@@ -76,11 +83,14 @@ fn furnish_at(
     openings: &BTreeMap<EntityId, Opening>,
     theme: Theme,
     starts: &BTreeMap<EntityId, (Bounds, f32)>,
+    selected: &BTreeSet<EntityId>,
+    accent: Color32,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
+    let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
     let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
     let mut far = Vec3::ZERO;
@@ -115,12 +125,28 @@ fn furnish_at(
                 edge: shade(BIRCH),
             }
         };
-        let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, BIRCH));
-        let fronts = cabinet.front_boxes.iter().map(|b| (b.min, b.size, front));
-        for (min, size, face) in carcass.chain(fronts) {
+        let tinted = selected.contains(&cabinet.id);
+        let tint = |face: [f32; 4], amount: f32| {
+            if tinted {
+                (
+                    std::array::from_fn(|i| face[i] + (accent[i] - face[i]) * amount),
+                    accent,
+                )
+            } else {
+                (face, shade(face))
+            }
+        };
+        let carcass = tint(BIRCH, 0.10);
+        let front_face = tint(front, 0.36);
+        let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, carcass));
+        let fronts = cabinet
+            .front_boxes
+            .iter()
+            .map(|b| (b.min, b.size, front_face));
+        for (min, size, (face, edge)) in carcass.chain(fronts) {
             let part = Instance {
                 face,
-                edge: shade(face),
+                edge,
                 ..box_at(min, size)
             };
             far = far
@@ -518,6 +544,7 @@ impl View3d {
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
+        selected: &BTreeSet<EntityId>,
     ) -> Option<Option<EntityId>> {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
@@ -585,7 +612,14 @@ impl View3d {
             if !self.animations.is_empty() {
                 ui.ctx().request_repaint();
             }
-            let (room, shadows, parts) = furnish_at(cabinets, openings, ui.ctx().theme(), &starts);
+            let (room, shadows, parts) = furnish_at(
+                cabinets,
+                openings,
+                ui.ctx().theme(),
+                &starts,
+                selected,
+                ui.visuals().selection.stroke.color,
+            );
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
@@ -1580,6 +1614,41 @@ mod tests {
     }
 
     #[test]
+    fn selected_cabinet_edges_take_the_accent_and_fronts_take_more_tint() {
+        let cabinets = kitchen([base(), wall()]);
+        let openings = openings([opening("doors", 1)]);
+        let id = *cabinets.keys().next().unwrap();
+        let accent = Color32::from_rgb(0, 128, 255);
+        let (room, shadows, plain) = furnish(&cabinets, &openings, Theme::Light);
+        let (tinted_room, tinted_shadows, tinted) = furnish_at(
+            &cabinets,
+            &openings,
+            Theme::Light,
+            &BTreeMap::new(),
+            &BTreeSet::from([id]),
+            accent,
+        );
+        let selected = layout(&cabinets, &openings);
+        let n = selected[0].part_boxes.len() + selected[0].front_boxes.len();
+        assert_eq!(selected[0].front_boxes.len(), 1);
+        assert_eq!(tinted_room, room);
+        assert_eq!(tinted_shadows, shadows);
+        assert_eq!(tinted[n..], plain[n..]);
+        for (before, after) in plain[..n].iter().zip(&tinted[..n]) {
+            assert_eq!(after.edge, [0.0, 128.0 / 255.0, 1.0, 1.0]);
+            assert_eq!(after.min, before.min);
+            assert_eq!(after.size, before.size);
+            let tint = 1.0 - after.face[0] / before.face[0];
+            let range = if before.face == BIRCH {
+                0.05..0.16
+            } else {
+                0.25..0.45
+            };
+            assert!(range.contains(&tint), "unexpected tint: {tint}");
+        }
+    }
+
+    #[test]
     fn adding_or_removing_a_front_shows_in_the_very_next_frame() {
         let cabinets = kitchen([base()]);
         let bare = scene(&cabinets);
@@ -1645,7 +1714,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    view.ui(ui, None, cabinets, &openings);
+                    view.ui(ui, None, cabinets, &openings, &BTreeSet::new());
                 },
             );
             output.textures_delta.clear();
@@ -1843,7 +1912,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new());
                 },
                 (View3d::default(), cabinets),
             );
@@ -1875,7 +1944,7 @@ mod tests {
             .build_ui_state(
                 move |ui, view: &mut View3d| {
                     ui.allocate_ui(vec2(200.0, 200.0), |ui| {
-                        view.ui(ui, None, &cabinets, &BTreeMap::new());
+                        view.ui(ui, None, &cabinets, &BTreeMap::new(), &BTreeSet::new());
                     });
                 },
                 View3d::default(),
@@ -1887,7 +1956,9 @@ mod tests {
         let cabinets = kitchen([base()]);
         let mut app = Harness::builder().build_ui_state(
             move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
-                if let Some(clicked) = view.ui(ui, None, &cabinets, &BTreeMap::new()) {
+                if let Some(clicked) =
+                    view.ui(ui, None, &cabinets, &BTreeMap::new(), &BTreeSet::new())
+                {
                     *pick = Some(clicked);
                 }
             },
@@ -2005,7 +2076,13 @@ mod tests {
             .build_ui_state(
                 move |ui, (view, overlay): &mut (View3d, Option<Pos2>)| {
                     ui.style_mut().visuals.selection.stroke.color = accent;
-                    view.ui(ui, Some(&render_state), &cabinets, &BTreeMap::new());
+                    view.ui(
+                        ui,
+                        Some(&render_state),
+                        &cabinets,
+                        &BTreeMap::new(),
+                        &BTreeSet::new(),
+                    );
                     if let Some(point) = overlay {
                         ui.place(
                             Rect::from_center_size(*point, vec2(60.0, 30.0)),
@@ -2202,7 +2279,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new());
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new());
                 },
                 (View3d::default(), small.clone()),
             );

@@ -231,8 +231,16 @@ impl OpenJob {
         egui::Panel::bottom("panels_ribbon")
             .frame(Frame::new())
             .show(ui, |ui| self.panels(ui, &current_placed, work_area));
+        let selection = self.tree.selection();
+        let tinted = current_placed
+            .iter()
+            .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))
+            .map(|cabinet| cabinet.id)
+            .collect();
         shell::canvas(ui, |ui| {
-            let picked = self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            let picked = self
+                .view
+                .ui(ui, render_state, &job.cabinets, &job.openings, &tinted);
             if let Some(picked) = picked {
                 match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
                     Some(cabinet) => self.tree.reveal_cabinet(cabinet),
@@ -249,13 +257,10 @@ impl OpenJob {
 
     fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
         let selection = self.tree.selection();
-        let selected = match selection {
-            Some(Node::Run(run)) => placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
-            Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
-                placed.iter().filter(|c| c.id == id).collect()
-            }
-            _ => placed.iter().collect(),
-        };
+        let selected: Vec<_> = placed
+            .iter()
+            .filter(|cabinet| selection.is_none_or(|node| node.includes_cabinet(cabinet)))
+            .collect();
         let parts: Vec<_> = selected
             .iter()
             .map(|cabinet| (cabinet.number, cabinet.parts()))
