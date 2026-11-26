@@ -701,17 +701,10 @@ impl View3d {
                             eframe::egui::Shape::image(texture, rect, uv, Color32::WHITE),
                         );
                         if let Some((cabinet, _)) = hovered {
-                            let size = cabinet.spec.size;
                             Tooltip::for_widget(&response)
                                 .at_pointer()
                                 .gap(12.0)
-                                .show(|ui| {
-                                    ui.strong(&cabinet.spec.name);
-                                    ui.label(format!(
-                                        "{} × {} × {}",
-                                        size.width, size.height, size.depth,
-                                    ));
-                                });
+                                .show(|ui| cabinet_tooltip(ui, cabinet));
                         }
                     }
                     Err(error) => self.error = Some(error),
@@ -726,6 +719,20 @@ impl View3d {
         }
         picked
     }
+}
+
+fn cabinet_tooltip(ui: &mut Ui, cabinet: &Cabinet) {
+    let size = cabinet.spec.size;
+    let dimensions = format!("{} × {} × {}", size.width, size.height, size.depth);
+    let galley = ui.painter().layout_no_wrap(
+        dimensions,
+        eframe::egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().text_color(),
+    );
+    // Don't inherit a narrow wrap width when the pointer is near the window edge.
+    ui.set_min_width(galley.size().x);
+    ui.strong(&cabinet.spec.name);
+    ui.add(eframe::egui::Label::new(galley));
 }
 
 fn hovered_by_another_control(response: &Response) -> bool {
@@ -1946,6 +1953,21 @@ mod tests {
             pick_visible_cabinet(point, viewport, view_proj, &bounds, &slabs),
             None
         );
+    }
+
+    #[test]
+    fn the_cabinet_tooltip_keeps_its_two_lines_with_a_narrow_available_width() {
+        let app = Harness::new_ui(|ui| {
+            ui.set_max_width(48.0);
+            cabinet_tooltip(ui, &base());
+        });
+        for label in ["Base, 1 door", "24\" × 34 1/2\" × 24\""] {
+            let rect = app.get_by_label(label).rect();
+            assert!(
+                rect.width() > 48.0 && rect.height() < 24.0,
+                "{label}: {rect:?}"
+            );
+        }
     }
 
     #[test]
