@@ -202,17 +202,20 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
-    assert!(shows(&app, "Panels · 8"));
-    click(&mut app, "Panels · 8");
+    assert!(shows(&app, "Panels · 9 · 1 cabinet"));
+    click(&mut app, "Panels · 9 · 1 cabinet");
     assert!(shows(
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
+    for label in ["Door", "30 3/8\"", "23 7/8\"", "All 4"] {
+        assert!(shows(&app, label), "the panels table shows {label}");
+    }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
-    click(&mut app, "Panels · 8");
+    click(&mut app, "Panels · 9 · 1 cabinet");
     click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
     click(&mut app, &ribbon);
@@ -226,6 +229,83 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
+}
+
+#[test]
+fn the_panels_ribbon_flags_an_oversized_door_and_the_table_identifies_its_cabinet() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Width", "30\"");
+
+    click(&mut app, "Panels · 9 · 1 warning · 1 Base, 1 door");
+    assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+    assert!(shows(&app, "29 7/8\""));
+
+    click(&mut app, "+ Add a cabinet");
+    click(&mut app, "Wall, 2 doors");
+    assert_eq!(panels_label(&app), "Panels · 18 · 1 warning · 2 cabinets");
+    select(&mut app, "Wall run");
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 cabinet");
+    assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+}
+
+#[test]
+fn the_panels_ribbon_counts_the_selection_and_steps_in_creation_order() {
+    let mut app = app();
+    new_job(&mut app);
+    assert_eq!(panels_label(&app), "Panels · 0 · 0 cabinets");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
+    let whole_job = "Panels · 27 · 3 cabinets";
+    assert_eq!(panels_label(&app), whole_job);
+    select(&mut app, "Kitchen");
+    assert_eq!(panels_label(&app), whole_job);
+    select(&mut app, "Base run");
+    let base_run = "Panels · 18 · 2 cabinets";
+    assert_eq!(panels_label(&app), base_run);
+    click(&mut app, base_run);
+    assert!(
+        shows(&app, "1, 3"),
+        "panel rows keep the original cabinet numbers"
+    );
+    assert!(!shows(&app, "Top"), "the wall cabinet is excluded");
+
+    click(&mut app, "Fold Base run");
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 Base, 1 door");
+    assert!(shows(&app, "Door"), "the table stays open");
+    assert!(
+        !shows(&app, "Cabinets"),
+        "one cabinet needs no cabinet column"
+    );
+    click(&mut app, "‹ Previous cabinet");
+    assert_eq!(
+        selected(&app),
+        ["1 Base, 1 door"],
+        "no wrapping at first cabinet"
+    );
+
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(selected(&app), ["2 Wall, 2 doors"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 2 Wall, 2 doors");
+    assert!(shows(&app, "Top"), "the open table follows the new cabinet");
+    assert!(
+        !shows(&app, "Front stretcher"),
+        "the previous cabinet's parts are excluded"
+    );
+    click(&mut app, "Next cabinet ›");
+    click(&mut app, "Next cabinet ›");
+    assert_eq!(
+        selected(&app),
+        ["3 Base, 1 door"],
+        "no wrapping at last cabinet"
+    );
+    click(&mut app, "‹ Previous cabinet");
+    assert_eq!(selected(&app), ["2 Wall, 2 doors"]);
 }
 
 #[test]
@@ -267,10 +347,6 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    for (label, value) in [("Top", "stretchers"), ("Shelves", "1")] {
-        assert!(shows(&app, label), "the cabinet shows {label}");
-        assert!(shows(&app, value), "{label} reads {value}");
-    }
     for (label, value) in [
         ("Name", "Base, 1 door"),
         ("Type", "base"),
@@ -280,6 +356,8 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
         ("Toe height", "4\""),
         ("Toe setback", "3\""),
         ("Off floor", "0\""),
+        ("Top", "stretchers"),
+        ("Shelves", "1"),
     ] {
         assert!(shows(&app, label), "the cabinet shows {label}");
         assert_eq!(
@@ -290,7 +368,7 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
             "{label} reads {value}"
         );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 8);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 10);
 }
 
 #[test]
@@ -318,19 +396,20 @@ fn a_type_suggestion_replaces_a_pending_draft_in_one_undo_step() {
     select(&mut app, "1 Base, 1 door");
     type_text_field(&mut app, "Type", "discard this draft");
     app.run();
-    assert_eq!(length_value(&app, "Type"), "discard this draft");
+    assert_eq!(text_value(&app, "Type"), "discard this draft");
 
     press(&mut app, Modifiers::NONE, Key::Tab);
-    assert!(app.get_by_label("Choices").is_focused());
+    assert!(app.get_by_label("Type suggestions").is_focused());
     press(&mut app, Modifiers::NONE, Key::Enter);
     app.get_by_label("wall").click();
     app.run();
-    assert_eq!(length_value(&app, "Type"), "wall");
+    assert_eq!(text_value(&app, "Type"), "wall");
+    assert_eq!(panel_count(&app), 9);
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(length_value(&app, "Type"), "base");
+    assert_eq!(text_value(&app, "Type"), "base");
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(length_value(&app, "Type"), "wall");
+    assert_eq!(text_value(&app, "Type"), "wall");
 }
 
 #[test]
@@ -341,12 +420,11 @@ fn a_custom_cabinet_type_survives_reopening_the_job() {
     press(&mut app, Modifiers::NONE, Key::Enter);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    type_text_field(&mut app, "Type", "custom");
-    press(&mut app, Modifiers::NONE, Key::Enter);
+    commit_text_field(&mut app, "Type", "custom");
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(length_value(&app, "Type"), "base");
+    assert_eq!(text_value(&app, "Type"), "base");
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(length_value(&app, "Type"), "custom");
+    assert_eq!(text_value(&app, "Type"), "custom");
 
     type_text_field(&mut app, "Type", "sink base");
     app.run();
@@ -355,7 +433,7 @@ fn a_custom_cabinet_type_survives_reopening_the_job() {
     click(&mut app, "‹ Jobs");
     click(&mut app, "Custom types");
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(length_value(&app, "Type"), "sink base");
+    assert_eq!(text_value(&app, "Type"), "sink base");
 }
 
 /// A text field, ready to be typed into: focused, then its text selected.
@@ -365,23 +443,180 @@ fn focus_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
     press(app, Modifiers::COMMAND, Key::A);
 }
 
-/// Types `text` into a length field and commits it with Enter.
-fn set_length(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
+/// Types `text` into a field and commits it with Enter.
+fn commit_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
     type_text_field(app, label, text);
     press(app, Modifiers::NONE, Key::Enter);
 }
 
-/// Replaces the text in a field without pressing Enter.
+/// Types `text` into a field and leaves it as it is, with no Enter.
 fn type_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str, text: &str) {
     focus_text_field(app, label);
     app.get_by_role_and_label(Role::TextInput, label)
         .type_text(text);
 }
 
-fn length_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
+fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
     app.get_by_role_and_label(Role::TextInput, label)
         .value()
         .unwrap_or_default()
+}
+
+fn panel_count(app: &Harness<'_, Kaleidoscope>) -> u32 {
+    panels_label(app)
+        .split(" · ")
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn top_suggestions_replace_pending_text_and_custom_tops_commit_with_undo() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(panel_count(&app), 9);
+
+    type_text_field(&mut app, "Top", "discard this draft");
+    app.run();
+    press(&mut app, Modifiers::NONE, Key::Tab);
+    assert!(app.get_by_label("Top suggestions").is_focused());
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(shows(&app, "stretchers"));
+    press(&mut app, Modifiers::NONE, Key::Tab);
+    assert!(app.get_by_label("stretchers").is_focused());
+    press(&mut app, Modifiers::NONE, Key::Tab);
+    assert!(app.get_by_label("full top").is_focused());
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert_eq!(text_value(&app, "Top"), "full top");
+    assert_eq!(panel_count(&app), 8);
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "stretchers");
+    assert_eq!(panel_count(&app), 9);
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "full top");
+
+    type_text_field(&mut app, "Top", "another discarded draft");
+    app.run();
+    app.get_by_label("Top suggestions").click();
+    app.run();
+    app.get_by_label("full top").click();
+    app.run();
+    assert_eq!(text_value(&app, "Top"), "full top");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "stretchers");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "full top");
+
+    commit_text_field(&mut app, "Top", "custom top");
+    assert_eq!(text_value(&app, "Top"), "custom top");
+    assert_eq!(panel_count(&app), 7);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "full top");
+    assert_eq!(panel_count(&app), 8);
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Top"), "custom top");
+    assert_eq!(panel_count(&app), 7);
+}
+
+#[test]
+fn shelves_commit_whole_counts_only_and_undo_updates_panels_and_draft() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Shelves", "0");
+    assert_eq!(text_value(&app, "Shelves"), "0");
+    assert_eq!(panel_count(&app), 8);
+    commit_text_field(&mut app, "Shelves", "20");
+    assert_eq!(text_value(&app, "Shelves"), "20");
+    assert_eq!(panel_count(&app), 28);
+
+    let hint = "`shelves` must be a whole number from 0 to 20";
+    for invalid in ["1.5", "21", "-1", "many"] {
+        commit_text_field(&mut app, "Shelves", invalid);
+        assert_eq!(text_value(&app, "Shelves"), invalid);
+        assert!(shows(&app, hint));
+        assert_eq!(panel_count(&app), 28);
+    }
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Shelves"), "0");
+    assert!(!shows(&app, hint));
+    assert_eq!(panel_count(&app), 8);
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Shelves"), "20");
+    assert_eq!(panel_count(&app), 28);
+}
+
+#[test]
+fn escape_discards_property_drafts_without_deselecting() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    for (label, draft, stored) in [
+        ("Type", "wall", "base"),
+        ("Top", "full top", "stretchers"),
+        ("Shelves", "3", "1"),
+    ] {
+        type_text_field(&mut app, label, draft);
+        app.run();
+        assert_eq!(text_value(&app, label), draft);
+        press(&mut app, Modifiers::NONE, Key::Escape);
+        assert_eq!(selected(&app), ["1 Base, 1 door"]);
+        assert_eq!(text_value(&app, label), stored);
+        assert_eq!(panel_count(&app), 9);
+    }
+}
+
+#[test]
+fn cabinet_property_drafts_do_not_follow_the_selection() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 2 doors");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Shelves", "many");
+    type_text_field(&mut app, "Top", "custom top");
+    app.run();
+    select(&mut app, "2 Base, 2 doors");
+    assert_eq!(text_value(&app, "Top"), "stretchers");
+    assert_eq!(text_value(&app, "Shelves"), "1");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Top"), "custom top");
+    assert_eq!(text_value(&app, "Shelves"), "1");
+}
+
+#[test]
+fn toe_fields_hide_only_when_elevated_with_both_toe_dimensions_zero() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    for (field, value, visible) in [
+        ("Toe height", "0", true),
+        ("Toe setback", "0", true),
+        ("Off floor", "1\"", false),
+        ("Off floor", "0", true),
+        ("Toe height", "4\"", true),
+        ("Off floor", "1\"", true),
+        ("Toe setback", "3\"", true),
+        ("Toe height", "0", true),
+        ("Toe setback", "0", false),
+    ] {
+        commit_text_field(&mut app, field, value);
+        for label in ["Toe height", "Toe setback"] {
+            assert_eq!(
+                app.query_by_role_and_label(Role::TextInput, label)
+                    .is_some(),
+                visible,
+                "{label} after setting {field} to {value}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -391,8 +626,8 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    set_length(&mut app, "Width", "36\"/2");
-    assert_eq!(length_value(&app, "Width"), "18\"");
+    commit_text_field(&mut app, "Width", "36\"/2");
+    assert_eq!(text_value(&app, "Width"), "18\"");
 
     // The cabinet list reads the same size, so the 3D view and the panels list, which are built from it, follow the edit.
     select(&mut app, "Kitchen");
@@ -405,11 +640,11 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
         "one undo reverts an expression, which was one undo step"
     );
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(length_value(&app, "Width"), "24\"");
+    assert_eq!(text_value(&app, "Width"), "24\"");
 
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
-    assert_eq!(length_value(&app, "Width"), "18\"");
+    assert_eq!(text_value(&app, "Width"), "18\"");
 }
 
 #[test]
@@ -419,8 +654,8 @@ fn a_leading_operator_adds_to_the_stored_value() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    set_length(&mut app, "Width", "+1/16\"");
-    assert_eq!(length_value(&app, "Width"), "24 1/16\"");
+    commit_text_field(&mut app, "Width", "+1/16\"");
+    assert_eq!(text_value(&app, "Width"), "24 1/16\"");
 }
 
 #[test]
@@ -430,12 +665,12 @@ fn invalid_text_stays_red_with_a_hint_and_commits_nothing() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    set_length(&mut app, "Width", "abc");
+    commit_text_field(&mut app, "Width", "abc");
     assert!(
         shows(&app, "Unknown unit `abc`"),
         "the field shows its hint"
     );
-    assert_eq!(length_value(&app, "Width"), "abc", "the invalid text stays");
+    assert_eq!(text_value(&app, "Width"), "abc", "the invalid text stays");
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(
@@ -452,7 +687,7 @@ fn zero_is_refused_where_a_length_must_be_positive() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    set_length(&mut app, "Width", "0");
+    commit_text_field(&mut app, "Width", "0");
     assert!(shows(&app, "`size.width` must be greater than zero"));
     select(&mut app, "Kitchen");
     assert!(
@@ -470,7 +705,7 @@ fn esc_puts_the_stored_value_back_without_committing() {
 
     type_text_field(&mut app, "Width", "30\"");
     press(&mut app, Modifiers::NONE, Key::Escape);
-    assert_eq!(length_value(&app, "Width"), "24\"");
+    assert_eq!(text_value(&app, "Width"), "24\"");
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(

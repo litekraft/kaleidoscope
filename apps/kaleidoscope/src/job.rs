@@ -16,7 +16,7 @@ use kaleidoscope_commands::Session;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Job, Placed, Status, layout, property};
+use kaleidoscope_model::{Job, Placed, PropertyKind, Status, layout, property};
 use kaleidoscope_report::panel_lines;
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
@@ -51,13 +51,16 @@ pub struct OpenJob {
     cabinet_name: String,
     /// Focuses the cabinet's name field with its text selected on the next frame.
     cabinet_name_rename: bool,
-    cabinet_type: Option<TypeDraft>,
     /// The length fields' text, per cabinet and property, so a typed expression survives re-rendering until it commits or is put back.
     lengths: BTreeMap<(EntityId, &'static str), LengthField>,
     /// The length field being edited, so Esc puts it back even once it has lost focus by then.
     focused_length: Option<(EntityId, &'static str)>,
+    cabinet_type: Option<PropertyDraft>,
+    top: Option<PropertyDraft>,
+    shelves: Option<PropertyDraft>,
     error: Option<String>,
     tree: Tree,
+    inspector_selection: Option<Node>,
     view: View3d,
     panels_open: bool,
 }
@@ -85,10 +88,55 @@ impl LengthField {
     }
 }
 
-struct TypeDraft {
+struct PropertyDraft {
     id: EntityId,
     stored: String,
     text: String,
+    focused: bool,
+}
+
+impl PropertyDraft {
+    fn field<'a>(
+        draft: &'a mut Option<Self>,
+        ui: &Ui,
+        id: EntityId,
+        key: &'static str,
+        stored: &str,
+    ) -> (egui::Id, &'a mut Self) {
+        let field_id = ui.make_persistent_id((id, key));
+        if draft
+            .as_ref()
+            .is_none_or(|d| d.id != id || d.stored != stored)
+        {
+            *draft = None;
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), field_id) {
+                state.clear_undoer();
+                state.store(ui.ctx(), field_id);
+            }
+        }
+        let draft = draft.get_or_insert_with(|| Self {
+            id,
+            stored: stored.to_owned(),
+            text: stored.to_owned(),
+            focused: false,
+        });
+        (field_id, draft)
+    }
+
+    fn take_departing(draft: &mut Option<Self>, selection: Option<Node>) -> Option<Self> {
+        if draft
+            .as_ref()
+            .is_some_and(|d| selection != Some(Node::Cabinet(d.id)))
+        {
+            draft.take()
+        } else {
+            None
+        }
+    }
+
+    fn changed(&self) -> bool {
+        self.text != self.stored
+    }
 }
 
 impl OpenJob {
@@ -102,12 +150,15 @@ impl OpenJob {
             rename: false,
             cabinet_name: "".to_string(),
             cabinet_name_rename: false,
-            cabinet_type: None,
             saved,
             lengths: BTreeMap::new(),
             focused_length: None,
+            cabinet_type: None,
+            top: None,
+            shelves: None,
             error: None,
             tree: Tree::default(),
+            inspector_selection: None,
             view: View3d::default(),
             panels_open: false,
         })
@@ -132,7 +183,6 @@ impl OpenJob {
         store: &mut Store,
         render_state: Option<&RenderState>,
     ) -> bool {
-        let previous_selection = self.tree.selection();
         // Undo and redo land before anything draws, so this frame shows their result.
         self.shortcuts(ui, store);
         let mut open = true;
@@ -160,22 +210,16 @@ impl OpenJob {
                         self.tree.ui(ui, &job.room.name, &placed);
                     });
                 });
-            if self.cabinet_type.as_ref().is_some_and(|draft| {
-                !open || self.tree.selection() != Some(Node::Cabinet(draft.id))
-            }) && let Some(draft) = self.cabinet_type.take()
-                && placed
-                    .iter()
-                    .any(|c| c.id == draft.id && c.cabinet.spec.cabinet_type == draft.stored)
-                && draft.text != draft.stored
-            {
-                self.set_cabinet_type(store, draft.id, &draft.text);
-            }
+            let selection = if open { self.tree.selection() } else { None };
+            self.finish_departing_drafts(store, selection);
             egui::CentralPanel::default()
                 .frame(Frame::new())
                 .show(ui, |ui| {
                     let mut scroll = ScrollArea::vertical().auto_shrink(false);
-                    if self.tree.selection() != previous_selection {
+                    let selection = self.tree.selection();
+                    if self.inspector_selection != selection {
                         scroll = scroll.vertical_scroll_offset(0.0);
+                        self.inspector_selection = selection;
                     }
                     scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
                 });
@@ -188,7 +232,14 @@ impl OpenJob {
             .frame(Frame::new())
             .show(ui, |ui| self.panels(ui, &current_placed, work_area));
         shell::canvas(ui, |ui| {
-            self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            let picked = self.view.ui(ui, render_state, &job.cabinets, &job.openings);
+            if let Some(picked) = picked {
+                match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
+                    Some(cabinet) => self.tree.reveal_cabinet(cabinet),
+                    None => self.tree.select_nothing(),
+                }
+                ui.ctx().request_repaint();
+            }
             if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
@@ -197,9 +248,15 @@ impl OpenJob {
     }
 
     fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
-        let parts: Vec<_> = placed
+        let selection = self.tree.selection();
+        let selected = match selection {
+            Some(Node::Run(run)) => placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
+            Some(Node::Cabinet(id)) => placed.iter().filter(|c| c.id == id).collect(),
+            _ => placed.iter().collect(),
+        };
+        let parts: Vec<_> = selected
             .iter()
-            .map(|cabinet| (cabinet.number, cabinet.cabinet.spec.parts()))
+            .map(|cabinet| (cabinet.number, cabinet.parts()))
             .collect();
         let lines = panel_lines(
             parts
@@ -207,14 +264,51 @@ impl OpenJob {
                 .map(|(number, parts)| (*number, parts.parts.as_slice())),
         );
         let total: u32 = lines.iter().map(|line| line.qty).sum();
-        let label = format!("Panels · {total}");
-        if ui
-            .add(Button::new(label).sense(Sense::click()))
-            .on_hover_text("Open panels table")
-            .clicked()
-        {
-            self.panels_open = !self.panels_open;
-        }
+        let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
+        let index = match selection {
+            Some(Node::Cabinet(id)) => placed.iter().position(|c| c.id == id),
+            _ => None,
+        };
+        let caption = match (index, selected.as_slice()) {
+            (Some(_), [cabinet]) => format!("{} {}", cabinet.number, cabinet.cabinet.spec.name),
+            (_, [_]) => "1 cabinet".to_owned(),
+            _ => format!("{} cabinets", selected.len()),
+        };
+        let label = match warnings {
+            0 => format!("Panels · {total} · {caption}"),
+            1 => format!("Panels · {total} · 1 warning · {caption}"),
+            _ => format!("Panels · {total} · {warnings} warnings · {caption}"),
+        };
+        let previous = index
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| placed.get(i));
+        let next = match index {
+            Some(i) => placed.get(i + 1),
+            None => selected.first().copied(),
+        };
+        ui.horizontal(|ui| {
+            for (label, cabinet) in [("‹ Previous cabinet", previous), ("Next cabinet ›", next)]
+            {
+                if ui
+                    .add_enabled(cabinet.is_some(), Button::new(label))
+                    .clicked()
+                    && let Some(cabinet) = cabinet
+                {
+                    self.tree.reveal_cabinet(cabinet);
+                    ui.ctx().request_repaint();
+                }
+            }
+            let verb = if self.panels_open { "Close" } else { "Open" };
+            let toggle = ui
+                .add(Button::new(&label).truncate())
+                .on_hover_text(format!("{label}\n{verb} panels table"));
+            if toggle.clicked() {
+                self.panels_open = !self.panels_open;
+            }
+            ui.ctx().accesskit_node_builder(toggle.id, |node| {
+                node.set_expanded(self.panels_open);
+            });
+        });
         if self.panels_open {
             work_area.max.y -= ui.min_rect().height();
             let frame = Frame::popup(ui.style());
@@ -237,10 +331,18 @@ impl OpenJob {
                             .max_height(height)
                             .show(ui, |ui| {
                                 ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
+                                for (number, parts) in &parts {
+                                    for warning in &parts.warnings {
+                                        ui.colored_label(
+                                            ui.visuals().warn_fg_color,
+                                            format!("Cabinet {number}: {warning}"),
+                                        );
+                                    }
+                                }
                                 egui::Grid::new("panels_table")
                                     .striped(true)
                                     .show(ui, |ui| {
-                                        let has_cabinets = placed.len() > 1;
+                                        let has_cabinets = selected.len() > 1;
                                         for heading in ["Part", "Qty", "Length", "Width", "Band"] {
                                             ui.strong(heading);
                                         }
@@ -463,28 +565,51 @@ impl OpenJob {
         }
     }
 
-    fn cabinet_type_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: &str) {
-        let label = ui.weak("Type");
-        let reset = self
-            .cabinet_type
-            .as_ref()
-            .is_none_or(|draft| draft.id != id || draft.stored != stored);
-        if reset {
-            self.cabinet_type = Some(TypeDraft {
-                id,
-                stored: stored.to_owned(),
-                text: stored.to_owned(),
-            });
+    fn finish_departing_drafts(&mut self, store: &mut Store, selection: Option<Node>) {
+        for (key, departing) in [
+            (
+                "type",
+                PropertyDraft::take_departing(&mut self.cabinet_type, selection),
+            ),
+            (
+                "top",
+                PropertyDraft::take_departing(&mut self.top, selection),
+            ),
+        ] {
+            if let Some(draft) = departing
+                && draft.changed()
+            {
+                self.set_choice(store, draft.id, key, &draft.text);
+            }
         }
-        let Some(draft) = &mut self.cabinet_type else {
-            return;
+        if let Some(shelves) = PropertyDraft::take_departing(&mut self.shelves, selection)
+            && shelves.changed()
+            && let Ok(value) = shelf_count(&shelves.text)
+            && value.to_string() != shelves.stored
+        {
+            self.set_shelves(store, shelves.id, value);
+        }
+    }
+
+    fn choice_row(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Store,
+        id: EntityId,
+        key: &'static str,
+        label: &str,
+        stored: &str,
+    ) {
+        let slot = match key {
+            "type" => &mut self.cabinet_type,
+            "top" => &mut self.top,
+            _ => return,
         };
-        let (field, menu, picked) = ui
+        let suggestions = format!("{label} suggestions");
+        let label = ui.weak(label);
+        let completed = ui
             .vertical(|ui| {
-                let field_id = ui.make_persistent_id((id, "type"));
-                if reset {
-                    clear_text_undo(ui, field_id);
-                }
+                let (field_id, draft) = PropertyDraft::field(slot, ui, id, key, stored);
                 let field = ui
                     .add(
                         TextEdit::singleline(&mut draft.text)
@@ -493,12 +618,11 @@ impl OpenJob {
                     )
                     .labelled_by(label.id);
                 let mut picked = None;
-                let menu = ComboBox::from_id_salt((id, "type_suggestions"))
+                let menu = ComboBox::from_id_salt((id, key, "suggestions"))
+                    .width(ui.available_width())
                     .selected_text("Choices")
                     .show_ui(ui, |ui| {
-                        if let Some(kaleidoscope_model::PropertyKind::Choice(values)) =
-                            property("type").map(|p| p.kind)
-                        {
+                        if let Some(PropertyKind::Choice(values)) = property(key).map(|p| p.kind) {
                             for &value in values {
                                 if ui.selectable_label(value == stored, value).clicked() {
                                     picked = Some(value);
@@ -508,31 +632,79 @@ impl OpenJob {
                         }
                     })
                     .response
-                    .on_hover_text("Choices");
-                (field, menu, picked)
+                    .on_hover_text(suggestions);
+                draft.focused = field.has_focus();
+                // Focus can move into the menu before a choice is picked. Commit only the final text.
+                if let Some(value) = picked {
+                    menu.surrender_focus();
+                    Some(value.to_owned())
+                } else if !ComboBox::is_open(ui.ctx(), menu.id)
+                    && !menu.has_focus()
+                    && !field.has_focus()
+                    && draft.changed()
+                {
+                    Some(draft.text.clone())
+                } else {
+                    None
+                }
             })
             .inner;
-        // Opening the menu can take focus from the text. Wait for the choice or dismissal.
-        if let Some(value) = picked {
-            value.clone_into(&mut draft.text);
-            menu.surrender_focus();
-            clear_text_undo(ui, field.id);
-        }
-        if (picked.is_some()
-            || (!ComboBox::is_open(ui.ctx(), menu.id) && !menu.has_focus() && !field.has_focus()))
-            && draft.text != stored
-        {
-            let value = draft.text.clone();
-            self.set_cabinet_type(store, id, &value);
+        if let Some(text) = completed {
+            *slot = None;
+            if text != stored {
+                self.set_choice(store, id, key, &text);
+            }
         }
         ui.end_row();
     }
 
-    fn set_cabinet_type(&mut self, store: &mut Store, id: EntityId, value: &str) {
+    fn set_choice(&mut self, store: &mut Store, id: EntityId, key: &str, text: &str) {
         self.run(
             store,
             "cabinet.set",
-            json!({"id": id, "key": "type", "value": {"text": value}}),
+            json!({"id": id, "key": key, "value": {"text": text}}),
+        );
+    }
+
+    fn shelves_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: u8) {
+        let label = ui.weak("Shelves");
+        let committed = ui
+            .vertical(|ui| {
+                let (field_id, draft) =
+                    PropertyDraft::field(&mut self.shelves, ui, id, "shelves", &stored.to_string());
+                let field = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.text)
+                            .id(field_id)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .labelled_by(label.id);
+                draft.focused = field.has_focus();
+                match shelf_count(&draft.text) {
+                    Ok(value) if !field.has_focus() && draft.changed() => {
+                        draft.text = value.to_string();
+                        (value != i64::from(stored)).then_some(value)
+                    }
+                    Ok(_) => None,
+                    Err(hint) => {
+                        ui.colored_label(ui.visuals().error_fg_color, hint);
+                        None
+                    }
+                }
+            })
+            .inner;
+        if let Some(value) = committed {
+            self.shelves = None;
+            self.set_shelves(store, id, value);
+        }
+        ui.end_row();
+    }
+
+    fn set_shelves(&mut self, store: &mut Store, id: EntityId, value: i64) {
+        self.run(
+            store,
+            "cabinet.set",
+            json!({"id": id, "key": "shelves", "value": {"int": value}}),
         );
     }
 
@@ -552,16 +724,21 @@ impl OpenJob {
             ("toe.setback", "Toe setback", spec.toe.setback),
             ("elevation", "Off floor", spec.elevation),
         ];
+        let hide_toe = spec.elevation > Length::ZERO
+            && spec.toe.height == Length::ZERO
+            && spec.toe.setback == Length::ZERO;
         egui::Grid::new("cabinet_inspector")
             .num_columns(2)
             .spacing(vec2(SPACE_2, SPACE_1))
             .show(ui, |ui| {
-                self.cabinet_type_row(ui, store, id, &spec.cabinet_type);
+                self.choice_row(ui, store, id, "type", "Type", &spec.cabinet_type);
                 for (key, label, value) in rows {
-                    self.length_row(ui, store, id, key, label, value);
+                    if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
+                        self.length_row(ui, store, id, key, label, value);
+                    }
                 }
-                text_row(ui, "Top", &spec.top);
-                text_row(ui, "Shelves", &spec.shelves.to_string());
+                self.choice_row(ui, store, id, "top", "Top", &spec.top);
+                self.shelves_row(ui, store, id, spec.shelves);
             });
     }
 
@@ -581,11 +758,27 @@ impl OpenJob {
         if !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            self.tree.select_nothing();
+            // egui has already surrendered focus in response to Escape.
+            if self
+                .cabinet_type
+                .as_ref()
+                .is_some_and(|draft| draft.focused)
+            {
+                self.cabinet_type = None;
+            } else if self.top.as_ref().is_some_and(|draft| draft.focused) {
+                self.top = None;
+            } else if self.shelves.as_ref().is_some_and(|draft| draft.focused) {
+                self.shelves = None;
+            } else {
+                self.tree.select_nothing();
+            }
         }
         // Redo first, since Cmd+Z also matches Cmd+Shift+Z.
         for (shortcut, command) in [(REDO, "edit.redo"), (UNDO, "edit.undo")] {
             if self.session.is_enabled(command) && ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.cabinet_type = None;
+                self.top = None;
+                self.shelves = None;
                 self.run(store, command, Json::Null);
                 return;
             }
@@ -622,6 +815,18 @@ impl OpenJob {
     }
 }
 
+fn shelf_count(text: &str) -> Result<i64, String> {
+    let metadata = property("shelves").ok_or_else(|| "no cabinet property `shelves`".to_owned())?;
+    let value = text
+        .trim()
+        .parse::<i64>()
+        .map_or_else(|_| Value::Text(text.to_owned()), Value::Int);
+    metadata.check(&value)?;
+    value
+        .as_int()
+        .ok_or_else(|| "Shelves must be a whole number".to_owned())
+}
+
 /// Every cabinet of the selected Kitchen or run, numbered as the tree numbers them.
 fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
     ui.heading(title);
@@ -637,19 +842,6 @@ fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
         shell::size_label(ui, [spec.size.width, spec.size.height, spec.size.depth]);
         ui.add_space(SPACE_2);
     }
-}
-
-fn clear_text_undo(ui: &Ui, id: egui::Id) {
-    if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
-        state.clear_undoer();
-        state.store(ui.ctx(), id);
-    }
-}
-
-fn text_row(ui: &mut Ui, label: &str, value: &str) {
-    ui.weak(label);
-    ui.label(value);
-    ui.end_row();
 }
 
 /// A tile per template, two to a row, or the message from a Library that cannot load. Returns the template whose tile was clicked.

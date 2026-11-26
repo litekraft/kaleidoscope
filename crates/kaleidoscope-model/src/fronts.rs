@@ -18,11 +18,12 @@ const DRAWER: &str = "drawer";
 pub struct FrontBox {
     pub min: [Length; 3],
     pub size: [Length; 3],
+    pub drawer: bool,
 }
 
 impl Spec {
     /// The fronts its `stack` of openings puts on the face of the box, top to bottom, with the cabinet's least corner at `at`. A stack that overruns the cabinet's face draws only the fronts that fit on it.
-    pub(crate) fn fronts(&self, at: [Length; 3], stack: &[&Opening]) -> Vec<FrontBox> {
+    pub(crate) fn fronts(&self, at: [Length; 3], stack: &[&Opening]) -> (Vec<FrontBox>, bool) {
         let Size {
             width: w,
             height: h,
@@ -43,6 +44,7 @@ impl Spec {
         let mut shares = shared_space.split(shared).collect::<Vec<_>>().into_iter();
         let mut top = h - REVEAL;
         let mut fronts = Vec::new();
+        let mut skipped = false;
         for opening in stack {
             let height = match opening.spec.height {
                 Some(height) => height,
@@ -63,13 +65,16 @@ impl Spec {
                     fronts.push(FrontBox {
                         min: [at[0] + left, at[1] + bottom, at[2] + d],
                         size: [width, height, T],
+                        drawer: opening.spec.kind == DRAWER,
                     });
+                } else {
+                    skipped = true;
                 }
                 left = left + width + GAP;
             }
             top = bottom - GAP;
         }
-        fronts
+        (fronts, skipped)
     }
 }
 
@@ -121,14 +126,15 @@ mod tests {
     /// The fronts `spec` puts on `stack` with its least corner at `at`.
     fn fronts(spec: &Spec, at: [Length; 3], stack: &[Opening]) -> Vec<FrontBox> {
         let stack: Vec<&Opening> = stack.iter().collect();
-        spec.fronts(at, &stack)
+        spec.fronts(at, &stack).0
     }
 
     /// A front from its least corner to its greatest, in inches.
-    fn front(min: [f64; 3], max: [f64; 3]) -> FrontBox {
+    fn front(min: [f64; 3], max: [f64; 3], drawer: bool) -> FrontBox {
         FrontBox {
             min: min.map(inches),
             size: std::array::from_fn(|i| inches(max[i] - min[i])),
+            drawer,
         }
     }
 
@@ -139,7 +145,8 @@ mod tests {
             fronts,
             [front(
                 [1.0 / 16.0, 4.0 + 1.0 / 16.0, 24.0],
-                [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75]
+                [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75],
+                false
             )]
         );
     }
@@ -152,11 +159,13 @@ mod tests {
             [
                 front(
                     [1.0 / 16.0, 4.0 + 1.0 / 16.0, 24.0],
-                    [1.0 / 16.0 + 11.875, 34.5 - 1.0 / 16.0, 24.75]
+                    [1.0 / 16.0 + 11.875, 34.5 - 1.0 / 16.0, 24.75],
+                    false
                 ),
                 front(
                     [12.0625, 4.0 + 1.0 / 16.0, 24.0],
-                    [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75]
+                    [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75],
+                    false
                 ),
             ]
         );
@@ -193,7 +202,8 @@ mod tests {
             fronts,
             [front(
                 [12.0 + 1.0 / 16.0, 58.0 + 1.0 / 16.0, 24.0],
-                [36.0 - 1.0 / 16.0, 88.5 - 1.0 / 16.0, 24.75]
+                [36.0 - 1.0 / 16.0, 88.5 - 1.0 / 16.0, 24.75],
+                false
             )]
         );
     }
@@ -216,7 +226,8 @@ mod tests {
             fronts(&short, [Length::ZERO; 3], &stack),
             [front(
                 [1.0 / 16.0, 4.0 + 1.0 / 16.0 + 3.0 / 4.0, 24.0],
-                [24.0 - 1.0 / 16.0, 10.0 - 1.0 / 16.0 - 1.0 / 8.0, 24.75]
+                [24.0 - 1.0 / 16.0, 10.0 - 1.0 / 16.0 - 1.0 / 8.0, 24.75],
+                true
             )]
         );
     }

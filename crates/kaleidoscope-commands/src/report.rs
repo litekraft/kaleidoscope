@@ -40,7 +40,7 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let parts: Vec<_> = layout(&cabinets, &openings)
         .into_iter()
         .filter(|c| p.ids.contains(&c.id))
-        .map(|c| (c.number, c.cabinet.spec.parts().parts))
+        .map(|c| (c.number, c.parts().parts))
         .collect();
     let lines = panel_lines(parts.iter().map(|(number, parts)| (*number, &parts[..])));
     Ok(json!({ "lines": lines }))
