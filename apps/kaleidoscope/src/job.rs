@@ -55,6 +55,7 @@ pub struct OpenJob {
     lengths: BTreeMap<(EntityId, &'static str), LengthField>,
     /// The length field being edited, so Esc puts it back even once it has lost focus by then.
     focused_length: Option<(EntityId, &'static str)>,
+    cabinet_type: Option<PropertyDraft>,
     top: Option<PropertyDraft>,
     shelves: Option<PropertyDraft>,
     error: Option<String>,
@@ -152,6 +153,7 @@ impl OpenJob {
             saved,
             lengths: BTreeMap::new(),
             focused_length: None,
+            cabinet_type: None,
             top: None,
             shelves: None,
             error: None,
@@ -564,10 +566,21 @@ impl OpenJob {
     }
 
     fn finish_departing_drafts(&mut self, store: &mut Store, selection: Option<Node>) {
-        if let Some(top) = PropertyDraft::take_departing(&mut self.top, selection)
-            && top.changed()
-        {
-            self.set_top(store, top.id, &top.text);
+        for (key, departing) in [
+            (
+                "type",
+                PropertyDraft::take_departing(&mut self.cabinet_type, selection),
+            ),
+            (
+                "top",
+                PropertyDraft::take_departing(&mut self.top, selection),
+            ),
+        ] {
+            if let Some(draft) = departing
+                && draft.changed()
+            {
+                self.set_choice(store, draft.id, key, &draft.text);
+            }
         }
         if let Some(shelves) = PropertyDraft::take_departing(&mut self.shelves, selection)
             && shelves.changed()
@@ -578,11 +591,25 @@ impl OpenJob {
         }
     }
 
-    fn top_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: &str) {
-        let label = ui.weak("Top");
+    fn choice_row(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Store,
+        id: EntityId,
+        key: &'static str,
+        label: &str,
+        stored: &str,
+    ) {
+        let slot = match key {
+            "type" => &mut self.cabinet_type,
+            "top" => &mut self.top,
+            _ => return,
+        };
+        let suggestions = format!("{label} suggestions");
+        let label = ui.weak(label);
         let completed = ui
             .vertical(|ui| {
-                let (field_id, draft) = PropertyDraft::field(&mut self.top, ui, id, "top", stored);
+                let (field_id, draft) = PropertyDraft::field(slot, ui, id, key, stored);
                 let field = ui
                     .add(
                         TextEdit::singleline(&mut draft.text)
@@ -591,12 +618,11 @@ impl OpenJob {
                     )
                     .labelled_by(label.id);
                 let mut picked = None;
-                let menu = ComboBox::from_id_salt((id, "top_suggestions"))
+                let menu = ComboBox::from_id_salt((id, key, "suggestions"))
                     .width(ui.available_width())
                     .selected_text("Choices")
                     .show_ui(ui, |ui| {
-                        if let Some(PropertyKind::Choice(values)) = property("top").map(|p| p.kind)
-                        {
+                        if let Some(PropertyKind::Choice(values)) = property(key).map(|p| p.kind) {
                             for &value in values {
                                 if ui.selectable_label(value == stored, value).clicked() {
                                     picked = Some(value);
@@ -606,7 +632,7 @@ impl OpenJob {
                         }
                     })
                     .response
-                    .on_hover_text("Top suggestions");
+                    .on_hover_text(suggestions);
                 draft.focused = field.has_focus();
                 // Focus can move into the menu before a choice is picked. Commit only the final text.
                 if let Some(value) = picked {
@@ -624,19 +650,19 @@ impl OpenJob {
             })
             .inner;
         if let Some(text) = completed {
-            self.top = None;
+            *slot = None;
             if text != stored {
-                self.set_top(store, id, &text);
+                self.set_choice(store, id, key, &text);
             }
         }
         ui.end_row();
     }
 
-    fn set_top(&mut self, store: &mut Store, id: EntityId, text: &str) {
+    fn set_choice(&mut self, store: &mut Store, id: EntityId, key: &str, text: &str) {
         self.run(
             store,
             "cabinet.set",
-            json!({"id": id, "key": "top", "value": {"text": text}}),
+            json!({"id": id, "key": key, "value": {"text": text}}),
         );
     }
 
@@ -705,13 +731,13 @@ impl OpenJob {
             .num_columns(2)
             .spacing(vec2(SPACE_2, SPACE_1))
             .show(ui, |ui| {
-                text_row(ui, "Type", &spec.cabinet_type);
+                self.choice_row(ui, store, id, "type", "Type", &spec.cabinet_type);
                 for (key, label, value) in rows {
                     if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
                         self.length_row(ui, store, id, key, label, value);
                     }
                 }
-                self.top_row(ui, store, id, &spec.top);
+                self.choice_row(ui, store, id, "top", "Top", &spec.top);
                 self.shelves_row(ui, store, id, spec.shelves);
             });
     }
@@ -733,7 +759,13 @@ impl OpenJob {
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             // egui has already surrendered focus in response to Escape.
-            if self.top.as_ref().is_some_and(|draft| draft.focused) {
+            if self
+                .cabinet_type
+                .as_ref()
+                .is_some_and(|draft| draft.focused)
+            {
+                self.cabinet_type = None;
+            } else if self.top.as_ref().is_some_and(|draft| draft.focused) {
                 self.top = None;
             } else if self.shelves.as_ref().is_some_and(|draft| draft.focused) {
                 self.shelves = None;
@@ -744,6 +776,7 @@ impl OpenJob {
         // Redo first, since Cmd+Z also matches Cmd+Shift+Z.
         for (shortcut, command) in [(REDO, "edit.redo"), (UNDO, "edit.undo")] {
             if self.session.is_enabled(command) && ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+                self.cabinet_type = None;
                 self.top = None;
                 self.shelves = None;
                 self.run(store, command, Json::Null);
@@ -809,12 +842,6 @@ fn cabinet_list(ui: &mut Ui, title: &str, cabinets: &[&Placed<'_>]) {
         shell::size_label(ui, [spec.size.width, spec.size.height, spec.size.depth]);
         ui.add_space(SPACE_2);
     }
-}
-
-fn text_row(ui: &mut Ui, label: &str, value: &str) {
-    ui.weak(label);
-    ui.label(value);
-    ui.end_row();
 }
 
 /// A tile per template, two to a row, or the message from a Library that cannot load. Returns the template whose tile was clicked.

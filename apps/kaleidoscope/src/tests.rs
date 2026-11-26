@@ -347,10 +347,9 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
 
-    assert!(shows(&app, "Type"));
-    assert!(shows(&app, "base"));
     for (label, value) in [
         ("Name", "Base, 1 door"),
+        ("Type", "base"),
         ("Width", "24\""),
         ("Height", "34 1/2\""),
         ("Depth", "24\""),
@@ -369,7 +368,7 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
             "{label} reads {value}"
         );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 9);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 10);
 }
 
 #[test]
@@ -387,6 +386,54 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
     assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Sink base"]);
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base, 1 door"]);
+}
+
+#[test]
+fn a_type_suggestion_replaces_a_pending_draft_in_one_undo_step() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    type_text_field(&mut app, "Type", "discard this draft");
+    app.run();
+    assert_eq!(text_value(&app, "Type"), "discard this draft");
+
+    press(&mut app, Modifiers::NONE, Key::Tab);
+    assert!(app.get_by_label("Type suggestions").is_focused());
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    app.get_by_label("wall").click();
+    app.run();
+    assert_eq!(text_value(&app, "Type"), "wall");
+    assert_eq!(panel_count(&app), 9);
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Type"), "base");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Type"), "wall");
+}
+
+#[test]
+fn a_custom_cabinet_type_survives_reopening_the_job() {
+    let mut app = app();
+    click(&mut app, "New job");
+    app.get_by_label("Name").type_text("Custom types");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Type", "custom");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Type"), "base");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(text_value(&app, "Type"), "custom");
+
+    type_text_field(&mut app, "Type", "sink base");
+    app.run();
+    select(&mut app, "Kitchen");
+
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Custom types");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Type"), "sink base");
 }
 
 /// A text field, ready to be typed into: focused, then its text selected.
@@ -505,12 +552,16 @@ fn shelves_commit_whole_counts_only_and_undo_updates_panels_and_draft() {
 }
 
 #[test]
-fn escape_discards_top_and_shelf_drafts_without_deselecting() {
+fn escape_discards_property_drafts_without_deselecting() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    for (label, draft, stored) in [("Top", "full top", "stretchers"), ("Shelves", "3", "1")] {
+    for (label, draft, stored) in [
+        ("Type", "wall", "base"),
+        ("Top", "full top", "stretchers"),
+        ("Shelves", "3", "1"),
+    ] {
         type_text_field(&mut app, label, draft);
         app.run();
         assert_eq!(text_value(&app, label), draft);
