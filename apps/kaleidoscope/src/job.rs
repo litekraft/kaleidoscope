@@ -1,10 +1,9 @@
 //! One open job, edited through its session's commands and saved after every change.
 
+mod drafts;
 mod openings;
 mod panels;
 mod tree;
-
-use std::collections::BTreeMap;
 
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
@@ -29,6 +28,7 @@ use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
 use self::{
+    drafts::{Drafts, PropertyDraft},
     panels::Panels,
     tree::{Node, Tree},
 };
@@ -52,96 +52,12 @@ pub struct OpenJob {
     name: String,
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
-    /// The cabinet's name field's text, committed as one edit when the field loses focus.
-    cabinet_name: String,
-    /// Focuses the cabinet's name field with its text selected on the next frame.
-    cabinet_name_rename: bool,
-    /// The length fields' text, per cabinet and property, so a typed expression survives re-rendering until it commits or is put back.
-    lengths: BTreeMap<(EntityId, &'static str), LengthField>,
-    /// The length field being edited, so Esc puts it back even once it has lost focus by then.
-    focused_length: Option<(EntityId, &'static str)>,
-    cabinet_type: Option<PropertyDraft>,
-    top: Option<PropertyDraft>,
-    shelves: Option<PropertyDraft>,
+    drafts: Drafts,
     error: Option<String>,
     tree: Tree,
     inspector_selection: Option<Node>,
     view: View3d,
     panels: Panels,
-}
-
-/// One length field's text: what was typed, and why it did not commit while it was invalid.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LengthField {
-    text: String,
-    error: Option<String>,
-    /// The stored value the text started from, so an undo or redo puts the display form back.
-    stored: Option<Length>,
-}
-
-impl LengthField {
-    fn new(stored: Option<Length>) -> Self {
-        LengthField {
-            text: stored.map_or_else(String::new, |length| length.to_string()),
-            error: None,
-            stored,
-        }
-    }
-
-    fn reset(&mut self, stored: Option<Length>) {
-        *self = LengthField::new(stored);
-    }
-}
-
-struct PropertyDraft {
-    id: EntityId,
-    stored: String,
-    text: String,
-    focused: bool,
-}
-
-impl PropertyDraft {
-    fn field<'a>(
-        draft: &'a mut Option<Self>,
-        ui: &Ui,
-        id: EntityId,
-        key: &'static str,
-        stored: &str,
-    ) -> (egui::Id, &'a mut Self) {
-        let field_id = ui.make_persistent_id((id, key));
-        if draft
-            .as_ref()
-            .is_none_or(|d| d.id != id || d.stored != stored)
-        {
-            *draft = None;
-            if let Some(mut state) = TextEdit::load_state(ui.ctx(), field_id) {
-                state.clear_undoer();
-                state.store(ui.ctx(), field_id);
-            }
-        }
-        let draft = draft.get_or_insert_with(|| Self {
-            id,
-            stored: stored.to_owned(),
-            text: stored.to_owned(),
-            focused: false,
-        });
-        (field_id, draft)
-    }
-
-    fn take_departing(draft: &mut Option<Self>, selection: Option<Node>) -> Option<Self> {
-        if draft
-            .as_ref()
-            .is_some_and(|d| selection != Some(Node::Cabinet(d.id)))
-        {
-            draft.take()
-        } else {
-            None
-        }
-    }
-
-    fn changed(&self) -> bool {
-        self.text != self.stored
-    }
 }
 
 impl OpenJob {
@@ -153,14 +69,8 @@ impl OpenJob {
             session,
             name: saved.fields.name.clone(),
             rename: false,
-            cabinet_name: "".to_string(),
-            cabinet_name_rename: false,
             saved,
-            lengths: BTreeMap::new(),
-            focused_length: None,
-            cabinet_type: None,
-            top: None,
-            shelves: None,
+            drafts: Drafts::default(),
             error: None,
             tree: Tree::default(),
             inspector_selection: None,
@@ -359,14 +269,7 @@ impl OpenJob {
     ) {
         let is_opening = key == OPENING_HEIGHT;
         let label_response = ui.weak(label);
-        let mut field = self
-            .lengths
-            .entry((id, key))
-            .or_insert_with(|| LengthField::new(stored))
-            .clone();
-        if field.stored != stored {
-            field.reset(stored);
-        }
+        let mut field = self.drafts.length((id, key), stored);
         ui.vertical(|ui| {
             let mut edit = TextEdit::singleline(&mut field.text)
                 .id(ui.make_persistent_id((id, key)))
@@ -383,13 +286,7 @@ impl OpenJob {
             } else {
                 response
             };
-            if response.has_focus() {
-                let editing = (id, key);
-                // Esc is handled in `shortcuts`, since focus is already gone when the field sees it.
-                self.focused_length = Some(editing);
-            } else if self.focused_length == Some((id, key)) {
-                self.focused_length = None;
-            }
+            self.drafts.track_length_focus((id, key), response.has_focus());
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 field.reset(stored);
             } else if response.lost_focus() {
@@ -433,7 +330,7 @@ impl OpenJob {
                 );
             }
         });
-        self.lengths.insert((id, key), field);
+        self.drafts.keep_length((id, key), field);
     }
 
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
@@ -465,29 +362,31 @@ impl OpenJob {
     fn cabinet_name(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, name: &str) {
         let field_id = ui.make_persistent_id("cabinet_name");
         if !ui.memory(|m| m.focused() == Some(field_id)) {
-            self.cabinet_name = name.to_owned();
+            self.drafts.cabinet_name = name.to_owned();
         }
         let label = ui.weak("Name");
-        let mut field = TextEdit::singleline(&mut self.cabinet_name)
+        let mut field = TextEdit::singleline(&mut self.drafts.cabinet_name)
             .id(field_id)
             .desired_width(f32::INFINITY)
             .show(ui);
-        if std::mem::take(&mut self.cabinet_name_rename) {
+        if std::mem::take(&mut self.drafts.cabinet_name_rename) {
             field.response.request_focus();
             field
                 .state
                 .cursor
-                .set_char_range(Some(CCursorRange::select_all_str(&self.cabinet_name)));
+                .set_char_range(Some(CCursorRange::select_all_str(
+                    &self.drafts.cabinet_name,
+                )));
             field.state.store(ui.ctx(), field.response.id);
         }
         let response = field.response.response.labelled_by(label.id);
-        if self.cabinet_name != name
+        if self.drafts.cabinet_name != name
             && (response.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)))
         {
             self.run(
                 store,
                 "cabinet.set",
-                json!({"id": id, "key": "name", "value": {"text": self.cabinet_name}}),
+                json!({"id": id, "key": "name", "value": {"text": self.drafts.cabinet_name}}),
             );
         }
     }
@@ -496,11 +395,11 @@ impl OpenJob {
         for (key, departing) in [
             (
                 "type",
-                PropertyDraft::take_departing(&mut self.cabinet_type, selection),
+                PropertyDraft::take_departing(&mut self.drafts.cabinet_type, selection),
             ),
             (
                 "top",
-                PropertyDraft::take_departing(&mut self.top, selection),
+                PropertyDraft::take_departing(&mut self.drafts.top, selection),
             ),
         ] {
             if let Some(draft) = departing
@@ -509,7 +408,7 @@ impl OpenJob {
                 self.set_choice(store, draft.id, key, &draft.text);
             }
         }
-        if let Some(shelves) = PropertyDraft::take_departing(&mut self.shelves, selection)
+        if let Some(shelves) = PropertyDraft::take_departing(&mut self.drafts.shelves, selection)
             && shelves.changed()
             && let Ok(value) = shelf_count(&shelves.text)
             && value.to_string() != shelves.stored
@@ -528,8 +427,8 @@ impl OpenJob {
         stored: &str,
     ) {
         let slot = match key {
-            "type" => &mut self.cabinet_type,
-            "top" => &mut self.top,
+            "type" => &mut self.drafts.cabinet_type,
+            "top" => &mut self.drafts.top,
             _ => return,
         };
         let label = ui.weak(label);
@@ -615,8 +514,13 @@ impl OpenJob {
         let label = ui.weak("Shelves");
         let committed = ui
             .vertical(|ui| {
-                let (field_id, draft) =
-                    PropertyDraft::field(&mut self.shelves, ui, id, "shelves", &stored.to_string());
+                let (field_id, draft) = PropertyDraft::field(
+                    &mut self.drafts.shelves,
+                    ui,
+                    id,
+                    "shelves",
+                    &stored.to_string(),
+                );
                 let field = ui
                     .add(
                         TextEdit::singleline(&mut draft.text)
@@ -639,7 +543,7 @@ impl OpenJob {
             })
             .inner;
         if let Some(value) = committed {
-            self.shelves = None;
+            self.drafts.shelves = None;
             self.set_shelves(store, id, value);
         }
         ui.end_row();
@@ -693,38 +597,19 @@ impl OpenJob {
         if ui.memory(|m| m.focused().is_some()) {
             return;
         }
-        if ui.input(|i| i.key_pressed(Key::Escape))
-            && let Some(editing) = self.focused_length.take()
-            && let Some(field) = self.lengths.get_mut(&editing)
-        {
-            let stored = field.stored;
-            field.reset(stored);
+        if ui.input(|i| i.key_pressed(Key::Escape)) && self.drafts.cancel_length() {
             return;
         }
         if !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && !self.drafts.cancel_property()
         {
-            // egui has already surrendered focus in response to Escape.
-            if self
-                .cabinet_type
-                .as_ref()
-                .is_some_and(|draft| draft.focused)
-            {
-                self.cabinet_type = None;
-            } else if self.top.as_ref().is_some_and(|draft| draft.focused) {
-                self.top = None;
-            } else if self.shelves.as_ref().is_some_and(|draft| draft.focused) {
-                self.shelves = None;
-            } else {
-                self.tree.select_nothing();
-            }
+            self.tree.select_nothing();
         }
         // Redo first, since Cmd+Z also matches Cmd+Shift+Z.
         for (shortcut, command) in [(REDO, "edit.redo"), (UNDO, "edit.undo")] {
             if self.session.is_enabled(command) && ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
-                self.cabinet_type = None;
-                self.top = None;
-                self.shelves = None;
+                self.drafts.clear_properties();
                 self.run(store, command, Json::Null);
                 return;
             }

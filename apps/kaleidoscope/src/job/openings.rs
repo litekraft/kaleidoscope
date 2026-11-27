@@ -76,7 +76,7 @@ impl OpenJob {
                 });
                 if ui.button(format!("Delete opening {number}")).clicked() {
                     self.run(store, "entity.delete", json!({"id": id}));
-                    self.lengths.remove(&(id, OPENING_HEIGHT));
+                    self.drafts.remove_length((id, OPENING_HEIGHT));
                 }
             });
         }
