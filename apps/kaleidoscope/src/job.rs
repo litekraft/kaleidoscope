@@ -126,29 +126,27 @@ impl OpenJob {
                 });
             let selection = if open { self.tree.selection() } else { None };
             self.finish_departing_drafts(store, selection);
-            let mut frame = Frame::new();
-            if matches!(selection, Some(Node::Cabinet(_))) {
-                frame = frame.fill(inspector::paper(ui));
-            }
-            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-                let mut scroll = ScrollArea::vertical().auto_shrink(false);
-                let selection = self.tree.selection();
-                if matches!(selection, Some(Node::Cabinet(_))) {
-                    scroll = scroll.content_margin(egui::Margin::symmetric(SPACE_1 as i8, 0));
-                }
-                if self.inspector_selection != selection {
-                    scroll = scroll.vertical_scroll_offset(0.0);
-                    self.inspector_selection = selection;
-                }
-                scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
-            });
+            egui::CentralPanel::default()
+                .frame(Frame::new())
+                .show(ui, |ui| {
+                    let mut scroll = ScrollArea::vertical().auto_shrink(false);
+                    let selection = self.tree.selection();
+                    if matches!(selection, Some(Node::Cabinet(_))) {
+                        scroll = scroll.content_margin(egui::Margin::symmetric(SPACE_1 as i8, 0));
+                    }
+                    if self.inspector_selection != selection {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                        self.inspector_selection = selection;
+                    }
+                    scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
+                });
         });
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
         let current_placed = layout(&job.cabinets, &job.openings);
         let work_area = ui.max_rect();
         egui::Panel::bottom("panels_ribbon")
-            .frame(Frame::new())
+            .frame(Frame::new().fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
                 if let Some(cabinet) =
                     self.panels
