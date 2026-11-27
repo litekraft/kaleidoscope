@@ -410,14 +410,12 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
 
     for (label, value) in [
         ("Name", "Base, 1 door"),
-        ("Type", "base"),
         ("Width", "24\""),
         ("Height", "34 1/2\""),
         ("Depth", "24\""),
         ("Toe height", "4\""),
         ("Toe setback", "3\""),
         ("Off floor", "0\""),
-        ("Top", "stretchers"),
         ("Shelves", "1"),
     ] {
         assert!(shows(&app, label), "the cabinet shows {label}");
@@ -429,7 +427,10 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
             "{label} reads {value}"
         );
     }
-    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 10);
+    assert_eq!(app.query_all_by_role(Role::TextInput).count(), 8);
+    assert_eq!(choice_value(&app, "Type"), "base");
+    assert_eq!(choice_value(&app, "Top"), "Stretchers");
+    assert!(!shows(&app, "Choices"));
 }
 
 #[test]
@@ -450,27 +451,18 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
 }
 
 #[test]
-fn a_type_suggestion_replaces_a_pending_draft_in_one_undo_step() {
+fn the_type_dropdown_changes_the_value_and_saves_it() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    type_text_field(&mut app, "Type", "discard this draft");
-    app.run();
-    assert_eq!(text_value(&app, "Type"), "discard this draft");
+    pick_choice(&mut app, "Type", "wall");
+    assert_eq!(choice_value(&app, "Type"), "wall");
 
-    press(&mut app, Modifiers::NONE, Key::Tab);
-    assert!(app.get_by_label("Type suggestions").is_focused());
-    press(&mut app, Modifiers::NONE, Key::Enter);
-    app.get_by_label("wall").click();
-    app.run();
-    assert_eq!(text_value(&app, "Type"), "wall");
-    assert_eq!(panel_count(&app), 9);
-
-    press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Type"), "base");
-    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(text_value(&app, "Type"), "wall");
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Untitled job");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(choice_value(&app, "Type"), "wall");
 }
 
 #[test]
@@ -481,12 +473,18 @@ fn a_custom_cabinet_type_survives_reopening_the_job() {
     press(&mut app, Modifiers::NONE, Key::Enter);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
+    pick_choice(&mut app, "Type", "Custom…");
+    assert!(
+        app.get_by_role_and_label(Role::TextInput, "Type")
+            .is_focused()
+    );
     commit_text_field(&mut app, "Type", "custom");
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Type"), "base");
+    assert_eq!(choice_value(&app, "Type"), "base");
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(text_value(&app, "Type"), "custom");
+    assert_eq!(choice_value(&app, "Type"), "custom");
 
+    pick_choice(&mut app, "Type", "Custom…");
     type_text_field(&mut app, "Type", "sink base");
     app.run();
     select(&mut app, "Kitchen");
@@ -494,7 +492,20 @@ fn a_custom_cabinet_type_survives_reopening_the_job() {
     click(&mut app, "‹ Jobs");
     click(&mut app, "Custom types");
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(text_value(&app, "Type"), "sink base");
+    assert_eq!(choice_value(&app, "Type"), "sink base");
+}
+
+fn choice_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
+    app.get_by_role_and_label(Role::ComboBox, label)
+        .value()
+        .unwrap_or_default()
+}
+
+fn pick_choice(app: &mut Harness<'_, Kaleidoscope>, label: &str, value: &str) {
+    app.get_by_role_and_label(Role::ComboBox, label).click();
+    app.run();
+    app.get_by_label(value).click();
+    app.run();
 }
 
 /// A text field, ready to be typed into: focused, then its text selected.
@@ -533,54 +544,45 @@ fn panel_count(app: &Harness<'_, Kaleidoscope>) -> u32 {
 }
 
 #[test]
-fn top_suggestions_replace_pending_text_and_custom_tops_commit_with_undo() {
+fn the_top_dropdown_supports_keyboard_selection_and_undo() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
+    assert_eq!(choice_value(&app, "Top"), "Stretchers");
     assert_eq!(panel_count(&app), 9);
 
-    type_text_field(&mut app, "Top", "discard this draft");
+    app.get_by_role_and_label(Role::ComboBox, "Top").click();
     app.run();
+    assert!(shows(&app, "Solid"));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, "Solid"));
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+
+    focus_text_field(&mut app, "Off floor");
     press(&mut app, Modifiers::NONE, Key::Tab);
-    assert!(app.get_by_label("Top suggestions").is_focused());
+    assert!(
+        app.get_by_role_and_label(Role::ComboBox, "Top")
+            .is_focused()
+    );
     press(&mut app, Modifiers::NONE, Key::Enter);
-    assert!(shows(&app, "stretchers"));
+    assert!(shows(&app, "Stretchers"));
     press(&mut app, Modifiers::NONE, Key::Tab);
-    assert!(app.get_by_label("stretchers").is_focused());
+    assert!(app.get_by_label("Stretchers").is_focused());
     press(&mut app, Modifiers::NONE, Key::Tab);
-    assert!(app.get_by_label("full top").is_focused());
+    assert!(app.get_by_label("Solid").is_focused());
     press(&mut app, Modifiers::NONE, Key::Enter);
-    assert_eq!(text_value(&app, "Top"), "full top");
+    assert_eq!(choice_value(&app, "Top"), "Solid");
     assert_eq!(panel_count(&app), 8);
 
+    pick_choice(&mut app, "Top", "Solid");
+    assert!(!shows(&app, "Custom…"));
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "stretchers");
+    assert_eq!(choice_value(&app, "Top"), "Stretchers");
     assert_eq!(panel_count(&app), 9);
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "full top");
-
-    type_text_field(&mut app, "Top", "another discarded draft");
-    app.run();
-    app.get_by_label("Top suggestions").click();
-    app.run();
-    app.get_by_label("full top").click();
-    app.run();
-    assert_eq!(text_value(&app, "Top"), "full top");
-    press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "stretchers");
-    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "full top");
-
-    commit_text_field(&mut app, "Top", "custom top");
-    assert_eq!(text_value(&app, "Top"), "custom top");
-    assert_eq!(panel_count(&app), 7);
-    press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "full top");
+    assert_eq!(choice_value(&app, "Top"), "Solid");
     assert_eq!(panel_count(&app), 8);
-    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
-    assert_eq!(text_value(&app, "Top"), "custom top");
-    assert_eq!(panel_count(&app), 7);
 }
 
 #[test]
@@ -618,19 +620,21 @@ fn escape_discards_property_drafts_without_deselecting() {
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    for (label, draft, stored) in [
-        ("Type", "wall", "base"),
-        ("Top", "full top", "stretchers"),
-        ("Shelves", "3", "1"),
-    ] {
-        type_text_field(&mut app, label, draft);
-        app.run();
-        assert_eq!(text_value(&app, label), draft);
-        press(&mut app, Modifiers::NONE, Key::Escape);
-        assert_eq!(selected(&app), ["1 Base, 1 door"]);
-        assert_eq!(text_value(&app, label), stored);
-        assert_eq!(panel_count(&app), 9);
-    }
+    pick_choice(&mut app, "Top", "Custom…");
+    type_text_field(&mut app, "Top", "custom top");
+    app.run();
+    assert_eq!(text_value(&app, "Top"), "custom top");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(choice_value(&app, "Top"), "Stretchers");
+
+    type_text_field(&mut app, "Shelves", "3");
+    app.run();
+    assert_eq!(text_value(&app, "Shelves"), "3");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(text_value(&app, "Shelves"), "1");
+    assert_eq!(panel_count(&app), 9);
 }
 
 #[test]
@@ -641,13 +645,14 @@ fn cabinet_property_drafts_do_not_follow_the_selection() {
     click(&mut app, "Base, 2 doors");
     select(&mut app, "1 Base, 1 door");
     commit_text_field(&mut app, "Shelves", "many");
+    pick_choice(&mut app, "Top", "Custom…");
     type_text_field(&mut app, "Top", "custom top");
     app.run();
     select(&mut app, "2 Base, 2 doors");
-    assert_eq!(text_value(&app, "Top"), "stretchers");
+    assert_eq!(choice_value(&app, "Top"), "Stretchers");
     assert_eq!(text_value(&app, "Shelves"), "1");
     select(&mut app, "⚠ 1 Base, 1 door");
-    assert_eq!(text_value(&app, "Top"), "custom top");
+    assert_eq!(choice_value(&app, "Top"), "custom top");
     assert_eq!(text_value(&app, "Shelves"), "1");
 }
 
