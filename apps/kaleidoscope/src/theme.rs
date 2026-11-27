@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText,
-    Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
+    self, Align, Align2, AtomExt, Button, Color32, ComboBox, CornerRadius, FontData,
+    FontDefinitions, FontFamily, FontId, Label, Response, RichText, Shadow, Stroke, Style,
+    TextEdit, TextStyle, Theme, Ui, vec2,
 };
 
 const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
@@ -75,6 +76,147 @@ const HEADING_SIZE: f32 = 18.0;
 const CONTROL_HEIGHT: f32 = 24.0;
 const STROKE: f32 = 1.0;
 const FOCUS_RING: f32 = 2.0;
+
+pub mod inspector {
+    use super::*;
+
+    struct Sheet {
+        paper: Color32,
+        ink: Color32,
+        muted: Color32,
+        rule: Color32,
+        hover: Color32,
+        focus: Color32,
+    }
+
+    const PAPER: Sheet = Sheet {
+        paper: Color32::from_rgb(247, 245, 239),
+        ink: Color32::from_rgb(40, 41, 35),
+        muted: Color32::from_rgb(93, 92, 83),
+        rule: Color32::from_rgb(214, 210, 199),
+        hover: Color32::from_rgb(237, 235, 228),
+        focus: Color32::from_rgb(40, 92, 77),
+    };
+    const GRAPHITE: Sheet = Sheet {
+        paper: Color32::from_rgb(36, 39, 37),
+        ink: Color32::from_rgb(240, 238, 230),
+        muted: Color32::from_rgb(184, 184, 173),
+        rule: Color32::from_rgb(70, 73, 66),
+        hover: Color32::from_rgb(51, 56, 51),
+        focus: Color32::from_rgb(155, 197, 173),
+    };
+
+    fn sheet(style: &Style) -> &'static Sheet {
+        if style.visuals.dark_mode {
+            &GRAPHITE
+        } else {
+            &PAPER
+        }
+    }
+
+    pub fn paper(ui: &Ui) -> Color32 {
+        sheet(ui.style()).paper
+    }
+
+    pub fn style(ui: &mut Ui) {
+        apply_to(ui.style_mut());
+    }
+
+    fn apply_to(style: &mut Style) {
+        let p = sheet(style);
+        style.spacing.item_spacing = vec2(SPACE_1, 3.0);
+        style.spacing.button_padding = vec2(SPACE_1, 3.0);
+        style.spacing.icon_width = 10.0;
+        style.spacing.icon_spacing = SPACE_1;
+        let v = &mut style.visuals;
+        v.override_text_color = Some(p.ink);
+        v.weak_text_color = Some(p.muted);
+        v.window_fill = p.paper;
+        v.window_stroke = Stroke::new(STROKE, p.rule);
+        v.text_edit_bg_color = Some(Color32::TRANSPARENT);
+        v.selection.stroke = Stroke::new(STROKE, p.focus);
+        v.selection.bg_fill = p.focus.gamma_multiply(0.22);
+        v.text_cursor.stroke.color = p.focus;
+        let w = &mut v.widgets;
+        for (widget, fill, outline) in [
+            (
+                &mut w.noninteractive,
+                Color32::TRANSPARENT,
+                Stroke::new(STROKE, p.rule),
+            ),
+            (&mut w.inactive, Color32::TRANSPARENT, Stroke::NONE),
+            (&mut w.hovered, p.hover, Stroke::new(STROKE, p.rule)),
+            (&mut w.active, p.hover, Stroke::new(STROKE, p.focus)),
+            (&mut w.open, p.hover, Stroke::new(STROKE, p.focus)),
+        ] {
+            widget.weak_bg_fill = fill;
+            widget.bg_fill = fill;
+            widget.bg_stroke = outline;
+            widget.fg_stroke.color = p.ink;
+            widget.corner_radius = CornerRadius::same(2);
+            widget.expansion = 0.0;
+        }
+    }
+
+    pub fn dimension_heading(ui: &mut Ui, title: &str) {
+        ui.horizontal(|ui| {
+            ui.strong(title);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new("in").monospace().weak());
+            });
+        });
+        rule(ui);
+    }
+
+    pub fn rule(ui: &mut Ui) {
+        ui.add(egui::Separator::default().spacing(1.0));
+    }
+
+    pub fn row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui, Response) -> R) -> R {
+        const LABEL_WIDTH: f32 = 77.0;
+        let row = ui.horizontal(|ui| {
+            let label = ui
+                .allocate_ui_with_layout(
+                    vec2(LABEL_WIDTH, CONTROL_HEIGHT),
+                    egui::Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_width(LABEL_WIDTH);
+                        ui.add(Label::new(label).wrap())
+                    },
+                )
+                .inner;
+            value(ui, label)
+        });
+        rule(ui);
+        row.inner
+    }
+
+    pub fn field(text: &mut String) -> TextEdit<'_> {
+        TextEdit::singleline(text)
+            .desired_width(f32::INFINITY)
+            .align(Align2::RIGHT_CENTER)
+    }
+
+    pub fn number(text: &mut String) -> TextEdit<'_> {
+        field(text).font(TextStyle::Monospace)
+    }
+
+    pub fn choice<'a>(ui: &Ui, id: impl egui::AsIdSalt, selected: &'a str) -> ComboBox<'a> {
+        ComboBox::from_id_salt(id)
+            .width(ui.available_width())
+            .selected_text(selected.atom_grow(true).atom_align(Align2::RIGHT_CENTER))
+            .truncate()
+            .popup_style(apply_to.into())
+            .icon(|ui, rect, _, _| {
+                let c = rect.center();
+                let stroke = Stroke::new(1.25, sheet(ui.style()).muted);
+                ui.painter()
+                    .line_segment([c + vec2(-3.0, -1.5), c + vec2(0.0, 1.5)], stroke);
+                ui.painter()
+                    .line_segment([c + vec2(0.0, 1.5), c + vec2(3.0, -1.5)], stroke);
+            })
+    }
+}
 
 pub fn apply(ctx: &egui::Context) {
     ctx.style_mut_of(Theme::Light, |style| apply_to(style, &LIGHT));
