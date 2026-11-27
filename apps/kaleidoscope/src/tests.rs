@@ -139,7 +139,6 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     select(&mut app, "1 Base, 1 door");
-    click(&mut app, "Unfold 1 Base, 1 door");
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
     assert_eq!(
         tree(&app),
@@ -234,6 +233,7 @@ fn the_sidebar_header_offers_a_direct_way_to_add_another_cabinet() {
             "Kitchen",
             "  Base run",
             "    1 Base, 1 door",
+            "      Box",
             "  Wall run",
             "    2 Wall, 2 doors"
         ]
@@ -299,6 +299,7 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
             "Kitchen",
             "  Base run",
             "    ⚠ 1 Base, 1 door",
+            "      Box",
             "  Wall run",
             "    2 Wall, 2 doors"
         ]
@@ -443,9 +444,9 @@ fn editing_a_cabinet_name_saves_and_can_be_undone() {
         .type_text("Sink base");
     app.run();
     press(&mut app, Modifiers::NONE, Key::Enter);
-    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Sink base"]);
+    assert_eq!(selected(&app), ["1 Sink base"]);
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(tree(&app), ["Kitchen", "  Base run", "    1 Base, 1 door"]);
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
 }
 
 #[test]
@@ -696,7 +697,7 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "    1 Base, 1 door",],
+        ["Kitchen", "  Base run", "    1 Base, 1 door", "      Box"],
         "one undo reverts an expression, which was one undo step"
     );
     select(&mut app, "1 Base, 1 door");
@@ -773,6 +774,32 @@ fn esc_puts_the_stored_value_back_without_committing() {
         ["Kitchen"],
         "Esc committed nothing, so undo removes the cabinet"
     );
+}
+
+#[test]
+fn selecting_a_cabinet_opens_it_and_folds_the_previous_cabinet() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 2 doors");
+    let closed = [
+        "Kitchen",
+        "  Base run",
+        "    1 Base, 1 door",
+        "    2 Base, 2 doors",
+    ];
+    assert_eq!(tree(&app), closed);
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(tree(&app)[3], "      Box");
+    select(&mut app, "2 Base, 2 doors");
+    assert_eq!(tree(&app)[..4], closed);
+    assert_eq!(&tree(&app)[4..], ["      Box"]);
+    click(&mut app, "Fold 2 Base, 2 doors");
+    assert_eq!(selected(&app), ["2 Base, 2 doors"]);
+    assert_eq!(tree(&app), closed);
+    click(&mut app, "Unfold 1 Base, 1 door");
+    assert_eq!(selected(&app), ["2 Base, 2 doors"]);
+    assert_eq!(tree(&app)[3], "      Box");
 }
 
 #[test]
