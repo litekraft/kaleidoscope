@@ -51,8 +51,7 @@ fn furnish(
     theme: Theme,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     furnish_at(
-        cabinets,
-        openings,
+        &mut layout(cabinets, openings),
         theme,
         &BTreeMap::new(),
         &BTreeSet::new(),
@@ -82,8 +81,7 @@ fn interpolate_bounds(from: Bounds, to: Bounds, progress: f32) -> Bounds {
 
 #[allow(clippy::indexing_slicing)]
 fn furnish_at(
-    cabinets: &BTreeMap<EntityId, Cabinet>,
-    openings: &BTreeMap<EntityId, Opening>,
+    placed: &mut [Placed<'_>],
     theme: Theme,
     starts: &BTreeMap<EntityId, (Bounds, f32)>,
     selected: &BTreeSet<EntityId>,
@@ -101,10 +99,9 @@ fn furnish_at(
         Theme::Dark => [0.47, 0.48, 0.50, 1.0],
     };
     let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
-    let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
     let mut far = Vec3::ZERO;
-    for cabinet in &mut placed {
+    for cabinet in placed.iter_mut() {
         let target = cabinet.bounds;
         let (from, progress) = starts.get(&cabinet.id).copied().unwrap_or((target, 1.0));
         let old_min = from.min.map(inches);
@@ -175,7 +172,7 @@ fn furnish_at(
         }
         cabinet.bounds = interpolate_bounds(from, target, progress);
     }
-    let shadows = shadows(&placed, theme);
+    let shadows = shadows(placed, theme);
     (room(far, theme), shadows, parts)
 }
 
@@ -435,8 +432,9 @@ impl View3d {
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
             let now = ui.input(|input| input.time);
-            let targets: BTreeMap<_, _> = layout(cabinets, openings)
-                .into_iter()
+            let mut placed = layout(cabinets, openings);
+            let targets: BTreeMap<_, _> = placed
+                .iter()
                 .map(|cabinet| (cabinet.id, cabinet.bounds))
                 .collect();
             let first_frame = !self.initialized;
@@ -491,8 +489,7 @@ impl View3d {
                 ui.ctx().request_repaint();
             }
             let (room, shadows, parts) = furnish_at(
-                cabinets,
-                openings,
+                &mut placed,
                 ui.ctx().theme(),
                 &starts,
                 selected,
@@ -934,17 +931,16 @@ mod tests {
         let id = *cabinets.keys().next().unwrap();
         let accent = Color32::from_rgb(0, 128, 255);
         let (room, shadows, plain) = furnish(&cabinets, &openings, Theme::Light);
+        let mut placed = layout(&cabinets, &openings);
         let (tinted_room, tinted_shadows, tinted) = furnish_at(
-            &cabinets,
-            &openings,
+            &mut placed,
             Theme::Light,
             &BTreeMap::new(),
             &BTreeSet::from([id]),
             accent,
         );
-        let selected = layout(&cabinets, &openings);
-        let n = selected[0].part_boxes.len() + selected[0].front_boxes.len();
-        assert_eq!(selected[0].front_boxes.len(), 1);
+        let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
+        assert_eq!(placed[0].front_boxes.len(), 1);
         assert_eq!(tinted_room, room);
         assert_eq!(tinted_shadows, shadows);
         assert_eq!(tinted[n..], plain[n..]);
