@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::panel_lines;
+use kaleidoscope_report::{panel_lines, shelf_pin_line};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -12,25 +12,56 @@ use crate::cabinet::{cabinet_entity, read_cabinets};
 use crate::registry::{CommandSpec, always, params};
 use crate::{CommandError, Session};
 
-pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
-    id: "report.panels",
-    label: "Panels List",
-    menu: &[],
-    shortcut: None,
-    params: r#"{"ids": [uuid]} (the cabinets to list)"#,
-    enabled: always,
-    run: panels,
-    journal: false,
-}];
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        id: "report.panels",
+        label: "Panels List",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"ids": [uuid]} (the cabinets to list)"#,
+        enabled: always,
+        run: panels,
+        journal: false,
+    },
+    CommandSpec {
+        id: "report.hardware",
+        label: "Hardware List",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"ids": [uuid]}"#,
+        enabled: always,
+        run: hardware,
+        journal: false,
+    },
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PanelsParams {
+struct ReportParams {
     ids: BTreeSet<EntityId>,
 }
 
+fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let p: ReportParams = params("report.hardware", p)?;
+    for &id in &p.ids {
+        cabinet_entity(s, "report.hardware", id)?;
+    }
+    let cabinets = read_cabinets(s, "report.hardware")?;
+    let shelves = p
+        .ids
+        .iter()
+        .filter_map(|id| cabinets.get(id))
+        .map(|c| c.spec.shelves);
+    let lines: Vec<_> = kaleidoscope_library::shelf_pins()?
+        .first()
+        .and_then(|pin| shelf_pin_line(shelves, pin))
+        .into_iter()
+        .collect();
+    Ok(json!({"lines": lines}))
+}
+
 fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
-    let p: PanelsParams = params("report.panels", p)?;
+    let p: ReportParams = params("report.panels", p)?;
     for &id in &p.ids {
         cabinet_entity(s, "report.panels", id)?;
     }

@@ -144,7 +144,9 @@ mod tests {
     const V7: &str = "01a14f98-58bf-75ce-a7b2-000000000001";
 
     fn shelf_pin(id: &str) -> String {
-        format!("id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\n[fit]\npins_per_shelf = 4\n")
+        format!(
+            "id = \"{id}\"\nname = \"Test\"\nsource = \"test\"\ndiameter = 5000000\n[fit]\npins_per_shelf = 4\n"
+        )
     }
 
     fn pull(id: &str) -> String {

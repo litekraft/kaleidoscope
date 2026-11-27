@@ -84,6 +84,7 @@ pub struct ShelfPin {
     pub id: Uuid,
     pub name: String,
     pub source: String,
+    pub diameter: Length,
     pub fit: ShelfPinFit,
 }
 
