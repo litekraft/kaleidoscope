@@ -14,7 +14,8 @@ use eframe::egui_wgpu::RenderState;
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Bounds, Cabinet, Opening, Placed, Run, layout};
+use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, Placed, Run, layout};
+use kaleidoscope_report::pull_spacing;
 
 use self::render::Outline;
 use crate::theme::SPACE_4;
@@ -91,6 +92,13 @@ fn furnish_at(
         Theme::Light => FRONT_LIGHT,
         Theme::Dark => FRONT_DARK,
     };
+    let pull = kaleidoscope_library::pulls()
+        .ok()
+        .and_then(|pulls| pulls.first());
+    let pull_face = match theme {
+        Theme::Light => [0.57, 0.58, 0.60, 1.0],
+        Theme::Dark => [0.47, 0.48, 0.50, 1.0],
+    };
     let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
     let mut placed = layout(cabinets, openings);
     let mut parts = Vec::new();
@@ -144,7 +152,16 @@ fn furnish_at(
             .front_boxes
             .iter()
             .map(|b| (b.min, b.size, front_face));
-        for (min, size, (face, edge)) in carcass.chain(fronts) {
+        let pulls = cabinet
+            .front_boxes
+            .iter()
+            .filter_map(|front| {
+                let spacing = pull_spacing(front, pull?)?;
+                Some(pull_boxes(front, spacing, cabinet.run, target.size[1]))
+            })
+            .flatten()
+            .map(|(min, size)| (min, size, (pull_face, shade(pull_face))));
+        for (min, size, (face, edge)) in carcass.chain(fronts).chain(pulls) {
             let part = Instance {
                 face,
                 edge,
@@ -159,6 +176,73 @@ fn furnish_at(
     }
     let shadows = shadows(&placed, theme);
     (room(far, theme), shadows, parts)
+}
+
+/// The two posts and bar of a decorative pull, in job coordinates.
+fn pull_boxes(
+    front: &FrontBox,
+    spacing: Length,
+    run: Run,
+    height: Length,
+) -> [([Length; 3], [Length; 3]); 3] {
+    const INCH: i64 = 25_400_000;
+    let inset = Length::from_nm(3 * INCH / 2);
+    let offset = Length::from_nm(6 * INCH);
+    let overhang = Length::from_nm(3 * INCH / 4);
+    let depth = Length::from_nm(5 * INCH / 4);
+    let thickness = Length::from_nm(3 * INCH / 8);
+    let half = |length: Length| Length::from_nm(length.nm() / 2);
+    let [x, y, z] = front.min;
+    let [w, h, t] = front.size;
+    let surface = z + t;
+    let (cx, cy) = if front.drawer {
+        (x + half(w), y + half(h))
+    } else {
+        let edge = if front.right_leaf {
+            x + inset
+        } else {
+            x + w - inset
+        };
+        let vertical = if height > Length::from_nm(60 * INCH) {
+            Length::from_nm(36 * INCH)
+        } else if run == Run::Wall {
+            y + offset
+        } else {
+            y + h - offset
+        };
+        (edge, vertical)
+    };
+    let post = |center_x, center_y| {
+        (
+            [
+                center_x - half(thickness),
+                center_y - half(thickness),
+                surface,
+            ],
+            [thickness, thickness, depth - thickness],
+        )
+    };
+    let span = spacing + overhang + overhang;
+    let bar_z = surface + depth - thickness;
+    if front.drawer {
+        [
+            post(cx - half(spacing), cy),
+            post(cx + half(spacing), cy),
+            (
+                [cx - half(span), cy - half(thickness), bar_z],
+                [span, thickness, thickness],
+            ),
+        ]
+    } else {
+        [
+            post(cx, cy - half(spacing)),
+            post(cx, cy + half(spacing)),
+            (
+                [cx - half(thickness), cy - half(span), bar_z],
+                [thickness, span, thickness],
+            ),
+        ]
+    }
 }
 
 /// One feathered patch beneath each contiguous, level run of cabinets.
@@ -1159,8 +1243,74 @@ mod tests {
             Theme::Light,
             &Camera::default(),
         );
-        assert_eq!(fronted.parts.len(), bare.parts.len() + 1);
+        assert_eq!(fronted.parts.len(), bare.parts.len() + 4);
         assert_eq!(scene(&cabinets).parts, bare.parts);
+    }
+
+    #[test]
+    fn pulls_follow_fronts_and_use_the_reported_hole_spacing() {
+        for (cabinet, kind, doors) in [
+            (base(), "drawer", 1),
+            (base(), "doors", 2),
+            (wall(), "doors", 2),
+            (tall(), "doors", 1),
+        ] {
+            let cabinets = kitchen([cabinet]);
+            let openings = openings([opening(kind, doors)]);
+            let placed = layout(&cabinets, &openings);
+            let cab = &placed[0];
+            let light = framed(&cabinets, &openings, 1.6, Theme::Light, &Camera::default());
+            let dark = framed(&cabinets, &openings, 1.6, Theme::Dark, &Camera::default());
+            let first = cab.part_boxes.len() + cab.front_boxes.len();
+            let pulls = &light.parts[first..];
+            assert_eq!(pulls.len(), 3 * cab.front_boxes.len());
+            for ((boxes, dark_boxes), front) in pulls
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(dark.parts[first..].as_chunks::<3>().0)
+                .zip(&cab.front_boxes)
+            {
+                let [x, y, z] = front.min.map(inches);
+                let [w, h, t] = front.size.map(inches);
+                let [a, b, bar] = boxes;
+                let [axis, other] = if front.drawer { [0, 1] } else { [1, 0] };
+                let center = |part: &Instance, i| part.min[i] + part.size[i] / 2.0;
+                let close = |actual: f32, expected: f32| {
+                    assert!(
+                        (actual - expected).abs() < 0.00002,
+                        "{actual} != {expected}"
+                    )
+                };
+                let expected_spacing = if front.drawer { 192.0 } else { 128.0 } / 25.4;
+                close(center(b, axis) - center(a, axis), expected_spacing);
+                close(bar.size[axis], expected_spacing + 1.5);
+                close(a.min[2], z + t);
+                close(bar.min[2] + bar.size[2], z + t + 1.25);
+                if front.drawer {
+                    close(center(bar, axis), x + w / 2.0);
+                    close(center(bar, other), y + h / 2.0);
+                } else {
+                    close(
+                        center(bar, other),
+                        if front.right_leaf {
+                            x + 1.5
+                        } else {
+                            x + w - 1.5
+                        },
+                    );
+                    let height = if inches(cab.bounds.size[1]) > 60.0 {
+                        36.0
+                    } else if cab.run == Run::Wall {
+                        y + 6.0
+                    } else {
+                        y + h - 6.0
+                    };
+                    close(center(bar, axis), height);
+                }
+                assert!(bar.face[0] > dark_boxes[2].face[0]);
+            }
+        }
     }
 
     #[test]

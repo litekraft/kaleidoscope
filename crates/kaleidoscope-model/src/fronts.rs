@@ -19,6 +19,8 @@ pub struct FrontBox {
     pub min: [Length; 3],
     pub size: [Length; 3],
     pub drawer: bool,
+    /// This is the right leaf of a door pair, so its meeting edge is on the left.
+    pub right_leaf: bool,
 }
 
 impl Spec {
@@ -60,12 +62,13 @@ impl Spec {
                 }
             };
             let mut left = REVEAL;
-            for width in widths {
+            for (index, width) in widths.into_iter().enumerate() {
                 if width > zero && height > zero && bottom >= self.toe.height + REVEAL {
                     fronts.push(FrontBox {
                         min: [at[0] + left, at[1] + bottom, at[2] + d],
                         size: [width, height, T],
                         drawer: opening.spec.kind == DRAWER,
+                        right_leaf: index == 1,
                     });
                 } else {
                     skipped = true;
@@ -135,6 +138,7 @@ mod tests {
             min: min.map(inches),
             size: std::array::from_fn(|i| inches(max[i] - min[i])),
             drawer,
+            right_leaf: false,
         }
     }
 
@@ -162,11 +166,14 @@ mod tests {
                     [1.0 / 16.0 + 11.875, 34.5 - 1.0 / 16.0, 24.75],
                     false
                 ),
-                front(
-                    [12.0625, 4.0 + 1.0 / 16.0, 24.0],
-                    [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75],
-                    false
-                ),
+                FrontBox {
+                    right_leaf: true,
+                    ..front(
+                        [12.0625, 4.0 + 1.0 / 16.0, 24.0],
+                        [24.0 - 1.0 / 16.0, 34.5 - 1.0 / 16.0, 24.75],
+                        false
+                    )
+                },
             ]
         );
     }
