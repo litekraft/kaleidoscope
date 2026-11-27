@@ -1,6 +1,7 @@
 //! One open job, edited through its session's commands and saved after every change.
 
 mod openings;
+mod panels;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -8,9 +9,9 @@ use std::collections::BTreeMap;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    self, Align, Area, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers,
-    Order, Popup, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
-    TextStyle, Ui, Vec2, pos2, vec2,
+    self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
+    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
+    vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
@@ -18,7 +19,6 @@ use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
 use kaleidoscope_model::{Band, Job, Placed, PropertyKind, Status, layout, property};
-use kaleidoscope_report::panel_lines;
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -28,7 +28,10 @@ use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
 use crate::view3d::View3d;
 
-use self::tree::{Node, Tree};
+use self::{
+    panels::Panels,
+    tree::{Node, Tree},
+};
 
 const OPENING_HEIGHT: &str = "opening.height";
 const NEW_NAME: &str = "Untitled job";
@@ -64,7 +67,7 @@ pub struct OpenJob {
     tree: Tree,
     inspector_selection: Option<Node>,
     view: View3d,
-    panels_open: bool,
+    panels: Panels,
 }
 
 /// One length field's text: what was typed, and why it did not commit while it was invalid.
@@ -162,7 +165,7 @@ impl OpenJob {
             tree: Tree::default(),
             inspector_selection: None,
             view: View3d::default(),
-            panels_open: false,
+            panels: Panels::default(),
         })
     }
 
@@ -232,7 +235,15 @@ impl OpenJob {
         let work_area = ui.max_rect();
         egui::Panel::bottom("panels_ribbon")
             .frame(Frame::new())
-            .show(ui, |ui| self.panels(ui, &current_placed, work_area));
+            .show(ui, |ui| {
+                if let Some(cabinet) =
+                    self.panels
+                        .ui(ui, &current_placed, self.tree.selection(), work_area)
+                {
+                    self.tree.reveal_cabinet(cabinet);
+                    ui.ctx().request_repaint();
+                }
+            });
         let selection = self.tree.selection();
         let tinted = current_placed
             .iter()
@@ -255,140 +266,6 @@ impl OpenJob {
             }
         });
         open
-    }
-
-    fn panels(&mut self, ui: &mut Ui, placed: &[Placed<'_>], mut work_area: Rect) {
-        let selection = self.tree.selection();
-        let selected: Vec<_> = placed
-            .iter()
-            .filter(|cabinet| selection.is_none_or(|node| node.includes_cabinet(cabinet)))
-            .collect();
-        let parts: Vec<_> = selected
-            .iter()
-            .map(|cabinet| (cabinet.number, cabinet.parts()))
-            .collect();
-        let lines = panel_lines(
-            parts
-                .iter()
-                .map(|(number, parts)| (*number, parts.parts.as_slice())),
-        );
-        let total: u32 = lines.iter().map(|line| line.qty).sum();
-        let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
-        let index = match selection {
-            Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
-                placed.iter().position(|c| c.id == id)
-            }
-            _ => None,
-        };
-        let caption = match (index, selected.as_slice()) {
-            (Some(_), [cabinet]) => format!("{} {}", cabinet.number, cabinet.cabinet.spec.name),
-            (_, [_]) => "1 cabinet".to_owned(),
-            _ => format!("{} cabinets", selected.len()),
-        };
-        let label = match warnings {
-            0 => format!("Panels · {total} · {caption}"),
-            1 => format!("Panels · {total} · 1 warning · {caption}"),
-            _ => format!("Panels · {total} · {warnings} warnings · {caption}"),
-        };
-        let previous = index
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| placed.get(i));
-        let next = match index {
-            Some(i) => placed.get(i + 1),
-            None => selected.first().copied(),
-        };
-        ui.horizontal(|ui| {
-            for (label, cabinet) in [("‹ Previous cabinet", previous), ("Next cabinet ›", next)]
-            {
-                if ui
-                    .add_enabled(cabinet.is_some(), Button::new(label))
-                    .clicked()
-                    && let Some(cabinet) = cabinet
-                {
-                    self.tree.reveal_cabinet(cabinet);
-                    ui.ctx().request_repaint();
-                }
-            }
-            let verb = if self.panels_open { "Close" } else { "Open" };
-            let toggle = ui
-                .add(Button::new(&label).truncate())
-                .on_hover_text(format!("{label}\n{verb} panels table"));
-            if toggle.clicked() {
-                self.panels_open = !self.panels_open;
-            }
-            ui.ctx().accesskit_node_builder(toggle.id, |node| {
-                node.set_expanded(self.panels_open);
-            });
-        });
-        if self.panels_open {
-            work_area.max.y -= ui.min_rect().height();
-            let frame = Frame::popup(ui.style());
-            let margin = frame.total_margin().sum();
-            let width = 720.0_f32.min(work_area.width()) - margin.x;
-            let height = 400.0_f32.min(work_area.height()) - margin.y;
-            if width <= 0.0 || height <= 0.0 {
-                return;
-            }
-            Area::new(egui::Id::NULL.with("panels_overlay"))
-                .order(Order::Foreground)
-                .constrain_to(work_area)
-                .pivot(egui::Align2::RIGHT_BOTTOM)
-                .fixed_pos(work_area.right_bottom())
-                .show(ui.ctx(), |ui| {
-                    frame.show(ui, |ui| {
-                        ScrollArea::both()
-                            .auto_shrink([false, false])
-                            .max_width(width)
-                            .max_height(height)
-                            .show(ui, |ui| {
-                                ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
-                                for (number, parts) in &parts {
-                                    for warning in &parts.warnings {
-                                        ui.colored_label(
-                                            ui.visuals().warn_fg_color,
-                                            format!("Cabinet {number}: {warning}"),
-                                        );
-                                    }
-                                }
-                                egui::Grid::new("panels_table")
-                                    .striped(true)
-                                    .show(ui, |ui| {
-                                        let has_cabinets = selected.len() > 1;
-                                        for heading in ["Part", "Qty", "Length", "Width", "Band"] {
-                                            ui.strong(heading);
-                                        }
-                                        if has_cabinets {
-                                            ui.strong("Cabinets");
-                                        }
-                                        ui.end_row();
-                                        for line in &lines {
-                                            ui.label(&line.part);
-                                            ui.label(line.qty.to_string());
-                                            ui.label(
-                                                RichText::new(line.length.to_string()).monospace(),
-                                            )
-                                            .on_hover_text(line.length.to_exact_string());
-                                            ui.label(
-                                                RichText::new(line.width.to_string()).monospace(),
-                                            )
-                                            .on_hover_text(line.width.to_exact_string());
-                                            ui.label(line.band);
-                                            if has_cabinets {
-                                                ui.label(
-                                                    line.cabinets
-                                                        .iter()
-                                                        .map(u32::to_string)
-                                                        .collect::<Vec<_>>()
-                                                        .join(", "),
-                                                );
-                                            }
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
-                    });
-                });
-        }
     }
 
     /// The inspector under the tree, showing whatever its one selected node holds.
