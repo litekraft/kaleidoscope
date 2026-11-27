@@ -1562,6 +1562,12 @@ fn report_hardware_merges_selected_shelf_pins_without_journalling() {
         json!({"id": empty, "key": "shelves", "value": {"int": 0}}),
     )
     .unwrap();
+    for cabinet in [first, second, empty] {
+        let openings = Opening::stack(s.document(), cabinet).unwrap();
+        for (id, _) in openings {
+            s.execute("entity.delete", json!({"id": id})).unwrap();
+        }
+    }
     let before = (s.document().clone(), s.revision(), s.journal.clone());
     let query = |s: &mut Session, ids: &[EntityId]| {
         s.execute("report.hardware", json!({"ids": ids})).unwrap()
@@ -1578,6 +1584,45 @@ fn report_hardware_merges_selected_shelf_pins_without_journalling() {
     assert_eq!(s.document(), &before.0);
     assert_eq!(s.revision(), before.1);
     assert_eq!(s.journal, before.2);
+}
+
+#[test]
+fn report_hardware_merges_pulls_by_spacing_on_generated_fronts() {
+    let mut s = job_session();
+    let door = base_cabinet(&mut s);
+    let drawers = id_of(
+        &s.execute(
+            "cabinet.create",
+            json!({"template": "01a14f98-58bf-75ce-a7b2-9ea3f4a14606"}),
+        )
+        .unwrap(),
+    );
+    let query = |s: &mut Session, ids: &[EntityId]| {
+        let result = s.execute("report.hardware", json!({"ids": ids})).unwrap();
+        result["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|line| line["item"] == "Hickory Hardware Bar Pulls")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let pull = |qty, spec| json!({"item": "Hickory Hardware Bar Pulls", "qty": qty, "spec": spec});
+    assert_eq!(query(&mut s, &[door]), [pull(1, "128 mm")]);
+    assert_eq!(query(&mut s, &[drawers]), [pull(3, "128 mm")]);
+    assert_eq!(query(&mut s, &[door, drawers]), [pull(4, "128 mm")]);
+    for (width, expected) in [
+        (483_174_999, "128 mm"),
+        (483_175_000, "160 mm"),
+        (200_000_000, "96 mm"),
+    ] {
+        s.execute(
+            "cabinet.set",
+            json!({"id": drawers, "key": "size.width", "value": {"length": width}}),
+        )
+        .unwrap();
+        assert_eq!(query(&mut s, &[drawers]), [pull(3, expected)]);
+    }
 }
 
 fn report_panels(s: &mut Session, ids: &[EntityId]) -> Json {
