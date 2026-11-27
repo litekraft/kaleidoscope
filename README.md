@@ -4,9 +4,11 @@
 
 Kaleidoscope is a native Rust app for cabinet and furniture makers, free to use, study and improve. The goal is to take a job from cabinet layout through cut lists, sheet nesting and CNC toolpaths.
 
-> **Status: pre-alpha.** Start a job, add cabinets from nine Library templates, edit their names and dimensions, and see the layout and default door and drawer fronts in 3D. The bottom ribbon opens a job-wide panel list. Fronts are visible in 3D but aren’t counted in the panel list yet. See the [road to the MVP](https://github.com/litekraft/kaleidoscope/issues/16) for what’s next. Nesting, machine output and G-code aren’t available yet.
+> **Status: pre-alpha.** Start a job, add cabinets from nine Library templates, edit their names and dimensions, and see the layout, door and drawer fronts, and decorative pulls in 3D. The bottom ribbon opens the panel list for the selection or the whole job. See the [road to the MVP](https://github.com/litekraft/kaleidoscope/issues/16) for what’s next. Nesting, machine output and G-code aren’t available yet.
 
-![Kaleidoscope in light mode showing a one-wall kitchen: a tall pantry on the left beside a drawer base, a drawer-and-door base, and a sink base, with three wall cabinets above](docs/images/kitchen.webp)
+![Kaleidoscope in light mode showing a one-wall cabinet layout with 3D door and drawer pulls. The sink base is selected in lavender, with its dimensions shown in the inspector.](docs/images/kitchen.webp)
+
+*Cabinetry-only study inspired by [IKEA KNOXHULT](https://www.ikea.com/us/en/p/knoxhult-kitchen-white-s39581917/): a tall pantry, three bases, and three wall cabinets adapted to one continuous run. Not a complete kitchen or an installation plan.*
 
 ## What we are building
 

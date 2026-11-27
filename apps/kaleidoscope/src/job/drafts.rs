@@ -92,7 +92,10 @@ pub(super) struct LengthField {
 impl LengthField {
     fn new(stored: Option<Length>) -> Self {
         LengthField {
-            text: stored.map_or_else(String::new, |length| length.to_string()),
+            // The group heading carries the unit; bare numbers already parse as inches.
+            text: stored.map_or_else(String::new, |length| {
+                length.to_string().trim_end_matches('"').to_owned()
+            }),
             error: None,
             stored,
         }

@@ -133,18 +133,22 @@ fn furnish_at(
             }
         };
         let tinted = selected.contains(&cabinet.id);
-        let tint = |face: [f32; 4], amount: f32| {
-            if tinted {
-                (
-                    std::array::from_fn(|i| face[i] + (accent[i] - face[i]) * amount),
-                    accent,
-                )
-            } else {
-                (face, shade(face))
+        let tint = |face: [f32; 4], light_amount, dark_amount| {
+            if !tinted {
+                return (face, shade(face));
             }
+            // The dark theme's bright UI accent loses edge contrast against lit faces.
+            let (edge, amount) = match theme {
+                Theme::Light => (accent, light_amount),
+                Theme::Dark => (shade(accent), dark_amount),
+            };
+            (
+                std::array::from_fn(|i| face[i] + (edge[i] - face[i]) * amount),
+                edge,
+            )
         };
-        let carcass = tint(BIRCH, 0.10);
-        let front_face = tint(front, 0.36);
+        let carcass = tint(BIRCH, 0.10, 0.0);
+        let front_face = tint(front, 0.36, 0.15);
         let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, carcass));
         let fronts = cabinet
             .front_boxes
@@ -955,6 +959,39 @@ mod tests {
                 0.25..0.45
             };
             assert!(range.contains(&tint), "unexpected tint: {tint}");
+        }
+    }
+
+    #[test]
+    fn dark_selection_keeps_birch_and_gently_darkens_fronts() {
+        let cabinets = kitchen([base(), base()]);
+        let openings = openings([opening("doors", 2)]);
+        let id = *cabinets.keys().next().unwrap();
+        let (_, _, plain) = furnish(&cabinets, &openings, Theme::Dark);
+        let mut placed = layout(&cabinets, &openings);
+        let (_, _, selected) = furnish_at(
+            &mut placed,
+            Theme::Dark,
+            &BTreeMap::new(),
+            &BTreeSet::from([id]),
+            Color32::from_rgb(190, 183, 226),
+        );
+        let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
+        assert_eq!(placed[0].front_boxes.len(), 2);
+        assert_eq!(selected[n..], plain[n..]);
+        for (before, after) in plain[..n].iter().zip(&selected[..n]) {
+            if before.face == BIRCH {
+                assert_eq!(after.face, before.face);
+            } else {
+                for (plain, selected) in before.face[..3].iter().zip(&after.face[..3]) {
+                    assert!((0.025..0.06).contains(&(plain - selected)));
+                }
+            }
+            assert_eq!(
+                after.edge,
+                shade([190.0 / 255.0, 183.0 / 255.0, 226.0 / 255.0, 1.0])
+            );
+            assert_ne!(after.edge, before.edge);
         }
     }
 

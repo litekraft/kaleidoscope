@@ -410,12 +410,12 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
 
     for (label, value) in [
         ("Name", "Base, 1 door"),
-        ("Width", "24\""),
-        ("Height", "34 1/2\""),
-        ("Depth", "24\""),
-        ("Toe height", "4\""),
-        ("Toe setback", "3\""),
-        ("Off floor", "0\""),
+        ("Width", "24"),
+        ("Height", "34 1/2"),
+        ("Depth", "24"),
+        ("Toe height", "4"),
+        ("Toe setback", "3"),
+        ("Off floor", "0"),
         ("Shelves", "1"),
     ] {
         assert!(shows(&app, label), "the cabinet shows {label}");
@@ -429,6 +429,8 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
     }
     assert_eq!(choice_value(&app, "Type"), "base");
     assert_eq!(choice_value(&app, "Top"), "Stretchers");
+    assert!(shows(&app, "Dimensions"));
+    assert!(shows(&app, "in"));
     assert!(!shows(&app, "Choices"));
 }
 
@@ -546,29 +548,29 @@ fn cabinet_opening_edits_keep_their_order_and_are_undoable() {
         app.get_by_label(item).click();
         app.run();
     };
-    choose(&mut app, "Opening 1 kind", "Drawer");
-    assert!(!shows(&app, "Opening 1 door count"));
-    commit_text_field(&mut app, "Opening 1 height", "6\"");
+    choose(&mut app, "Opening 1 Kind", "Drawer");
+    assert!(!shows(&app, "Opening 1 Door count"));
+    commit_text_field(&mut app, "Opening 1 Height", "6\"");
     click(&mut app, "Add opening");
-    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
-    assert_eq!(text_value(&app, "Opening 2 height"), "");
-    choose(&mut app, "Opening 2 door count", "2 doors");
+    assert_eq!(text_value(&app, "Opening 1 Height"), "6");
+    assert_eq!(text_value(&app, "Opening 2 Height"), "");
+    choose(&mut app, "Opening 2 Door count", "2 doors");
     assert_eq!(panel_count(&app), 11);
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(panel_count(&app), 10);
 
-    focus_text_field(&mut app, "Opening 1 height");
+    focus_text_field(&mut app, "Opening 1 Height");
     press(&mut app, Modifiers::NONE, Key::Backspace);
     press(&mut app, Modifiers::NONE, Key::Enter);
-    assert_eq!(text_value(&app, "Opening 1 height"), "");
+    assert_eq!(text_value(&app, "Opening 1 Height"), "");
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
+    assert_eq!(text_value(&app, "Opening 1 Height"), "6");
     click(&mut app, "Delete opening 1");
-    assert_eq!(text_value(&app, "Opening 1 height"), "");
+    assert_eq!(text_value(&app, "Opening 1 Height"), "");
     assert!(!shows(&app, "Delete opening 2"));
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    assert_eq!(text_value(&app, "Opening 1 height"), "6\"");
-    assert_eq!(text_value(&app, "Opening 2 height"), "");
+    assert_eq!(text_value(&app, "Opening 1 Height"), "6");
+    assert_eq!(text_value(&app, "Opening 2 Height"), "");
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
 }
 
@@ -731,7 +733,7 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     select(&mut app, "1 Base, 1 door");
 
     commit_text_field(&mut app, "Width", "36\"/2");
-    assert_eq!(text_value(&app, "Width"), "18\"");
+    assert_eq!(text_value(&app, "Width"), "18");
 
     // The cabinet list reads the same size, so the 3D view and the panels list, which are built from it, follow the edit.
     select(&mut app, "Kitchen");
@@ -744,11 +746,26 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
         "one undo reverts an expression, which was one undo step"
     );
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(text_value(&app, "Width"), "24\"");
+    assert_eq!(text_value(&app, "Width"), "24");
 
     press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
-    assert_eq!(text_value(&app, "Width"), "18\"");
+    assert_eq!(text_value(&app, "Width"), "18");
+}
+
+#[test]
+fn the_dimension_group_displays_inches_but_still_accepts_explicit_metric_input() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+
+    commit_text_field(&mut app, "Width", "457.2 mm");
+    assert_eq!(text_value(&app, "Width"), "18");
+    commit_text_field(&mut app, "Width", "20");
+    assert_eq!(text_value(&app, "Width"), "20");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Width"), "18");
 }
 
 #[test]
@@ -759,7 +776,7 @@ fn a_leading_operator_adds_to_the_stored_value() {
     select(&mut app, "1 Base, 1 door");
 
     commit_text_field(&mut app, "Width", "+1/16\"");
-    assert_eq!(text_value(&app, "Width"), "24 1/16\"");
+    assert_eq!(text_value(&app, "Width"), "24 1/16");
 }
 
 #[test]
@@ -809,7 +826,7 @@ fn esc_puts_the_stored_value_back_without_committing() {
 
     type_text_field(&mut app, "Width", "30\"");
     press(&mut app, Modifiers::NONE, Key::Escape);
-    assert_eq!(text_value(&app, "Width"), "24\"");
+    assert_eq!(text_value(&app, "Width"), "24");
 
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(

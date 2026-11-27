@@ -8,9 +8,8 @@ mod tree;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
-    self, Align, Button, ComboBox, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup,
-    Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2,
-    vec2,
+    self, Align, Button, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup, Rect,
+    Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::Session;
@@ -24,7 +23,7 @@ use uuid::Uuid;
 use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
-use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3};
+use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3, inspector};
 use crate::view3d::View3d;
 
 use self::{
@@ -132,6 +131,9 @@ impl OpenJob {
                 .show(ui, |ui| {
                     let mut scroll = ScrollArea::vertical().auto_shrink(false);
                     let selection = self.tree.selection();
+                    if matches!(selection, Some(Node::Cabinet(_))) {
+                        scroll = scroll.content_margin(egui::Margin::symmetric(SPACE_1 as i8, 0));
+                    }
                     if self.inspector_selection != selection {
                         scroll = scroll.vertical_scroll_offset(0.0);
                         self.inspector_selection = selection;
@@ -144,7 +146,7 @@ impl OpenJob {
         let current_placed = layout(&job.cabinets, &job.openings);
         let work_area = ui.max_rect();
         egui::Panel::bottom("panels_ribbon")
-            .frame(Frame::new())
+            .frame(Frame::new().fill(ui.visuals().panel_fill))
             .show(ui, |ui| {
                 if let Some(cabinet) =
                     self.panels
@@ -193,6 +195,7 @@ impl OpenJob {
             ),
             Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
                 Some(cabinet) => {
+                    inspector::style(ui);
                     self.cabinet_values(ui, store, cabinet);
                     self.openings(ui, store, id);
                 }
@@ -264,23 +267,19 @@ impl OpenJob {
         store: &mut Store,
         id: EntityId,
         key: &'static str,
-        label: &str,
         stored: Option<Length>,
-    ) {
+    ) -> Response {
         let is_opening = key == OPENING_HEIGHT;
-        let label_response = ui.weak(label);
         let mut field = self.drafts.length((id, key), stored);
-        ui.vertical(|ui| {
-            let mut edit = TextEdit::singleline(&mut field.text)
-                .id(ui.make_persistent_id((id, key)))
-                .desired_width(f32::INFINITY);
+        let response = ui.vertical(|ui| {
+            let mut edit = inspector::number(&mut field.text).id(ui.make_persistent_id((id, key)));
             if field.error.is_some() {
                 edit = edit.text_color(ui.visuals().error_fg_color);
             }
             if is_opening {
                 edit = edit.hint_text("Equal share");
             }
-            let response = ui.add(edit).labelled_by(label_response.id);
+            let response = ui.add(edit);
             let response = if let Some(length) = stored {
                 response.on_hover_text(length.to_exact_string())
             } else {
@@ -329,24 +328,28 @@ impl OpenJob {
                     StrokeKind::Inside,
                 );
             }
-        });
+            response
+        }).inner;
         self.drafts.keep_length((id, key), field);
+        response
     }
 
     fn status(&mut self, ui: &mut Ui, store: &mut Store) {
         let current = self.job().fields.status;
         let mut picked = current;
-        let label = ui.weak("Status");
-        ComboBox::from_id_salt("job_status")
-            .width(ui.available_width())
-            .selected_text(current.label())
-            .show_ui(ui, |ui| {
-                for status in Status::ALL {
-                    ui.selectable_value(&mut picked, status, status.label());
-                }
-            })
-            .response
-            .labelled_by(label.id);
+        ui.scope(|ui| {
+            inspector::style(ui);
+            inspector::row(ui, "Status", |ui, label| {
+                inspector::choice(ui, "job_status", current.label())
+                    .show_ui(ui, |ui| {
+                        for status in Status::ALL {
+                            ui.selectable_value(&mut picked, status, status.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+        });
         if picked != current {
             self.run(store, "job.set", json!({ "status": picked.key() }));
         }
@@ -365,9 +368,9 @@ impl OpenJob {
             self.drafts.cabinet_name = name.to_owned();
         }
         let label = ui.weak("Name");
-        let mut field = TextEdit::singleline(&mut self.drafts.cabinet_name)
+        let mut field = inspector::field(&mut self.drafts.cabinet_name)
+            .align(egui::Align2::LEFT_CENTER)
             .id(field_id)
-            .desired_width(f32::INFINITY)
             .show(ui);
         if std::mem::take(&mut self.drafts.cabinet_name_rename) {
             field.response.request_focus();
@@ -423,7 +426,7 @@ impl OpenJob {
         store: &mut Store,
         id: EntityId,
         key: &'static str,
-        label: &str,
+        label: Response,
         stored: &str,
     ) {
         let slot = match key {
@@ -431,17 +434,13 @@ impl OpenJob {
             "top" => &mut self.drafts.top,
             _ => return,
         };
-        let label = ui.weak(label);
         if slot.is_some() {
             let (field_id, draft) = PropertyDraft::field(slot, ui, id, key, stored);
             let starting = !draft.focused;
             if starting {
                 ui.memory_mut(|m| m.request_focus(field_id));
             }
-            let mut field = TextEdit::singleline(&mut draft.text)
-                .id(field_id)
-                .desired_width(f32::INFINITY)
-                .show(ui);
+            let mut field = inspector::field(&mut draft.text).id(field_id).show(ui);
             if starting {
                 field
                     .state
@@ -466,9 +465,7 @@ impl OpenJob {
             };
             let mut picked = None;
             let mut custom = false;
-            let menu = ComboBox::from_id_salt((id, key))
-                .width(ui.available_width())
-                .selected_text(display(stored))
+            let menu = inspector::choice(ui, (id, key), display(stored))
                 .show_ui(ui, |ui| {
                     if let Some(PropertyKind::Choice(values)) = property(key).map(|p| p.kind) {
                         for &value in values {
@@ -499,7 +496,6 @@ impl OpenJob {
                 }
             }
         }
-        ui.end_row();
     }
 
     fn set_choice(&mut self, store: &mut Store, id: EntityId, key: &str, text: &str) {
@@ -510,8 +506,14 @@ impl OpenJob {
         );
     }
 
-    fn shelves_row(&mut self, ui: &mut Ui, store: &mut Store, id: EntityId, stored: u8) {
-        let label = ui.weak("Shelves");
+    fn shelves_row(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Store,
+        id: EntityId,
+        label: Response,
+        stored: u8,
+    ) {
         let committed = ui
             .vertical(|ui| {
                 let (field_id, draft) = PropertyDraft::field(
@@ -522,11 +524,7 @@ impl OpenJob {
                     &stored.to_string(),
                 );
                 let field = ui
-                    .add(
-                        TextEdit::singleline(&mut draft.text)
-                            .id(field_id)
-                            .desired_width(f32::INFINITY),
-                    )
+                    .add(inspector::number(&mut draft.text).id(field_id))
                     .labelled_by(label.id);
                 draft.focused = field.has_focus();
                 match shelf_count(&draft.text) {
@@ -546,7 +544,6 @@ impl OpenJob {
             self.drafts.shelves = None;
             self.set_shelves(store, id, value);
         }
-        ui.end_row();
     }
 
     fn set_shelves(&mut self, store: &mut Store, id: EntityId, value: i64) {
@@ -561,10 +558,27 @@ impl OpenJob {
     fn cabinet_values(&mut self, ui: &mut Ui, store: &mut Store, cabinet: &Placed<'_>) {
         let spec = &cabinet.cabinet.spec;
         let id = cabinet.id;
-        ui.heading(format!("{} {}", cabinet.number, spec.name));
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{:02}", cabinet.number))
+                        .monospace()
+                        .weak(),
+                );
+                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(&spec.name).heading()).truncate());
+                });
+            });
+        });
         ui.weak(cabinet.run.label());
         ui.add_space(SPACE_2);
         self.cabinet_name(ui, store, id, &spec.name);
+        inspector::rule(ui);
+        inspector::row(ui, "Type", |ui, label| {
+            self.choice_row(ui, store, id, "type", label, &spec.cabinet_type);
+        });
+        ui.add_space(SPACE_2);
+        inspector::dimension_heading(ui, "Dimensions");
         let rows = [
             ("size.width", "Width", spec.size.width),
             ("size.height", "Height", spec.size.height),
@@ -576,20 +590,21 @@ impl OpenJob {
         let hide_toe = spec.elevation > Length::ZERO
             && spec.toe.height == Length::ZERO
             && spec.toe.setback == Length::ZERO;
-        egui::Grid::new("cabinet_inspector")
-            .num_columns(2)
-            .spacing(vec2(SPACE_2, SPACE_1))
-            .show(ui, |ui| {
-                self.choice_row(ui, store, id, "type", "Type", &spec.cabinet_type);
-                for (key, label, value) in rows {
-                    if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
-                        self.length_row(ui, store, id, key, label, Some(value));
-                        ui.end_row();
-                    }
-                }
-                self.choice_row(ui, store, id, "top", "Top", &spec.top);
-                self.shelves_row(ui, store, id, spec.shelves);
-            });
+        for (key, label, value) in rows {
+            if !hide_toe || !matches!(key, "toe.height" | "toe.setback") {
+                inspector::row(ui, label, |ui, label| {
+                    self.length_row(ui, store, id, key, Some(value))
+                        .labelled_by(label.id);
+                });
+            }
+        }
+        ui.add_space(SPACE_1);
+        inspector::row(ui, "Top", |ui, label| {
+            self.choice_row(ui, store, id, "top", label, &spec.top);
+        });
+        inspector::row(ui, "Shelves", |ui, label| {
+            self.shelves_row(ui, store, id, label, spec.shelves);
+        });
     }
 
     /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
