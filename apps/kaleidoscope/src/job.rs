@@ -637,54 +637,72 @@ impl OpenJob {
             "top" => &mut self.top,
             _ => return,
         };
-        let suggestions = format!("{label} suggestions");
         let label = ui.weak(label);
-        let completed = ui
-            .vertical(|ui| {
-                let (field_id, draft) = PropertyDraft::field(slot, ui, id, key, stored);
-                let field = ui
-                    .add(
-                        TextEdit::singleline(&mut draft.text)
-                            .id(field_id)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .labelled_by(label.id);
-                let mut picked = None;
-                let menu = ComboBox::from_id_salt((id, key, "suggestions"))
-                    .width(ui.available_width())
-                    .selected_text("Choices")
-                    .show_ui(ui, |ui| {
-                        if let Some(PropertyKind::Choice(values)) = property(key).map(|p| p.kind) {
-                            for &value in values {
-                                if ui.selectable_label(value == stored, value).clicked() {
-                                    picked = Some(value);
-                                    ui.close();
-                                }
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(suggestions);
-                draft.focused = field.has_focus();
-                // Focus can move into the menu before a choice is picked. Commit only the final text.
-                if let Some(value) = picked {
-                    menu.surrender_focus();
-                    Some(value.to_owned())
-                } else if !ComboBox::is_open(ui.ctx(), menu.id)
-                    && !menu.has_focus()
-                    && !field.has_focus()
+        if slot.is_some() {
+            let (field_id, draft) = PropertyDraft::field(slot, ui, id, key, stored);
+            let starting = !draft.focused;
+            if starting {
+                ui.memory_mut(|m| m.request_focus(field_id));
+            }
+            let mut field = TextEdit::singleline(&mut draft.text)
+                .id(field_id)
+                .desired_width(f32::INFINITY)
+                .show(ui);
+            if starting {
+                field
+                    .state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::select_all_str(&draft.text)));
+                field.state.store(ui.ctx(), field_id);
+            }
+            draft.focused = field.response.response.labelled_by(label.id).has_focus();
+            if !draft.focused {
+                if let Some(draft) = slot.take()
                     && draft.changed()
                 {
-                    Some(draft.text.clone())
-                } else {
-                    None
+                    self.set_choice(store, id, key, &draft.text);
                 }
-            })
-            .inner;
-        if let Some(text) = completed {
-            *slot = None;
-            if text != stored {
-                self.set_choice(store, id, key, &text);
+                ui.ctx().request_repaint();
+            }
+        } else {
+            let display = |value| match (key, value) {
+                ("top", "stretchers") => "Stretchers",
+                ("top", "full top") => "Solid",
+                _ => value,
+            };
+            let mut picked = None;
+            let mut custom = false;
+            let menu = ComboBox::from_id_salt((id, key))
+                .width(ui.available_width())
+                .selected_text(display(stored))
+                .show_ui(ui, |ui| {
+                    if let Some(PropertyKind::Choice(values)) = property(key).map(|p| p.kind) {
+                        for &value in values {
+                            if ui
+                                .selectable_label(value == stored, display(value))
+                                .clicked()
+                            {
+                                picked = Some(value);
+                                ui.close();
+                            }
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Custom…").clicked() {
+                        custom = true;
+                        ui.close();
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+            if custom {
+                menu.surrender_focus();
+                PropertyDraft::field(slot, ui, id, key, stored);
+            } else if let Some(value) = picked {
+                menu.surrender_focus();
+                if value != stored {
+                    self.set_choice(store, id, key, value);
+                }
             }
         }
         ui.end_row();
