@@ -40,10 +40,7 @@ pub fn panel_lines<'a>(cabinets: impl IntoIterator<Item = (u32, &'a [Part])>) ->
     merged
         .into_iter()
         .map(|(key, (qty, numbers))| PanelLine {
-            part: match key.notch {
-                Some(Notch { height, depth }) => format!("{}, notch {height} × {depth}", key.name),
-                None => key.name.to_string(),
-            },
+            part: key.name.to_string(),
             qty,
             length: key.length.0,
             width: key.width.0,

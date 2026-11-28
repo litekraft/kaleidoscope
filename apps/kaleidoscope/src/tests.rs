@@ -253,8 +253,11 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     ));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
-    for label in ["Door", "30 3/8\"", "23 7/8\"", "All 4"] {
+    for label in ["Side", "Door", "30 3/8\"", "23 7/8\"", "All 4"] {
         assert!(shows(&app, label), "the panels table shows {label}");
+    }
+    for label in ["Side, notched", "Side, notch 4\" × 3\"", "Notch (H × D)"] {
+        assert!(!shows(&app, label), "the panels table hides {label}");
     }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);

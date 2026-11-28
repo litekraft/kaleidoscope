@@ -1772,7 +1772,7 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
         report_panels(&mut s, &[third, first]),
         json!({
             "lines": [
-                line("Side, notch 4\" × 3\"", 4, 34.5, 23.25, "Front", &[1, 3]),
+                line("Side", 4, 34.5, 23.25, "Front", &[1, 3]),
                 line("Bottom", 2, 22.5, 23.25, "Front", &[1, 3]),
                 line("Front stretcher", 2, 22.5, 4.0, "Front", &[1, 3]),
                 line("Rear stretcher", 2, 22.5, 4.0, "—", &[1, 3]),

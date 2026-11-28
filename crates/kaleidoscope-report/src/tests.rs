@@ -48,20 +48,31 @@ fn panels_with_the_same_name_size_and_band_share_a_line_with_a_count() {
 }
 
 #[test]
-fn a_notched_side_names_its_notch_and_never_merges_with_a_plain_side() {
-    let notched = Part {
-        notch: Some(Notch {
-            height: inches(4.0),
-            depth: inches(3.0),
-        }),
-        ..part(PartName::Side, 2, 34.5, 23.25, Band::Front)
+fn notches_are_hidden_but_panels_still_group_by_exact_geometry() {
+    let notch = Notch {
+        height: inches(4.0),
+        depth: inches(3.0),
+    };
+    let deeper = Notch {
+        depth: notch.depth + Length::from_nm(1),
+        ..notch
     };
     let plain = part(PartName::Side, 2, 34.5, 23.25, Band::Front);
+    let notched = |notch| Part {
+        notch: Some(notch),
+        ..plain.clone()
+    };
     assert_eq!(
-        panel_lines([(1, &[notched][..]), (2, &[plain][..])]),
+        panel_lines([
+            (1, &[notched(notch)][..]),
+            (2, &[plain.clone()][..]),
+            (3, &[notched(deeper)][..]),
+            (4, &[notched(notch)][..]),
+        ]),
         [
             line("Side", 2, 34.5, 23.25, "Front", &[2]),
-            line("Side, notch 4\" × 3\"", 2, 34.5, 23.25, "Front", &[1]),
+            line("Side", 4, 34.5, 23.25, "Front", &[1, 4]),
+            line("Side", 2, 34.5, 23.25, "Front", &[3]),
         ]
     );
 }
