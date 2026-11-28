@@ -101,11 +101,12 @@ impl Tree {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
                     let parts = cabinet.parts();
-                    let label = if parts.warnings.is_empty() {
-                        label
-                    } else {
-                        format!("⚠ {label}")
-                    };
+                    let label =
+                        if parts.warnings.is_empty() && super::hinge_warning(cabinet).is_none() {
+                            label
+                        } else {
+                            format!("⚠ {label}")
+                        };
                     if self.row(ui, Node::Cabinet(cabinet.id), 2, &label, true) {
                         let mut box_parts = parts
                             .parts

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::{panel_lines, pull_lines, shelf_pin_line};
+use kaleidoscope_report::{hinge_lines, hinge_warning, panel_lines, pull_lines, shelf_pin_line};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -47,20 +47,35 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         cabinet_entity(s, "report.hardware", id)?;
     }
     let cabinets = read_cabinets(s, "report.hardware")?;
-    let shelves = p
-        .ids
-        .iter()
-        .filter_map(|id| cabinets.get(id))
-        .map(|c| c.spec.shelves);
-    let mut lines: Vec<_> = kaleidoscope_library::shelf_pins()?
-        .first()
-        .and_then(|pin| shelf_pin_line(shelves, pin))
-        .into_iter()
-        .collect();
+    let mut lines = Vec::new();
+    let openings = Opening::all(s.document())
+        .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
+    let placed = layout(&cabinets, &openings);
+    let mut warnings = Vec::new();
+    if let Some(hinge) = kaleidoscope_library::hinges()?.first() {
+        for cabinet in placed.iter().filter(|c| p.ids.contains(&c.id)) {
+            if let Some(warning) = hinge_warning(&cabinet.front_boxes, hinge) {
+                warnings.push(json!({"cabinet": cabinet.id, "warning": warning}));
+            }
+        }
+        lines.extend(hinge_lines(
+            placed
+                .iter()
+                .filter(|c| p.ids.contains(&c.id))
+                .flat_map(|c| &c.front_boxes),
+            hinge,
+        ));
+    }
+    if let Some(pin) = kaleidoscope_library::shelf_pins()?.first() {
+        lines.extend(shelf_pin_line(
+            p.ids
+                .iter()
+                .filter_map(|id| cabinets.get(id))
+                .map(|c| c.spec.shelves),
+            pin,
+        ));
+    }
     if let Some(pull) = kaleidoscope_library::pulls()?.first() {
-        let openings = Opening::all(s.document())
-            .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
-        let placed = layout(&cabinets, &openings);
         lines.extend(pull_lines(
             placed
                 .iter()
@@ -69,7 +84,7 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             pull,
         ));
     }
-    Ok(json!({"lines": lines}))
+    Ok(json!({"lines": lines, "warnings": warnings}))
 }
 
 fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {

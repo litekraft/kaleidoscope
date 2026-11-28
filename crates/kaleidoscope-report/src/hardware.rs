@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
-use kaleidoscope_library::{Pull, ShelfPin};
+use kaleidoscope_library::{Hinge, Pull, ShelfPin};
 use kaleidoscope_model::FrontBox;
 use serde::Serialize;
 
@@ -10,6 +10,54 @@ pub struct HardwareLine {
     pub item: String,
     pub qty: u32,
     pub spec: String,
+}
+
+pub fn hinge_lines<'a>(
+    fronts: impl IntoIterator<Item = &'a FrontBox>,
+    hinge: &Hinge,
+) -> Vec<HardwareLine> {
+    let mut total = 0u32;
+    for front in fronts.into_iter().filter(|front| !front.drawer) {
+        let height = front.size[1];
+        let qty = hinge
+            .fit
+            .bands
+            .iter()
+            .find(|band| height <= band.up_to)
+            .map_or_else(
+                || hinge.fit.bands.last().map_or(0, |band| band.hinges),
+                |band| band.hinges,
+            );
+        total += u32::from(qty);
+    }
+    if total == 0 {
+        return Vec::new();
+    }
+    vec![
+        HardwareLine {
+            item: hinge.name.clone(),
+            qty: total,
+            spec: hinge.plate.clone(),
+        },
+        HardwareLine {
+            item: hinge.plate.clone(),
+            qty: total,
+            spec: hinge.plate.clone(),
+        },
+    ]
+}
+
+pub fn hinge_warning(fronts: &[FrontBox], hinge: &Hinge) -> Option<String> {
+    let maximum = hinge.fit.bands.last()?;
+    fronts
+        .iter()
+        .any(|front| !front.drawer && front.size[1] > maximum.up_to)
+        .then(|| {
+            format!(
+                "A door is over {} tall; {} hinges are listed per door",
+                maximum.up_to, maximum.hinges,
+            )
+        })
 }
 
 /// All chosen cabinets use the same shelf pin in the MVP, so they share one line.
