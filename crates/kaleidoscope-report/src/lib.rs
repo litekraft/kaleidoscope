@@ -22,8 +22,6 @@ pub struct PanelLine {
     pub qty: u32,
     pub length: Length,
     pub width: Length,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notch: Option<Notch>,
     pub band: &'static str,
     /// The numbers of the cabinets the panels go to, in creation order.
     pub cabinets: Vec<u32>,
@@ -42,15 +40,10 @@ pub fn panel_lines<'a>(cabinets: impl IntoIterator<Item = (u32, &'a [Part])>) ->
     merged
         .into_iter()
         .map(|(key, (qty, numbers))| PanelLine {
-            part: if key.notch.is_some() {
-                format!("{}, notched", key.name)
-            } else {
-                key.name.to_string()
-            },
+            part: key.name.to_string(),
             qty,
             length: key.length.0,
             width: key.width.0,
-            notch: key.notch,
             band: match key.band {
                 Band::None => "—",
                 Band::Front => "Front",

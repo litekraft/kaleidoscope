@@ -1768,13 +1768,11 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
     s.execute("cabinet.create", json!({"template": WALL_TEMPLATE}))
         .unwrap();
     let third = base_cabinet(&mut s);
-    let mut side = line("Side, notched", 4, 34.5, 23.25, "Front", &[1, 3]);
-    side["notch"] = json!({"height": nm(4.0), "depth": nm(3.0)});
     assert_eq!(
         report_panels(&mut s, &[third, first]),
         json!({
             "lines": [
-                side,
+                line("Side", 4, 34.5, 23.25, "Front", &[1, 3]),
                 line("Bottom", 2, 22.5, 23.25, "Front", &[1, 3]),
                 line("Front stretcher", 2, 22.5, 4.0, "Front", &[1, 3]),
                 line("Rear stretcher", 2, 22.5, 4.0, "—", &[1, 3]),

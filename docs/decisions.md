@@ -363,14 +363,14 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The panels table reads Part, Qty, Length, Width, Band and Cabinets. Cabinets gives the numbers from the tree and hides when the list covers one cabinet.
   - Length is always the dimension along the grain and Width the one across it, so Length can be the shorter side. A heading above the table reads `All panels 3/4" plywood. Length runs with the grain.`
   - Panels with the same name, exact size, notch and band share a line with a count, at every level of selection. Stretchers list as Front stretcher and Rear stretcher.
-  - A notched side is named `Side, notched`. When any listed panel has a notch, the table adds a `Notch (H × D)` column after Band for its height and depth.
+  - The panels table does not show notch details. A notched side is named `Side`, just like a plain side.
   - Band reads `Front` for one front edge, `All 4` for doors and drawer fronts, and `—` for none.
   - The hardware table reads Item, Qty and Spec, merged across the selection by product and spec. Item is the Library entry's name. Slides and locking devices count in pairs. A drawer box's spec reads `16 3/32" W × 21" L × 4 1/2" H`.
   - Both tables keep a fixed order, the one in how the MVP cabinet is built and what hardware an MVP cabinet lists, with the largest first within a part or item.
   - Rows are read only, and the heading repeats the ribbon's warnings.
   - One Copy button puts both tables on the clipboard as tab-separated text, panels then hardware, with sizes as shown. It pastes straight into a spreadsheet.
 - **Consequences:**
-  - Two lines can read the same when their exact sizes differ by less than 1/32". Hovering shows which is which.
+  - Two lines can read the same when only their notches differ or when their exact sizes differ by less than 1/32". Hovering over a size shows its exact value.
   - CSV files and printing arrive with cut list export and read the same lines.
   - Sheet counts arrive with nesting, and a total edge banding length when ordering needs it.
   - Clicking a line to find its panels in 3D can build on the cabinets each line already carries.

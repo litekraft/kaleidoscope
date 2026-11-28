@@ -32,7 +32,6 @@ fn line(
         qty,
         length: inches(length),
         width: inches(width),
-        notch: None,
         band,
         cabinets: cabinets.to_vec(),
     }
@@ -49,7 +48,7 @@ fn panels_with_the_same_name_size_and_band_share_a_line_with_a_count() {
 }
 
 #[test]
-fn notches_are_separate_from_names_and_grouped_by_exact_size() {
+fn notches_are_hidden_but_panels_still_group_by_exact_geometry() {
     let notch = Notch {
         height: inches(4.0),
         depth: inches(3.0),
@@ -72,14 +71,8 @@ fn notches_are_separate_from_names_and_grouped_by_exact_size() {
         ]),
         [
             line("Side", 2, 34.5, 23.25, "Front", &[2]),
-            PanelLine {
-                notch: Some(notch),
-                ..line("Side, notched", 4, 34.5, 23.25, "Front", &[1, 4])
-            },
-            PanelLine {
-                notch: Some(deeper),
-                ..line("Side, notched", 2, 34.5, 23.25, "Front", &[3])
-            },
+            line("Side", 4, 34.5, 23.25, "Front", &[1, 4]),
+            line("Side", 2, 34.5, 23.25, "Front", &[3]),
         ]
     );
 }
