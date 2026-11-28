@@ -362,8 +362,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The ribbon opens into two tables side by side, panels and hardware, for the selection. Kitchen or nothing selected lists the whole job, a run lists its cabinets, and a cabinet or anything below it lists that cabinet. The ribbon's totals add up the Qty columns.
   - The panels table reads Part, Qty, Length, Width, Band and Cabinets. Cabinets gives the numbers from the tree and hides when the list covers one cabinet.
   - Length is always the dimension along the grain and Width the one across it, so Length can be the shorter side. A heading above the table reads `All panels 3/4" plywood. Length runs with the grain.`
-  - Panels with the same name, exact size and band share a line with a count, at every level of selection. Stretchers list as Front stretcher and Rear stretcher.
-  - A notched side says so in its name, `Side, notch 4" × 3"` (height, then depth), so it never merges with a plain side.
+  - Panels with the same name, exact size, notch and band share a line with a count, at every level of selection. Stretchers list as Front stretcher and Rear stretcher.
+  - A notched side is named `Side, notched`. When any listed panel has a notch, the table adds a `Notch (H × D)` column after Band for its height and depth.
   - Band reads `Front` for one front edge, `All 4` for doors and drawer fronts, and `—` for none.
   - The hardware table reads Item, Qty and Spec, merged across the selection by product and spec. Item is the Library entry's name. Slides and locking devices count in pairs. A drawer box's spec reads `16 3/32" W × 21" L × 4 1/2" H`.
   - Both tables keep a fixed order, the one in how the MVP cabinet is built and what hardware an MVP cabinet lists, with the largest first within a part or item.

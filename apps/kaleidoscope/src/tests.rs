@@ -253,9 +253,18 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     ));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
-    for label in ["Door", "30 3/8\"", "23 7/8\"", "All 4"] {
+    for label in [
+        "Door",
+        "30 3/8\"",
+        "23 7/8\"",
+        "All 4",
+        "Side, notched",
+        "Notch (H × D)",
+        "4\" × 3\"",
+    ] {
         assert!(shows(&app, label), "the panels table shows {label}");
     }
+    assert!(!shows(&app, "Side, notch 4\" × 3\""));
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
     click(&mut app, "Panels · 9 · 1 cabinet");
@@ -272,6 +281,11 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
+    select(&mut app, "Wall run");
+    let ribbon = panels_label(&app);
+    click(&mut app, &ribbon);
+    assert!(shows(&app, "Side"));
+    assert!(!shows(&app, "Notch (H × D)"));
 }
 
 #[test]

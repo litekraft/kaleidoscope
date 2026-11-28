@@ -129,8 +129,13 @@ impl Panels {
                                     .striped(true)
                                     .show(ui, |ui| {
                                         let has_cabinets = selected.len() > 1;
+                                        let has_notches =
+                                            lines.iter().any(|line| line.notch.is_some());
                                         for heading in ["Part", "Qty", "Length", "Width", "Band"] {
                                             ui.strong(heading);
+                                        }
+                                        if has_notches {
+                                            ui.strong("Notch (H × D)");
                                         }
                                         if has_cabinets {
                                             ui.strong("Cabinets");
@@ -148,6 +153,24 @@ impl Panels {
                                             )
                                             .on_hover_text(line.width.to_exact_string());
                                             ui.label(line.band);
+                                            if has_notches {
+                                                if let Some(notch) = line.notch {
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{} × {}",
+                                                            notch.height, notch.depth
+                                                        ))
+                                                        .monospace(),
+                                                    )
+                                                    .on_hover_text(format!(
+                                                        "Height: {}\nDepth: {}",
+                                                        notch.height.to_exact_string(),
+                                                        notch.depth.to_exact_string(),
+                                                    ));
+                                                } else {
+                                                    ui.label("—");
+                                                }
+                                            }
                                             if has_cabinets {
                                                 ui.label(
                                                     line.cabinets
