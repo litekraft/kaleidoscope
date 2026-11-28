@@ -1610,14 +1610,12 @@ fn report_hardware_counts_hinges_and_plates_per_door_and_warns_above_the_last_ba
             json!({"item": plate, "qty": qty, "spec": plate}),
         ]
     };
-    assert_eq!(
-        report(&mut s, &[base]),
-        json!({"lines": [
-        first_rows(2)[0], first_rows(2)[1],
+    let [hinge_row, plate_row] = first_rows(2);
+    let expected_base = json!({"lines": [
+        hinge_row, plate_row,
         {"item": "5 mm shelf pin", "qty": 4, "spec": "5 mm"},
         {"item": "Hickory Hardware Bar Pulls", "qty": 1, "spec": "128 mm"},
-    ], "warnings": []})
-    );
+    ], "warnings": []});
 
     for (height, per_door, warns) in [
         (36.0, 2, false),
@@ -1642,7 +1640,7 @@ fn report_hardware_counts_hinges_and_plates_per_door_and_warns_above_the_last_ba
             json!([])
         };
         assert_eq!(both["warnings"], expected_warnings, "{height} inch doors");
-        assert_eq!(report(&mut s, &[base])["warnings"], json!([]));
+        assert_eq!(report(&mut s, &[base]), expected_base);
         s.execute("entity.delete", json!({"id": opening})).unwrap();
     }
 }
