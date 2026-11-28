@@ -1142,6 +1142,164 @@ fn cabinet_parts(s: &mut Session, cab: EntityId) -> Json {
     s.execute("cabinet.parts", json!({"id": cab})).unwrap()
 }
 
+const DRAWER_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14606";
+
+#[test]
+fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
+    let mut s = job_session();
+    s.execute("job.set", json!({"name": "MVP kitchen"}))
+        .unwrap();
+    let door = id_of(
+        &s.execute("cabinet.create", json!({"template": BASE_TEMPLATE}))
+            .unwrap(),
+    );
+    let drawers = id_of(
+        &s.execute("cabinet.create", json!({"template": DRAWER_TEMPLATE}))
+            .unwrap(),
+    );
+
+    let cabinets = Cabinet::all(s.document()).unwrap();
+    let placed = layout(&cabinets, &Opening::all(s.document()).unwrap());
+    assert_eq!(
+        placed
+            .iter()
+            .map(|c| (c.id, c.bounds.min[0]))
+            .collect::<Vec<_>>(),
+        [
+            (door, Length::from_inches_f64(0.0).unwrap()),
+            (drawers, Length::from_inches_f64(24.0).unwrap())
+        ]
+    );
+
+    let side = |qty, depth, cabinets: &[u32]| {
+        line("Side, notch 4\" × 3\"", qty, 34.5, depth, "Front", cabinets)
+    };
+    let [bottom, front, rear, back, toe, shelf, door_front] = [
+        line("Bottom", 1, 22.5, 23.25, "Front", &[1]),
+        line("Front stretcher", 1, 22.5, 4.0, "Front", &[1]),
+        line("Rear stretcher", 1, 22.5, 4.0, "—", &[1]),
+        line("Back", 1, 30.5, 24.0, "—", &[1]),
+        line("Toe kick", 1, 22.5, 4.0, "—", &[1]),
+        line("Shelf", 1, 22.4375, 22.75, "Front", &[1]),
+        line("Door", 1, 30.375, 23.875, "All 4", &[1]),
+    ];
+    let drawer_panels = |depth| {
+        [
+            line("Bottom", 1, 16.5, depth, "Front", &[2]),
+            line("Front stretcher", 1, 16.5, 4.0, "Front", &[2]),
+            line("Rear stretcher", 1, 16.5, 4.0, "—", &[2]),
+            line("Back", 1, 30.5, 18.0, "—", &[2]),
+            line("Toe kick", 1, 16.5, 4.0, "—", &[2]),
+            line("Drawer front", 2, 17.875, 12.0625, "All 4", &[2]),
+            line("Drawer front", 1, 17.875, 6.0, "All 4", &[2]),
+        ]
+    };
+    let expected_door_panels =
+        json!({"lines": [side(2,23.25,&[1]), bottom,front,rear,back,toe,shelf,door_front]});
+    let expected_drawer_panels = |depth| {
+        let mut lines = vec![side(2, depth, &[2])];
+        lines.extend(drawer_panels(depth));
+        json!({"lines": lines})
+    };
+    let hardware = |s: &mut Session, ids: &[EntityId]| {
+        s.execute("report.hardware", json!({"ids":ids})).unwrap()
+    };
+    let item = |name: &str, qty, spec: &str| json!({"item":name,"qty":qty,"spec":spec});
+    let plate_name = "Blum Clip mounting plate, 0 mm";
+    let hinges = item("Blum Clip Top Blumotion 110°, full overlay", 2, plate_name);
+    let plates = item(plate_name, 2, plate_name);
+    let pins = item("5 mm shelf pin", 4, "5 mm");
+    let pulls = |qty| item("Hickory Hardware Bar Pulls", qty, "128 mm");
+    let drawer_hardware = |length| {
+        let drawer_box = |height| {
+            item(
+                "Drawer box",
+                1,
+                &format!("16 3/32\" W × {length}\" L × {height}\" H"),
+            )
+        };
+        [
+            item(
+                "Blum Tandem 563H, full extension, for 5/8\" box sides",
+                3,
+                &format!("{length}\" pair"),
+            ),
+            item("Blum T51.1901 locking device, left and right", 3, "pair"),
+            drawer_box("11"),
+            drawer_box("10 1/2"),
+            drawer_box("4 1/2"),
+        ]
+    };
+    let expected_door_hardware = json!({"lines":[hinges,plates,pins,pulls(1)],"warnings":[]});
+    let expected_drawer_hardware = |length| {
+        let mut lines = drawer_hardware(length).to_vec();
+        lines.push(pulls(3));
+        json!({"lines":lines,"warnings":[]})
+    };
+    assert_eq!(report_panels(&mut s, &[door]), expected_door_panels);
+    assert_eq!(hardware(&mut s, &[door]), expected_door_hardware);
+
+    for (inside_depth, slide_length) in [(23.25, 21), (21.25, 18)] {
+        if slide_length == 18 {
+            s.execute(
+                "cabinet.set",
+                json!({"id":drawers,"key":"size.depth","value":{"length":nm(22.0)}}),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            report_panels(&mut s, &[drawers]),
+            expected_drawer_panels(inside_depth)
+        );
+        assert_eq!(
+            hardware(&mut s, &[drawers]),
+            expected_drawer_hardware(slide_length)
+        );
+
+        let [
+            drawer_bottom,
+            drawer_front_stretcher,
+            drawer_rear,
+            drawer_back,
+            drawer_toe,
+            large_fronts,
+            small_front,
+        ] = drawer_panels(inside_depth);
+        let mut all_panels = if slide_length == 21 {
+            vec![side(4, 23.25, &[1, 2])]
+        } else {
+            vec![side(2, 23.25, &[1]), side(2, 21.25, &[2])]
+        };
+        all_panels.extend([
+            bottom.clone(),
+            drawer_bottom,
+            front.clone(),
+            drawer_front_stretcher,
+            rear.clone(),
+            drawer_rear,
+            back.clone(),
+            drawer_back,
+            toe.clone(),
+            drawer_toe,
+            shelf.clone(),
+            door_front.clone(),
+            large_fronts,
+            small_front,
+        ]);
+        assert_eq!(
+            report_panels(&mut s, &[drawers, door]),
+            json!({"lines":all_panels})
+        );
+        let mut all_hardware = vec![hinges.clone(), plates.clone()];
+        all_hardware.extend(drawer_hardware(slide_length));
+        all_hardware.extend([pins.clone(), pulls(4)]);
+        assert_eq!(
+            hardware(&mut s, &[drawers, door]),
+            json!({"lines":all_hardware,"warnings":[]})
+        );
+    }
+}
+
 fn nm(inches: f64) -> i64 {
     Length::from_inches_f64(inches).unwrap().nm()
 }
