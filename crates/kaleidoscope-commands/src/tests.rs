@@ -1684,6 +1684,67 @@ fn report_hardware_merges_pulls_by_spacing_on_generated_fronts() {
     }
 }
 
+#[test]
+fn report_hardware_fits_slides_and_boxes_to_the_selected_drawer_openings() {
+    let mut s = job_session();
+    let other = base_cabinet(&mut s);
+    let drawers = id_of(
+        &s.execute(
+            "cabinet.create",
+            json!({"template": "01a14f98-58bf-75ce-a7b2-9ea3f4a14606"}),
+        )
+        .unwrap(),
+    );
+    let report = |s: &mut Session, cabinet| {
+        s.execute("report.hardware", json!({"ids": [cabinet]}))
+            .unwrap()
+    };
+    let slide = |qty, spec| json!({"item": "Blum Tandem 563H, full extension, for 5/8\" box sides", "qty": qty, "spec": spec});
+    let locks =
+        json!({"item": "Blum T51.1901 locking device, left and right", "qty": 3, "spec": "pair"});
+    let drawer_box = |spec| json!({"item": "Drawer box", "qty": 1, "spec": spec});
+    let pulls = json!({"item": "Hickory Hardware Bar Pulls", "qty": 3, "spec": "128 mm"});
+    assert_eq!(
+        report(&mut s, drawers),
+        json!({"lines": [
+        slide(3, "21\" pair"), locks,
+        drawer_box("16 3/32\" W × 21\" L × 11\" H"),
+        drawer_box("16 3/32\" W × 21\" L × 10 1/2\" H"),
+        drawer_box("16 3/32\" W × 21\" L × 4 1/2\" H"), pulls,
+    ], "warnings": []})
+    );
+    let set_size = |s: &mut Session, key, inches| {
+        s.execute(
+            "cabinet.set",
+            json!({"id": drawers, "key": key, "value": {"length": nm(inches)}}),
+        )
+        .unwrap();
+    };
+    for (depth, expected) in [(22.5, "21\" pair"), (22.46875, "18\" pair")] {
+        set_size(&mut s, "size.depth", depth);
+        assert_eq!(report(&mut s, drawers)["lines"][0], slide(3, expected));
+    }
+    set_size(&mut s, "size.width", 1.75);
+    let narrow = report(&mut s, drawers);
+    assert_eq!(narrow["lines"].as_array().unwrap().len(), 3);
+    assert_eq!(narrow["lines"][0], slide(3, "18\" pair"));
+    assert_eq!(narrow["lines"][1], locks);
+    assert_eq!(
+        narrow["warnings"],
+        json!([{"cabinet": drawers, "warning": "A drawer box does not fit and is omitted"}])
+    );
+    set_size(&mut s, "size.depth", 10.0);
+    let shallow = report(&mut s, drawers);
+    assert_eq!(shallow["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        shallow["warnings"],
+        json!([{"cabinet": drawers, "warning": "No Library slide fits this cabinet's drawers; slides, locking devices and boxes are omitted"}])
+    );
+    let door = report(&mut s, other);
+    assert_eq!(door["lines"].as_array().unwrap().len(), 4);
+    assert_eq!(door["warnings"], json!([]));
+}
+
 fn report_panels(s: &mut Session, ids: &[EntityId]) -> Json {
     s.execute("report.panels", json!({"ids": ids})).unwrap()
 }

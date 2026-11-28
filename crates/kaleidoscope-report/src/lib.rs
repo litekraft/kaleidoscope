@@ -4,7 +4,8 @@
 
 mod hardware;
 pub use hardware::{
-    HardwareLine, hinge_lines, hinge_warning, pull_lines, pull_spacing, shelf_pin_line,
+    HardwareLine, drawer_lines, drawer_warning, hinge_lines, hinge_warning, pull_lines,
+    pull_spacing, shelf_pin_line,
 };
 
 use std::cmp::Reverse;

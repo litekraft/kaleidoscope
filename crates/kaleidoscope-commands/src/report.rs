@@ -4,7 +4,10 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::{hinge_lines, hinge_warning, panel_lines, pull_lines, shelf_pin_line};
+use kaleidoscope_report::{
+    drawer_lines, drawer_warning, hinge_lines, hinge_warning, panel_lines, pull_lines,
+    shelf_pin_line,
+};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -51,20 +54,23 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let openings = Opening::all(s.document())
         .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
     let placed = layout(&cabinets, &openings);
+    let selected = || placed.iter().filter(|c| p.ids.contains(&c.id));
     let mut warnings = Vec::new();
     if let Some(hinge) = kaleidoscope_library::hinges()?.first() {
-        for cabinet in placed.iter().filter(|c| p.ids.contains(&c.id)) {
+        for cabinet in selected() {
             if let Some(warning) = hinge_warning(&cabinet.front_boxes, hinge) {
                 warnings.push(json!({"cabinet": cabinet.id, "warning": warning}));
             }
         }
-        lines.extend(hinge_lines(
-            placed
-                .iter()
-                .filter(|c| p.ids.contains(&c.id))
-                .flat_map(|c| &c.front_boxes),
-            hinge,
-        ));
+        lines.extend(hinge_lines(selected().flat_map(|c| &c.front_boxes), hinge));
+    }
+    if let Some(slide) = kaleidoscope_library::slides()?.first() {
+        for cabinet in selected() {
+            if let Some(warning) = drawer_warning(cabinet, slide) {
+                warnings.push(json!({"cabinet": cabinet.id, "warning": warning}));
+            }
+        }
+        lines.extend(drawer_lines(selected(), slide));
     }
     if let Some(pin) = kaleidoscope_library::shelf_pins()?.first() {
         lines.extend(shelf_pin_line(
@@ -76,13 +82,7 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         ));
     }
     if let Some(pull) = kaleidoscope_library::pulls()?.first() {
-        lines.extend(pull_lines(
-            placed
-                .iter()
-                .filter(|c| p.ids.contains(&c.id))
-                .flat_map(|c| &c.front_boxes),
-            pull,
-        ));
+        lines.extend(pull_lines(selected().flat_map(|c| &c.front_boxes), pull));
     }
     Ok(json!({"lines": lines, "warnings": warnings}))
 }
