@@ -762,9 +762,21 @@ fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
 }
 
-fn hinge_warning(cabinet: &Placed<'_>) -> Option<String> {
-    let hinge = kaleidoscope_library::hinges().ok()?.first()?;
-    kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge)
+fn hardware_warnings(cabinet: &Placed<'_>) -> impl Iterator<Item = String> {
+    let hinge = kaleidoscope_library::hinges()
+        .ok()
+        .and_then(|hinges| hinges.first());
+    let slide = kaleidoscope_library::slides()
+        .ok()
+        .and_then(|slides| slides.first());
+    hinge
+        .and_then(|hinge| kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge))
+        .into_iter()
+        .chain(
+            slide
+                .and_then(|slide| kaleidoscope_report::drawer_warning(cabinet, slide))
+                .map(str::to_owned),
+        )
 }
 
 #[cfg(test)]

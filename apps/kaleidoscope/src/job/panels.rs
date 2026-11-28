@@ -35,8 +35,8 @@ impl Panels {
         let total: u32 = lines.iter().map(|line| line.qty).sum();
         let hardware_warnings: Vec<_> = selected
             .iter()
-            .filter_map(|cabinet| {
-                super::hinge_warning(cabinet).map(|warning| (cabinet.number, warning))
+            .flat_map(|cabinet| {
+                super::hardware_warnings(cabinet).map(|warning| (cabinet.number, warning))
             })
             .collect();
         let warnings = parts

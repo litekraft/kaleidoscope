@@ -43,6 +43,20 @@ pub struct Placed<'a> {
 }
 
 impl Placed<'_> {
+    /// Inside width, depth, floor and ceiling of the box. Heights are in room coordinates.
+    pub fn interior(&self) -> [Length; 4] {
+        use crate::parts::T;
+
+        let [width, height, depth] = self.bounds.size;
+        let y = self.bounds.min[1];
+        [
+            width - T - T,
+            depth - T,
+            y + self.cabinet.spec.toe.height + T,
+            y + height - T,
+        ]
+    }
+
     /// The cabinet's cut parts and warnings, using the same fronts as the 3D view.
     pub fn parts(&self) -> Parts {
         self.cabinet
