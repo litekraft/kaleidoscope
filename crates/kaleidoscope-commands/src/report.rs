@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::{panel_lines, pull_lines, shelf_pin_line};
+use kaleidoscope_report::{hinge_lines, panel_lines, pull_lines, shelf_pin_line};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -57,10 +57,19 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         .and_then(|pin| shelf_pin_line(shelves, pin))
         .into_iter()
         .collect();
+    let openings = Opening::all(s.document())
+        .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
+    let placed = layout(&cabinets, &openings);
+    if let Some(hinge) = kaleidoscope_library::hinges()?.first() {
+        lines.extend(hinge_lines(
+            placed
+                .iter()
+                .filter(|c| p.ids.contains(&c.id))
+                .flat_map(|c| &c.front_boxes),
+            hinge,
+        ));
+    }
     if let Some(pull) = kaleidoscope_library::pulls()?.first() {
-        let openings = Opening::all(s.document())
-            .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
-        let placed = layout(&cabinets, &openings);
         lines.extend(pull_lines(
             placed
                 .iter()

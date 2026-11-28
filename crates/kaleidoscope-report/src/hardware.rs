@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
-use kaleidoscope_library::{Pull, ShelfPin};
+use kaleidoscope_library::{Hinge, Pull, ShelfPin};
 use kaleidoscope_model::FrontBox;
 use serde::Serialize;
 
@@ -12,7 +12,35 @@ pub struct HardwareLine {
     pub spec: String,
 }
 
-/// All chosen cabinets use the same shelf pin in the MVP, so they share one line.
+pub fn hinge_lines<'a>(
+    fronts: impl IntoIterator<Item = &'a FrontBox>,
+    hinge: &Hinge,
+) -> Vec<HardwareLine> {
+    let mut counts = BTreeMap::new();
+    for front in fronts.into_iter().filter(|front| !front.drawer) {
+        let height = front.size[1];
+        let qty = hinge
+            .fit
+            .bands
+            .iter()
+            .find(|band| height <= band.up_to)
+            .map_or_else(
+                || hinge.fit.bands.last().map_or(0, |band| band.hinges),
+                |band| band.hinges,
+            );
+        *counts.entry(qty).or_insert(0u32) += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(qty, _)| *qty > 0)
+        .map(|(qty, doors)| HardwareLine {
+            item: hinge.name.clone(),
+            qty: u32::from(qty) * doors,
+            spec: hinge.plate.clone(),
+        })
+        .collect()
+}
+
 pub fn shelf_pin_line(
     shelves: impl IntoIterator<Item = u8>,
     pin: &ShelfPin,
@@ -28,7 +56,6 @@ pub fn shelf_pin_line(
     })
 }
 
-/// The hole spacing for one generated front, shared by the hardware list and 3D view.
 pub fn pull_spacing(front: &FrontBox, pull: &Pull) -> Option<Length> {
     if !front.drawer {
         return Some(Length::from_nm(128_000_000));
