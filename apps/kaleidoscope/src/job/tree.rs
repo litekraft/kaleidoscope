@@ -101,7 +101,13 @@ impl Tree {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
                     let parts = cabinet.parts();
-                    let label = if parts.warnings.is_empty() {
+                    let hinge_warning = kaleidoscope_library::hinges()
+                        .ok()
+                        .and_then(|hinges| hinges.first())
+                        .is_some_and(|hinge| {
+                            kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge)
+                        });
+                    let label = if parts.warnings.is_empty() && !hinge_warning {
                         label
                     } else {
                         format!("⚠ {label}")

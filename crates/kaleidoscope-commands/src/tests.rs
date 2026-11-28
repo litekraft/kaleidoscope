@@ -1572,14 +1572,17 @@ fn report_hardware_merges_selected_shelf_pins_without_journalling() {
     let query = |s: &mut Session, ids: &[EntityId]| {
         s.execute("report.hardware", json!({"ids": ids})).unwrap()
     };
-    assert_eq!(query(&mut s, &[empty]), json!({"lines": []}));
+    assert_eq!(
+        query(&mut s, &[empty]),
+        json!({"lines": [], "warnings": []})
+    );
     assert_eq!(
         query(&mut s, &[first, empty]),
-        json!({"lines": [{"item": "5 mm shelf pin", "qty": 4, "spec": "5 mm"}]})
+        json!({"lines": [{"item": "5 mm shelf pin", "qty": 4, "spec": "5 mm"}], "warnings": []})
     );
     assert_eq!(
         query(&mut s, &[second, first, first]),
-        json!({"lines": [{"item": "5 mm shelf pin", "qty": 8, "spec": "5 mm"}]})
+        json!({"lines": [{"item": "5 mm shelf pin", "qty": 8, "spec": "5 mm"}], "warnings": []})
     );
     assert_eq!(s.document(), &before.0);
     assert_eq!(s.revision(), before.1);

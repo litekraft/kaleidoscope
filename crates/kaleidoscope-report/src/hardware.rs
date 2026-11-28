@@ -16,7 +16,7 @@ pub fn hinge_lines<'a>(
     fronts: impl IntoIterator<Item = &'a FrontBox>,
     hinge: &Hinge,
 ) -> Vec<HardwareLine> {
-    let mut counts = BTreeMap::new();
+    let mut total = 0u32;
     for front in fronts.into_iter().filter(|front| !front.drawer) {
         let height = front.size[1];
         let qty = hinge
@@ -28,17 +28,32 @@ pub fn hinge_lines<'a>(
                 || hinge.fit.bands.last().map_or(0, |band| band.hinges),
                 |band| band.hinges,
             );
-        *counts.entry(qty).or_insert(0u32) += 1;
+        total += u32::from(qty);
     }
-    counts
-        .into_iter()
-        .filter(|(qty, _)| *qty > 0)
-        .map(|(qty, doors)| HardwareLine {
+    if total == 0 {
+        return Vec::new();
+    }
+    vec![
+        HardwareLine {
             item: hinge.name.clone(),
-            qty: u32::from(qty) * doors,
+            qty: total,
             spec: hinge.plate.clone(),
-        })
-        .collect()
+        },
+        HardwareLine {
+            item: hinge.plate.clone(),
+            qty: total,
+            spec: hinge.plate.clone(),
+        },
+    ]
+}
+
+pub fn hinge_warning<'a>(fronts: impl IntoIterator<Item = &'a FrontBox>, hinge: &Hinge) -> bool {
+    let Some(maximum) = hinge.fit.bands.last().map(|band| band.up_to) else {
+        return false;
+    };
+    fronts
+        .into_iter()
+        .any(|front| !front.drawer && front.size[1] > maximum)
 }
 
 pub fn shelf_pin_line(
