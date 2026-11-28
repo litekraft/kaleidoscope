@@ -101,17 +101,12 @@ impl Tree {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
                     let parts = cabinet.parts();
-                    let hinge_warning = kaleidoscope_library::hinges()
-                        .ok()
-                        .and_then(|hinges| hinges.first())
-                        .is_some_and(|hinge| {
-                            kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge)
-                        });
-                    let label = if parts.warnings.is_empty() && !hinge_warning {
-                        label
-                    } else {
-                        format!("⚠ {label}")
-                    };
+                    let label =
+                        if parts.warnings.is_empty() && super::hinge_warning(cabinet).is_none() {
+                            label
+                        } else {
+                            format!("⚠ {label}")
+                        };
                     if self.row(ui, Node::Cabinet(cabinet.id), 2, &label, true) {
                         let mut box_parts = parts
                             .parts

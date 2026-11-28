@@ -762,6 +762,11 @@ fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
 }
 
+fn hinge_warning(cabinet: &Placed<'_>) -> Option<String> {
+    let hinge = kaleidoscope_library::hinges().ok()?.first()?;
+    kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;

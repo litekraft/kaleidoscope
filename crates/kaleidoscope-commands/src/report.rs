@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::{hinge_lines, panel_lines, pull_lines, shelf_pin_line};
+use kaleidoscope_report::{hinge_lines, hinge_warning, panel_lines, pull_lines, shelf_pin_line};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -54,8 +54,8 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let mut warnings = Vec::new();
     if let Some(hinge) = kaleidoscope_library::hinges()?.first() {
         for cabinet in placed.iter().filter(|c| p.ids.contains(&c.id)) {
-            if kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge) {
-                warnings.push(json!({"cabinet": cabinet.id, "warning": "A door is over 98 inches tall; 5 hinges are listed"}));
+            if let Some(warning) = hinge_warning(&cabinet.front_boxes, hinge) {
+                warnings.push(json!({"cabinet": cabinet.id, "warning": warning}));
             }
         }
         lines.extend(hinge_lines(

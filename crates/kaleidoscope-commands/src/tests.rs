@@ -1590,6 +1590,64 @@ fn report_hardware_merges_selected_shelf_pins_without_journalling() {
 }
 
 #[test]
+fn report_hardware_counts_hinges_and_plates_per_door_and_warns_above_the_last_band() {
+    let mut s = job_session();
+    let base = base_cabinet(&mut s);
+    let tall = empty_base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": tall, "key": "size.height", "value": {"length": nm(110.0)}}),
+    )
+    .unwrap();
+    let report = |s: &mut Session, ids: &[EntityId]| {
+        s.execute("report.hardware", json!({"ids": ids})).unwrap()
+    };
+    let hinge = "Blum Clip Top Blumotion 110°, full overlay";
+    let plate = "Blum Clip mounting plate, 0 mm";
+    let first_rows = |qty| {
+        [
+            json!({"item": hinge, "qty": qty, "spec": plate}),
+            json!({"item": plate, "qty": qty, "spec": plate}),
+        ]
+    };
+    assert_eq!(
+        report(&mut s, &[base]),
+        json!({"lines": [
+        first_rows(2)[0], first_rows(2)[1],
+        {"item": "5 mm shelf pin", "qty": 4, "spec": "5 mm"},
+        {"item": "Hickory Hardware Bar Pulls", "qty": 1, "spec": "128 mm"},
+    ], "warnings": []})
+    );
+
+    for (height, per_door, warns) in [
+        (36.0, 2, false),
+        (36.03125, 3, false),
+        (64.0, 3, false),
+        (64.03125, 4, false),
+        (87.0, 4, false),
+        (87.03125, 5, false),
+        (98.0, 5, false),
+        (98.03125, 5, true),
+    ] {
+        let opening = add_opening(&mut s, tall, &opening_spec("doors", 2, Some(height)));
+        let both = report(&mut s, &[base, tall]);
+        assert_eq!(
+            &both["lines"].as_array().unwrap()[..2],
+            &first_rows(2 + 2 * per_door),
+            "{height} inch doors"
+        );
+        let expected_warnings = if warns {
+            json!([{"cabinet": tall, "warning": "A door is over 98\" tall; 5 hinges are listed per door"}])
+        } else {
+            json!([])
+        };
+        assert_eq!(both["warnings"], expected_warnings, "{height} inch doors");
+        assert_eq!(report(&mut s, &[base])["warnings"], json!([]));
+        s.execute("entity.delete", json!({"id": opening})).unwrap();
+    }
+}
+
+#[test]
 fn report_hardware_merges_pulls_by_spacing_on_generated_fronts() {
     let mut s = job_session();
     let door = base_cabinet(&mut s);

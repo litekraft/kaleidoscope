@@ -47,15 +47,20 @@ pub fn hinge_lines<'a>(
     ]
 }
 
-pub fn hinge_warning<'a>(fronts: impl IntoIterator<Item = &'a FrontBox>, hinge: &Hinge) -> bool {
-    let Some(maximum) = hinge.fit.bands.last().map(|band| band.up_to) else {
-        return false;
-    };
+pub fn hinge_warning(fronts: &[FrontBox], hinge: &Hinge) -> Option<String> {
+    let maximum = hinge.fit.bands.last()?;
     fronts
-        .into_iter()
-        .any(|front| !front.drawer && front.size[1] > maximum)
+        .iter()
+        .any(|front| !front.drawer && front.size[1] > maximum.up_to)
+        .then(|| {
+            format!(
+                "A door is over {} tall; {} hinges are listed per door",
+                maximum.up_to, maximum.hinges,
+            )
+        })
 }
 
+/// All chosen cabinets use the same shelf pin in the MVP, so they share one line.
 pub fn shelf_pin_line(
     shelves: impl IntoIterator<Item = u8>,
     pin: &ShelfPin,
@@ -71,6 +76,7 @@ pub fn shelf_pin_line(
     })
 }
 
+/// The hole spacing for one generated front, shared by the hardware list and 3D view.
 pub fn pull_spacing(front: &FrontBox, pull: &Pull) -> Option<Length> {
     if !front.drawer {
         return Some(Length::from_nm(128_000_000));

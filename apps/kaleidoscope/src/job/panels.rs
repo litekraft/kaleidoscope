@@ -33,7 +33,17 @@ impl Panels {
                 .map(|(number, parts)| (*number, parts.parts.as_slice())),
         );
         let total: u32 = lines.iter().map(|line| line.qty).sum();
-        let warnings: usize = parts.iter().map(|(_, parts)| parts.warnings.len()).sum();
+        let hardware_warnings: Vec<_> = selected
+            .iter()
+            .filter_map(|cabinet| {
+                super::hinge_warning(cabinet).map(|warning| (cabinet.number, warning))
+            })
+            .collect();
+        let warnings = parts
+            .iter()
+            .map(|(_, parts)| parts.warnings.len())
+            .sum::<usize>()
+            + hardware_warnings.len();
         let index = match selection {
             Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
                 placed.iter().position(|c| c.id == id)
@@ -102,13 +112,18 @@ impl Panels {
                             .max_height(height)
                             .show(ui, |ui| {
                                 ui.heading("All panels 3/4\" plywood. Length runs with the grain.");
-                                for (number, parts) in &parts {
-                                    for warning in &parts.warnings {
-                                        ui.colored_label(
-                                            ui.visuals().warn_fg_color,
-                                            format!("Cabinet {number}: {warning}"),
-                                        );
-                                    }
+                                let part_warnings = parts.iter().flat_map(|(number, parts)| {
+                                    parts.warnings.iter().map(move |warning| (number, warning))
+                                });
+                                for (number, warning) in part_warnings.chain(
+                                    hardware_warnings
+                                        .iter()
+                                        .map(|(number, warning)| (number, warning)),
+                                ) {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        format!("Cabinet {number}: {warning}"),
+                                    );
                                 }
                                 egui::Grid::new("panels_table")
                                     .striped(true)
