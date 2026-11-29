@@ -24,7 +24,7 @@ use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3, inspector};
-use crate::view3d::View3d;
+use crate::view3d::{Selection as ViewSelection, SelectionFocus, View3d};
 
 use self::{
     drafts::{Drafts, PropertyDraft},
@@ -157,14 +157,19 @@ impl OpenJob {
                 }
             });
         let selection = self.tree.selection();
-        let tinted = current_placed
-            .iter()
-            .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))
-            .map(|cabinet| cabinet.id)
-            .collect();
-        let selected_part = match selection {
-            Some(Node::Part(id, name)) => Some((id, name)),
-            _ => None,
+        let view_selection = ViewSelection {
+            cabinets: current_placed
+                .iter()
+                .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))
+                .map(|cabinet| cabinet.id)
+                .collect(),
+            focus: match selection {
+                Some(Node::Opening(cabinet, opening)) => {
+                    Some(SelectionFocus::Opening(cabinet, opening))
+                }
+                Some(Node::Part(id, name)) => Some(SelectionFocus::Part(id, name)),
+                _ => None,
+            },
         };
         shell::canvas(ui, |ui| {
             let picked = self.view.ui(
@@ -172,8 +177,7 @@ impl OpenJob {
                 render_state,
                 &job.cabinets,
                 &job.openings,
-                &tinted,
-                selected_part,
+                &view_selection,
             );
             if let Some(picked) = picked {
                 match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
