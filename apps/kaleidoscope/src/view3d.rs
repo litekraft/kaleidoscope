@@ -15,7 +15,7 @@ use eframe::egui_wgpu::RenderState;
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, Placed, Run, layout};
+use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, PartName, Placed, Run, layout};
 use kaleidoscope_report::pull_spacing;
 
 use self::{camera::ViewportCamera, render::Outline};
@@ -56,6 +56,7 @@ fn furnish(
         &BTreeMap::new(),
         &BTreeSet::new(),
         Color32::TRANSPARENT,
+        None,
     )
 }
 
@@ -86,6 +87,7 @@ fn furnish_at(
     starts: &BTreeMap<EntityId, (Bounds, f32)>,
     selected: &BTreeSet<EntityId>,
     accent: Color32,
+    selected_part: Option<(EntityId, PartName)>,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
@@ -100,6 +102,7 @@ fn furnish_at(
     };
     let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
     let mut parts = Vec::new();
+    let mut see_through_parts = Vec::new();
     let mut far = Vec3::ZERO;
     for cabinet in placed.iter_mut() {
         let target = cabinet.bounds;
@@ -149,11 +152,36 @@ fn furnish_at(
         };
         let carcass = tint(BIRCH, 0.10, 0.0);
         let front_face = tint(front, 0.36, 0.15);
-        let carcass = cabinet.part_boxes.iter().map(|b| (b.min, b.size, carcass));
-        let fronts = cabinet
-            .front_boxes
-            .iter()
-            .map(|b| (b.min, b.size, front_face));
+        let selected_name = selected_part
+            .filter(|(id, _)| *id == cabinet.id)
+            .map(|(_, name)| name);
+        let see_through = selected_name
+            .is_some_and(|name| !matches!(name, PartName::Door | PartName::DrawerFront));
+        let carcass = cabinet.part_boxes.iter().map(|b| {
+            let (face, edge) = if selected_name == Some(b.part) {
+                (accent, accent)
+            } else {
+                carcass
+            };
+            (b.min, b.size, (face, edge))
+        });
+        let fronts = cabinet.front_boxes.iter().map(|b| {
+            let name = if b.drawer {
+                PartName::DrawerFront
+            } else {
+                PartName::Door
+            };
+            let mut colour = if selected_name == Some(name) {
+                (accent, accent)
+            } else {
+                front_face
+            };
+            if see_through {
+                colour.0[3] = 0.24;
+                colour.1[3] = 0.24;
+            }
+            (b.min, b.size, colour)
+        });
         let pulls = cabinet
             .front_boxes
             .iter()
@@ -162,7 +190,15 @@ fn furnish_at(
                 Some(pull_boxes(front, spacing, cabinet.run, target.size[1]))
             })
             .flatten()
-            .map(|(min, size)| (min, size, (pull_face, shade(pull_face))));
+            .map(|(min, size)| {
+                let mut face = pull_face;
+                let mut edge = shade(pull_face);
+                if see_through {
+                    face[3] = 0.24;
+                    edge[3] = 0.24;
+                }
+                (min, size, (face, edge))
+            });
         for (min, size, (face, edge)) in carcass.chain(fronts).chain(pulls) {
             let part = Instance {
                 face,
@@ -172,10 +208,15 @@ fn furnish_at(
             far = far
                 .max(Vec3::from(min.map(inches)) + Vec3::from(size.map(inches)))
                 .max(Vec3::from(part.min) + Vec3::from(part.size));
-            parts.push(part);
+            if face[3] < 1.0 {
+                see_through_parts.push(part);
+            } else {
+                parts.push(part);
+            }
         }
         cabinet.bounds = interpolate_bounds(from, target, progress);
     }
+    parts.extend(see_through_parts);
     let shadows = shadows(placed, theme);
     (room(far, theme), shadows, parts)
 }
@@ -424,6 +465,7 @@ impl View3d {
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
         selected: &BTreeSet<EntityId>,
+        selected_part: Option<(EntityId, PartName)>,
     ) -> Option<Option<EntityId>> {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
@@ -498,6 +540,7 @@ impl View3d {
                 &starts,
                 selected,
                 ui.visuals().selection.stroke.color,
+                selected_part,
             );
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
@@ -942,6 +985,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeSet::from([id]),
             accent,
+            None,
         );
         let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
         assert_eq!(placed[0].front_boxes.len(), 1);
@@ -963,6 +1007,41 @@ mod tests {
     }
 
     #[test]
+    fn selected_interior_part_is_accented_and_fronts_and_pulls_are_transparent() {
+        let cabinets = kitchen([base()]);
+        let openings = openings([opening("doors", 2)]);
+        let id = *cabinets.keys().next().unwrap();
+        let accent = Color32::from_rgb(0, 128, 255);
+        let mut placed = layout(&cabinets, &openings);
+        let (_, _, parts) = furnish_at(
+            &mut placed,
+            Theme::Light,
+            &BTreeMap::new(),
+            &BTreeSet::from([id]),
+            accent,
+            Some((id, PartName::Shelf)),
+        );
+        let shelf = placed[0]
+            .part_boxes
+            .iter()
+            .find(|part| part.part == PartName::Shelf)
+            .unwrap();
+        let selected = parts
+            .iter()
+            .find(|part| part.min == shelf.min.map(inches))
+            .unwrap();
+        assert_eq!(selected.face, [0.0, 128.0 / 255.0, 1.0, 1.0]);
+        let fronts: Vec<_> = parts.iter().filter(|part| part.face[3] < 1.0).collect();
+        assert_eq!(fronts.len(), 8);
+        assert!(fronts.iter().all(|part| part.face[3] == 0.24));
+        assert!(
+            parts[..parts.len() - fronts.len()]
+                .iter()
+                .any(|part| part.face[3] == 1.0 && part.face != selected.face)
+        );
+    }
+
+    #[test]
     fn dark_selection_keeps_birch_and_gently_darkens_fronts() {
         let cabinets = kitchen([base(), base()]);
         let openings = openings([opening("doors", 2)]);
@@ -975,6 +1054,7 @@ mod tests {
             &BTreeMap::new(),
             &BTreeSet::from([id]),
             Color32::from_rgb(190, 183, 226),
+            None,
         );
         let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
         assert_eq!(placed[0].front_boxes.len(), 2);
@@ -1127,7 +1207,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    view.ui(ui, None, cabinets, &openings, &BTreeSet::new());
+                    view.ui(ui, None, cabinets, &openings, &BTreeSet::new(), None);
                 },
             );
             output.textures_delta.clear();
@@ -1325,7 +1405,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new());
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new(), None);
                 },
                 (View3d::default(), cabinets),
             );
@@ -1363,7 +1443,14 @@ mod tests {
             .build_ui_state(
                 move |ui, view: &mut View3d| {
                     ui.allocate_ui(vec2(200.0, 200.0), |ui| {
-                        view.ui(ui, None, &cabinets, &BTreeMap::new(), &BTreeSet::new());
+                        view.ui(
+                            ui,
+                            None,
+                            &cabinets,
+                            &BTreeMap::new(),
+                            &BTreeSet::new(),
+                            None,
+                        );
                     });
                 },
                 View3d::default(),
@@ -1375,9 +1462,14 @@ mod tests {
         let cabinets = kitchen([base()]);
         let mut app = Harness::builder().build_ui_state(
             move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
-                if let Some(clicked) =
-                    view.ui(ui, None, &cabinets, &BTreeMap::new(), &BTreeSet::new())
-                {
+                if let Some(clicked) = view.ui(
+                    ui,
+                    None,
+                    &cabinets,
+                    &BTreeMap::new(),
+                    &BTreeSet::new(),
+                    None,
+                ) {
                     *pick = Some(clicked);
                 }
             },
@@ -1428,7 +1520,7 @@ mod tests {
         let id = EntityId::from_u128(2);
         let mut app = Harness::builder().with_step_dt(1.0 / 60.0).build_ui_state(
             move |ui, (view, selected): &mut (View3d, BTreeSet<EntityId>)| {
-                view.ui(ui, None, &cabinets, &BTreeMap::new(), selected);
+                view.ui(ui, None, &cabinets, &BTreeMap::new(), selected, None);
             },
             (View3d::default(), BTreeSet::new()),
         );
@@ -1552,6 +1644,7 @@ mod tests {
                         &cabinets,
                         &BTreeMap::new(),
                         &BTreeSet::new(),
+                        None,
                     );
                     if let Some(point) = overlay {
                         ui.place(
@@ -1714,7 +1807,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new());
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new(), None);
                 },
                 (View3d::default(), small.clone()),
             );

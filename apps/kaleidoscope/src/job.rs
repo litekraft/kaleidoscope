@@ -162,10 +162,19 @@ impl OpenJob {
             .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))
             .map(|cabinet| cabinet.id)
             .collect();
+        let selected_part = match selection {
+            Some(Node::Part(id, name)) => Some((id, name)),
+            _ => None,
+        };
         shell::canvas(ui, |ui| {
-            let picked = self
-                .view
-                .ui(ui, render_state, &job.cabinets, &job.openings, &tinted);
+            let picked = self.view.ui(
+                ui,
+                render_state,
+                &job.cabinets,
+                &job.openings,
+                &tinted,
+                selected_part,
+            );
             if let Some(picked) = picked {
                 match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
                     Some(cabinet) => self.tree.reveal_cabinet(cabinet),
