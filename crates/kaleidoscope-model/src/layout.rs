@@ -37,6 +37,8 @@ pub struct Placed<'a> {
     pub bounds: Bounds,
     /// Each piece of each listed part, in the list's order.
     pub part_boxes: Vec<PartBox>,
+    /// Opening IDs in the order used by `FrontBox::opening_index`.
+    pub opening_ids: Vec<EntityId>,
     /// Each door and drawer front on the face of its box, top to bottom.
     pub front_boxes: Vec<FrontBox>,
     skipped_fronts: bool,
@@ -97,8 +99,9 @@ pub fn layout<'a>(
         .map(|((id, (cabinet, run, span)), number)| {
             let size = cabinet.spec.size;
             let min = [span.left, cabinet.spec.elevation, Length::ZERO];
-            let stack = stacks.get(&id).map_or(&[][..], Vec::as_slice);
-            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(min, stack);
+            let (opening_ids, stack): (Vec<_>, Vec<_>) =
+                stacks.get(&id).into_iter().flatten().copied().unzip();
+            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(min, &stack);
             Placed {
                 id,
                 cabinet,
@@ -109,6 +112,7 @@ pub fn layout<'a>(
                     size: [size.width, size.height, size.depth],
                 },
                 part_boxes: cabinet.spec.boxes(min),
+                opening_ids,
                 front_boxes,
                 skipped_fronts,
             }
@@ -117,14 +121,17 @@ pub fn layout<'a>(
 }
 
 /// Each cabinet's openings, top to bottom.
-fn stacks(openings: &BTreeMap<EntityId, Opening>) -> BTreeMap<EntityId, Vec<&Opening>> {
-    let mut stacks: BTreeMap<EntityId, Vec<&Opening>> = BTreeMap::new();
-    for opening in openings.values() {
-        stacks.entry(opening.cabinet).or_default().push(opening);
+fn stacks(openings: &BTreeMap<EntityId, Opening>) -> BTreeMap<EntityId, Vec<(EntityId, &Opening)>> {
+    let mut stacks = BTreeMap::<_, Vec<_>>::new();
+    for (&id, opening) in openings {
+        stacks
+            .entry(opening.cabinet)
+            .or_default()
+            .push((id, opening));
     }
     for stack in stacks.values_mut() {
         // Stable, so openings that share a position, as two people adding at once can, stay in ID order.
-        stack.sort_by(|a, b| a.position.cmp(&b.position));
+        stack.sort_by(|(_, a), (_, b)| a.position.cmp(&b.position));
     }
     stacks
 }
