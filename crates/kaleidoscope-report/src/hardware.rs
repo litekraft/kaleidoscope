@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use kaleidoscope_core::Length;
-use kaleidoscope_library::{Hinge, Pull, ShelfPin, Slide};
+use kaleidoscope_doc::EntityId;
+use kaleidoscope_library::{Hinge, LibraryError, Pull, ShelfPin, Slide};
 use kaleidoscope_model::{FrontBox, Placed};
 use serde::Serialize;
 
@@ -10,6 +11,71 @@ pub struct HardwareLine {
     pub item: String,
     pub qty: u32,
     pub spec: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HardwareWarning {
+    pub cabinet: EntityId,
+    pub number: u32,
+    pub warning: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HardwareReport {
+    pub lines: Vec<HardwareLine>,
+    pub warnings: Vec<HardwareWarning>,
+}
+
+/// Lists hardware and cabinet-specific warnings for the already placed selection.
+pub fn hardware_report<'a, 'job: 'a>(
+    cabinets: impl IntoIterator<Item = &'a Placed<'job>>,
+) -> Result<HardwareReport, LibraryError> {
+    let cabinets: Vec<_> = cabinets.into_iter().collect();
+    let mut report = HardwareReport {
+        lines: Vec::new(),
+        warnings: Vec::new(),
+    };
+    if let Some(hinge) = kaleidoscope_library::hinges()?.first() {
+        for cabinet in &cabinets {
+            if let Some(warning) = hinge_warning(&cabinet.front_boxes, hinge) {
+                report.warnings.push(HardwareWarning {
+                    cabinet: cabinet.id,
+                    number: cabinet.number,
+                    warning,
+                });
+            }
+        }
+        report.lines.extend(hinge_lines(
+            cabinets.iter().flat_map(|c| &c.front_boxes),
+            hinge,
+        ));
+    }
+    if let Some(slide) = kaleidoscope_library::slides()?.first() {
+        for cabinet in &cabinets {
+            if let Some(warning) = drawer_warning(cabinet, slide) {
+                report.warnings.push(HardwareWarning {
+                    cabinet: cabinet.id,
+                    number: cabinet.number,
+                    warning: warning.to_owned(),
+                });
+            }
+        }
+        report
+            .lines
+            .extend(drawer_lines(cabinets.iter().copied(), slide));
+    }
+    if let Some(pin) = kaleidoscope_library::shelf_pins()?.first()
+        && let Some(line) = shelf_pin_line(cabinets.iter().map(|c| c.cabinet.spec.shelves), pin)
+    {
+        report.lines.push(line);
+    }
+    if let Some(pull) = kaleidoscope_library::pulls()?.first() {
+        report.lines.extend(pull_lines(
+            cabinets.iter().flat_map(|c| &c.front_boxes),
+            pull,
+        ));
+    }
+    Ok(report)
 }
 
 pub fn hinge_lines<'a>(
