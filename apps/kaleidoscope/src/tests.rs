@@ -142,12 +142,18 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "    1 Base, 1 door", "      Box"]
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base, 1 door",
+            "      Box",
+            "      Hardware",
+        ]
     );
 
     click(&mut app, "Unfold Box");
     assert_eq!(
-        &tree(&app)[4..],
+        &tree(&app)[4..11],
         [
             "        Side",
             "        Bottom",
@@ -173,6 +179,64 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
         );
     }
     assert!(app.query_all_by_role(Role::TextInput).next().is_none());
+}
+
+#[test]
+fn hardware_starts_folded_and_an_item_has_a_read_only_inspector() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(
+        tree(&app),
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base, 1 door",
+            "      Box",
+            "      Hardware",
+        ]
+    );
+
+    click(&mut app, "Unfold Hardware");
+    assert_eq!(
+        &tree(&app)[5..],
+        [
+            "        Blum Clip Top Blumotion 110°, full overlay",
+            "        Blum Clip mounting plate, 0 mm",
+            "        5 mm shelf pin",
+            "        Hickory Hardware Bar Pulls",
+        ]
+    );
+    select(&mut app, "Blum Clip Top Blumotion 110°, full overlay");
+    assert_eq!(
+        selected(&app),
+        ["Blum Clip Top Blumotion 110°, full overlay"]
+    );
+    for label in ["Qty: 2", "Spec: Blum Clip mounting plate, 0 mm"] {
+        assert!(
+            app.query_by_role_and_label(Role::Label, label).is_some(),
+            "missing {label}"
+        );
+    }
+    assert!(app.query_all_by_role(Role::TextInput).next().is_none());
+}
+
+#[test]
+fn undo_that_reorders_hardware_clears_the_item_selection() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Shelves", "0");
+    click(&mut app, "Unfold Hardware");
+    select(&mut app, "Hickory Hardware Bar Pulls");
+    assert_eq!(selected(&app), ["Hickory Hardware Bar Pulls"]);
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+
+    assert_eq!(selected(&app), Vec::<String>::new());
+    assert!(shows(&app, "Name"), "the inspector returned to the job");
 }
 
 #[test]
@@ -234,6 +298,7 @@ fn the_sidebar_header_offers_a_direct_way_to_add_another_cabinet() {
             "  Base run",
             "    1 Base, 1 door",
             "      Box",
+            "      Hardware",
             "  Wall run",
             "    2 Wall, 2 doors"
         ]
@@ -310,6 +375,7 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
             "  Base run",
             "    ⚠ 1 Base, 1 door",
             "      Box",
+            "      Hardware",
             "  Wall run",
             "    2 Wall, 2 doors"
         ]
@@ -774,7 +840,13 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(
         tree(&app),
-        ["Kitchen", "  Base run", "    1 Base, 1 door", "      Box"],
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base, 1 door",
+            "      Box",
+            "      Hardware",
+        ],
         "one undo reverts an expression, which was one undo step"
     );
     select(&mut app, "1 Base, 1 door");
@@ -882,16 +954,16 @@ fn selecting_a_cabinet_opens_it_and_folds_the_previous_cabinet() {
     ];
     assert_eq!(tree(&app), closed);
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(tree(&app)[3], "      Box");
+    assert_eq!(&tree(&app)[3..5], ["      Box", "      Hardware"]);
     select(&mut app, "2 Base, 2 doors");
     assert_eq!(tree(&app)[..4], closed);
-    assert_eq!(&tree(&app)[4..], ["      Box"]);
+    assert_eq!(&tree(&app)[4..], ["      Box", "      Hardware"]);
     click(&mut app, "Fold 2 Base, 2 doors");
     assert_eq!(selected(&app), ["2 Base, 2 doors"]);
     assert_eq!(tree(&app), closed);
     click(&mut app, "Unfold 1 Base, 1 door");
     assert_eq!(selected(&app), ["2 Base, 2 doors"]);
-    assert_eq!(tree(&app)[3], "      Box");
+    assert_eq!(&tree(&app)[3..5], ["      Box", "      Hardware"]);
 }
 
 #[test]

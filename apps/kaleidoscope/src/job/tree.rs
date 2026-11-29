@@ -9,6 +9,8 @@ use eframe::egui::{
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{PartName, Placed, Run};
 
+use super::hardware::hardware_items;
+
 use crate::theme::{SPACE_1, SPACE_3};
 
 /// How far each level sits in from the one above it, which is also the width of a node's arrow.
@@ -20,6 +22,8 @@ pub enum Node {
     Run(Run),
     Cabinet(EntityId),
     Box(EntityId),
+    Hardware(EntityId),
+    HardwareItem(EntityId, usize),
     Part(EntityId, PartName),
 }
 
@@ -28,7 +32,11 @@ impl Node {
         match self {
             Self::Kitchen => true,
             Self::Run(run) => cabinet.run == run,
-            Self::Cabinet(id) | Self::Box(id) | Self::Part(id, _) => cabinet.id == id,
+            Self::Cabinet(id)
+            | Self::Box(id)
+            | Self::Hardware(id)
+            | Self::HardwareItem(id, _)
+            | Self::Part(id, _) => cabinet.id == id,
         }
     }
 
@@ -41,6 +49,7 @@ impl Node {
 pub struct Tree {
     /// `None` is nothing selected, which is how a job opens.
     selection: Option<Node>,
+    hardware_selection: Option<(EntityId, String, String)>,
     reveal: Option<EntityId>,
     toggled: HashSet<Node>,
 }
@@ -81,7 +90,22 @@ impl Tree {
         self.selection = self.selection.filter(|&node| match node {
             Node::Kitchen => true,
             Node::Run(run) => has_run(run),
-            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
+            Node::Cabinet(id) | Node::Box(id) | Node::Hardware(id) => {
+                placed.iter().any(|c| c.id == id)
+            }
+            Node::HardwareItem(id, index) => placed
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| hardware_items(c).into_iter().nth(index))
+                .is_some_and(|item| {
+                    self.hardware_selection.as_ref().is_some_and(
+                        |(selected_id, selected_item, selected_spec)| {
+                            *selected_id == id
+                                && item.item == *selected_item
+                                && item.spec == *selected_spec
+                        },
+                    )
+                }),
             Node::Part(id, name) => placed
                 .iter()
                 .any(|c| c.id == id && c.parts().parts.iter().any(|part| part.name == name)),
@@ -89,8 +113,10 @@ impl Tree {
         self.toggled.retain(|&node| match node {
             Node::Kitchen => !runs.is_empty(),
             Node::Run(run) => has_run(run),
-            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
-            Node::Part(..) => false,
+            Node::Cabinet(id) | Node::Box(id) | Node::Hardware(id) => {
+                placed.iter().any(|c| c.id == id)
+            }
+            Node::HardwareItem(..) | Node::Part(..) => false,
         });
 
         if !self.row(ui, Node::Kitchen, 0, kitchen, !runs.is_empty()) {
@@ -133,10 +159,36 @@ impl Tree {
                                 );
                             }
                         }
+                        let items = hardware_items(cabinet);
+                        if self.row(
+                            ui,
+                            Node::Hardware(cabinet.id),
+                            3,
+                            "Hardware",
+                            !items.is_empty(),
+                        ) {
+                            for (index, item) in items.iter().enumerate() {
+                                self.row(
+                                    ui,
+                                    Node::HardwareItem(cabinet.id, index),
+                                    4,
+                                    &item.item,
+                                    false,
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
+        self.hardware_selection = match self.selection {
+            Some(Node::HardwareItem(id, index)) => placed
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| hardware_items(c).into_iter().nth(index))
+                .map(|item| (id, item.item, item.spec)),
+            _ => None,
+        };
     }
 
     /// One node's row, `depth` levels below Kitchen. A node with children carries an arrow that folds them away without selecting it. Returns whether its children show.
