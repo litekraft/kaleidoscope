@@ -1171,9 +1171,7 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
         ]
     );
 
-    let side = |qty, depth, cabinets: &[u32]| {
-        line("Side, notch 4\" × 3\"", qty, 34.5, depth, "Front", cabinets)
-    };
+    let side = |qty, depth, cabinets: &[u32]| line("Side", qty, 34.5, depth, "Front", cabinets);
     let [bottom, front, rear, back, toe, shelf, door_front] = [
         line("Bottom", 1, 22.5, 23.25, "Front", &[1]),
         line("Front stretcher", 1, 22.5, 4.0, "Front", &[1]),
