@@ -97,6 +97,9 @@ impl Panels {
             });
         });
         if self.open {
+            let panels_table = panels_table(selected.len() > 1, &lines);
+            let hardware_table = hardware_table(&hardware);
+            work_area.min.x = work_area.min.x.max(ui.max_rect().min.x);
             work_area.max.y -= ui.min_rect().height();
             let frame = Frame::popup(ui.style());
             let margin = frame.total_margin().sum();
@@ -118,16 +121,20 @@ impl Panels {
                             .min_scrolled_width(width)
                             .max_height(height)
                             .show(ui, |ui| {
+                                if ui.button("Copy").clicked() {
+                                    ui.ctx()
+                                        .copy_text(copy_tables(&panels_table, &hardware_table));
+                                }
                                 ui.horizontal_top(|ui| {
                                     ui.vertical(|ui| {
                                         ui.heading(
                                             "All panels 3/4\" plywood. Length runs with the grain.",
                                         );
-                                        panels_table(ui, selected.len() > 1, &lines);
+                                        table_ui(ui, &panels_table);
                                     });
                                     ui.vertical(|ui| {
                                         ui.heading("Hardware");
-                                        hardware_table(ui, &hardware);
+                                        table_ui(ui, &hardware_table);
                                     });
                                 });
                                 let part_warnings = parts.iter().flat_map(|(number, parts)| {
@@ -157,52 +164,115 @@ impl Panels {
     }
 }
 
-fn panels_table(ui: &mut Ui, has_cabinets: bool, lines: &[kaleidoscope_report::PanelLine]) {
-    egui::Grid::new("panels_table")
-        .striped(true)
-        .show(ui, |ui| {
-            for heading in ["Part", "Qty", "Length", "Width", "Band"] {
-                ui.strong(heading);
-            }
-            if has_cabinets {
-                ui.strong("Cabinets");
-            }
-            ui.end_row();
-            for line in lines {
-                ui.label(&line.part);
-                ui.label(line.qty.to_string());
-                ui.label(RichText::new(line.length.to_string()).monospace())
-                    .on_hover_text(line.length.to_exact_string());
-                ui.label(RichText::new(line.width.to_string()).monospace())
-                    .on_hover_text(line.width.to_exact_string());
-                ui.label(line.band);
-                if has_cabinets {
-                    ui.label(
-                        line.cabinets
-                            .iter()
-                            .map(u32::to_string)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                }
-                ui.end_row();
-            }
-        });
+struct DisplayTable {
+    id: &'static str,
+    headings: Vec<&'static str>,
+    rows: Vec<Vec<Cell>>,
 }
 
-fn hardware_table(ui: &mut Ui, lines: &[HardwareLine]) {
-    egui::Grid::new("hardware_table")
-        .striped(true)
-        .show(ui, |ui| {
-            for heading in ["Item", "Qty", "Spec"] {
-                ui.strong(heading);
+struct Cell {
+    text: String,
+    exact: Option<String>,
+}
+
+impl Cell {
+    fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            exact: None,
+        }
+    }
+
+    fn length(length: kaleidoscope_core::Length) -> Self {
+        Self {
+            text: length.to_string(),
+            exact: Some(length.to_exact_string()),
+        }
+    }
+}
+
+fn panels_table(has_cabinets: bool, lines: &[kaleidoscope_report::PanelLine]) -> DisplayTable {
+    let mut headings = vec!["Part", "Qty", "Length", "Width", "Band"];
+    if has_cabinets {
+        headings.push("Cabinets");
+    }
+    let rows = lines
+        .iter()
+        .map(|line| {
+            let mut row = vec![
+                Cell::text(&line.part),
+                Cell::text(line.qty.to_string()),
+                Cell::length(line.length),
+                Cell::length(line.width),
+                Cell::text(line.band),
+            ];
+            if has_cabinets {
+                row.push(Cell::text(
+                    line.cabinets
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ));
+            }
+            row
+        })
+        .collect();
+    DisplayTable {
+        id: "panels_table",
+        headings,
+        rows,
+    }
+}
+
+fn hardware_table(lines: &[HardwareLine]) -> DisplayTable {
+    DisplayTable {
+        id: "hardware_table",
+        headings: vec!["Item", "Qty", "Spec"],
+        rows: lines
+            .iter()
+            .map(|line| {
+                vec![
+                    Cell::text(&line.item),
+                    Cell::text(line.qty.to_string()),
+                    Cell::text(&line.spec),
+                ]
+            })
+            .collect(),
+    }
+}
+
+fn table_ui(ui: &mut Ui, table: &DisplayTable) {
+    egui::Grid::new(table.id).striped(true).show(ui, |ui| {
+        for &heading in &table.headings {
+            ui.strong(heading);
+        }
+        ui.end_row();
+        for row in &table.rows {
+            for cell in row {
+                if let Some(exact) = &cell.exact {
+                    ui.label(RichText::new(&cell.text).monospace())
+                        .on_hover_text(exact);
+                } else {
+                    ui.label(&cell.text);
+                }
             }
             ui.end_row();
-            for line in lines {
-                ui.label(&line.item);
-                ui.label(line.qty.to_string());
-                ui.label(&line.spec);
-                ui.end_row();
-            }
-        });
+        }
+    });
+}
+
+fn copy_tables(panels: &DisplayTable, hardware: &DisplayTable) -> String {
+    [panels, hardware]
+        .into_iter()
+        .flat_map(|table| {
+            std::iter::once(table.headings.join("\t")).chain(table.rows.iter().map(|row| {
+                row.iter()
+                    .map(|cell| cell.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            }))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

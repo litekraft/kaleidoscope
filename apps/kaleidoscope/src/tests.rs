@@ -266,6 +266,7 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
+    assert!(shows(&app, "Copy"));
     click(&mut app, "Panels · 9 · 1 cabinet");
     click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
@@ -280,6 +281,52 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
+}
+
+#[test]
+fn copy_sends_the_displayed_panels_then_hardware_as_tsv() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Panels · 9 · 1 cabinet");
+    app.get_by_role_and_label(Role::Button, "Copy").click();
+    app.step();
+
+    let commands = &app.output().platform_output.commands;
+    let copied = commands.iter().find_map(|command| match command {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+        _ => None,
+    });
+    assert_eq!(
+        copied,
+        Some(
+            "Part\tQty\tLength\tWidth\tBand\nSide\t2\t34 1/2\"\t23 1/4\"\tFront\nBottom\t1\t22 1/2\"\t23 1/4\"\tFront\nFront stretcher\t1\t22 1/2\"\t4\"\tFront\nRear stretcher\t1\t22 1/2\"\t4\"\t—\nBack\t1\t30 1/2\"\t24\"\t—\nToe kick\t1\t22 1/2\"\t4\"\t—\nShelf\t1\t22 7/16\"\t22 3/4\"\tFront\nDoor\t1\t30 3/8\"\t23 7/8\"\tAll 4\nItem\tQty\tSpec\nBlum Clip Top Blumotion 110°, full overlay\t2\tBlum Clip mounting plate, 0 mm\nBlum Clip mounting plate, 0 mm\t2\tBlum Clip mounting plate, 0 mm\n5 mm shelf pin\t4\t5 mm\nHickory Hardware Bar Pulls\t1\t128 mm"
+        )
+    );
+}
+
+#[test]
+fn copied_panels_include_the_visible_cabinet_column_for_multiple_cabinets() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Panels · 18 · 2 cabinets");
+    app.get_by_role_and_label(Role::Button, "Copy").click();
+    app.step();
+
+    let copied = app
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        });
+    let copied = copied.expect("Copy sends a clipboard command");
+    assert!(copied.starts_with("Part\tQty\tLength\tWidth\tBand\tCabinets\n"));
+    assert!(copied.contains("Side\t4\t34 1/2\"\t23 1/4\"\tFront\t1, 2"));
 }
 
 #[test]
