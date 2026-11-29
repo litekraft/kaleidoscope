@@ -211,6 +211,7 @@ impl Outline {
 /// The view's pipelines, buffers and texture.
 struct Gpu {
     faces: wgpu::RenderPipeline,
+    see_through_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
     bind: wgpu::BindGroup,
@@ -343,7 +344,8 @@ impl Gpu {
                         entry: (&str, &str),
                         vertex: wgpu::VertexBufferLayout,
                         cull_mode: Option<wgpu::Face>,
-                        bias: wgpu::DepthBiasState| {
+                        bias: wgpu::DepthBiasState,
+                        depth_write: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
@@ -366,7 +368,7 @@ impl Gpu {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(true),
+                    depth_write_enabled: Some(depth_write),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: wgpu::StencilState::default(),
                     bias,
@@ -404,6 +406,19 @@ impl Gpu {
                 slope_scale: 2.0,
                 clamp: 0.0,
             },
+            true,
+        );
+        let see_through_faces = pipeline(
+            "view3d see-through faces",
+            ("vs_face", "fs_face"),
+            wgpu::VertexBufferLayout {
+                array_stride: size_of::<FaceVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &face_attributes,
+            },
+            Some(wgpu::Face::Back),
+            wgpu::DepthBiasState::default(),
+            false,
         );
         let edges = pipeline(
             "view3d edges",
@@ -415,6 +430,7 @@ impl Gpu {
             },
             None,
             wgpu::DepthBiasState::default(),
+            true,
         );
         let (face_vertices, face_indices) = cube_faces();
         let edge_vertices = cube_edges();
@@ -427,6 +443,7 @@ impl Gpu {
         };
         Gpu {
             faces,
+            see_through_faces,
             edges,
             uniforms,
             bind,
@@ -537,17 +554,30 @@ impl Gpu {
             // The room comes first in the buffer, and only the parts after it have edges.
             let first_shadow = scene.room.len() as u32;
             let first_part = first_shadow + scene.shadows.len() as u32;
+            let opaque_parts = scene
+                .parts
+                .iter()
+                .take_while(|part| part.face[3] >= 1.0)
+                .count() as u32;
+            let first_transparent = first_part + opaque_parts;
             let count = first_part + scene.parts.len() as u32;
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             pass.set_pipeline(&self.faces);
             pass.set_vertex_buffer(0, self.face_vertices.slice(..));
             pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(0..self.face_index_count, 0, 0..count);
+            pass.draw_indexed(0..self.face_index_count, 0, 0..first_transparent);
             pass.set_pipeline(&self.edges);
             pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
-            pass.draw(0..self.edge_vertex_count, first_part..count);
+            pass.draw(0..self.edge_vertex_count, first_part..first_transparent);
+            if first_transparent < count {
+                pass.set_pipeline(&self.see_through_faces);
+                pass.set_vertex_buffer(0, self.face_vertices.slice(..));
+                pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..self.face_index_count, 0, first_transparent..count);
+            }
             if let Some(outline) = &scene.outline {
+                pass.set_pipeline(&self.edges);
                 pass.set_vertex_buffer(0, self.outline_vertices.slice(..));
                 pass.draw(0..outline.vertices.len() as u32, count..count + 1);
             }
