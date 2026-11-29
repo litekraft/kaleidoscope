@@ -1901,6 +1901,7 @@ name = "kaleidoscope-report"
 version = "0.0.1"
 dependencies = [
  "kaleidoscope-core",
+ "kaleidoscope-doc",
  "kaleidoscope-library",
  "kaleidoscope-model",
  "serde",

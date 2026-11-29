@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 kaleidoscope-core = { workspace = true }
+kaleidoscope-doc = { workspace = true }
 kaleidoscope-model = { workspace = true }
 kaleidoscope-library = { workspace = true }
 serde = { workspace = true }

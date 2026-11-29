@@ -251,6 +251,11 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
         &app,
         "All panels 3/4\" plywood. Length runs with the grain."
     ));
+    assert!(shows(&app, "Hardware · 9"));
+    assert!(shows(&app, "Item"));
+    assert!(shows(&app, "Spec"));
+    assert!(shows(&app, "5 mm shelf pin"));
+    assert!(shows(&app, "5 mm"));
     assert!(shows(&app, "Part"));
     assert!(shows(&app, "Qty"));
     for label in ["Side", "Door", "30 3/8\"", "23 7/8\"", "All 4"] {
@@ -290,11 +295,13 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
     assert!(shows(&app, "Cabinet 1: A door is wider than 24 inches"));
     assert!(shows(&app, "29 7/8\""));
 
+    click(&mut app, "Panels · 9 · 1 warning · 1 Base, 1 door");
     click(&mut app, "+ Add a cabinet");
     click(&mut app, "Wall, 2 doors");
     assert_eq!(panels_label(&app), "Panels · 18 · 1 warning · 2 cabinets");
     select(&mut app, "Wall run");
     assert_eq!(panels_label(&app), "Panels · 9 · 1 cabinet");
+    click(&mut app, "Panels · 9 · 1 cabinet");
     assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
     assert_eq!(
         tree(&app),
@@ -308,11 +315,33 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
         ]
     );
 
+    click(&mut app, "Panels · 9 · 1 cabinet");
     select(&mut app, "⚠ 1 Base, 1 door");
     commit_text_field(&mut app, "Width", "18\"");
     assert_eq!(selected(&app), ["1 Base, 1 door"]);
     assert_eq!(panels_label(&app), "Panels · 9 · 1 Base, 1 door");
     assert!(!shows(&app, "Cabinet 1: A door is wider than 24 inches"));
+}
+
+#[test]
+fn the_hardware_total_and_table_follow_the_cabinet_selection() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    assert!(shows(&app, "Hardware · 18"));
+
+    select(&mut app, "1 Base, 1 door");
+    assert!(shows(&app, "Hardware · 9"));
+    let ribbon = panels_label(&app);
+    click(&mut app, &ribbon);
+    assert!(!shows(&app, "Cabinets"));
+    assert!(shows(&app, "5 mm shelf pin"));
+
+    select(&mut app, "Base run");
+    assert!(shows(&app, "Hardware · 18"));
+    assert!(shows(&app, "Cabinets"));
+    assert!(shows(&app, "1, 2"));
 }
 
 #[test]
