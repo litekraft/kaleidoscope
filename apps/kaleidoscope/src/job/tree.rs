@@ -19,6 +19,8 @@ pub enum Node {
     Kitchen,
     Run(Run),
     Cabinet(EntityId),
+    Front(EntityId),
+    Opening(EntityId, EntityId),
     Box(EntityId),
     Part(EntityId, PartName),
 }
@@ -28,12 +30,15 @@ impl Node {
         match self {
             Self::Kitchen => true,
             Self::Run(run) => cabinet.run == run,
-            Self::Cabinet(id) | Self::Box(id) | Self::Part(id, _) => cabinet.id == id,
+            Self::Cabinet(id) | Self::Front(id) | Self::Box(id) | Self::Part(id, _) => {
+                cabinet.id == id
+            }
+            Self::Opening(id, _) => cabinet.id == id,
         }
     }
 
     fn starts_open(self) -> bool {
-        matches!(self, Self::Kitchen | Self::Run(_))
+        matches!(self, Self::Kitchen | Self::Run(_) | Self::Front(_))
     }
 }
 
@@ -81,7 +86,12 @@ impl Tree {
         self.selection = self.selection.filter(|&node| match node {
             Node::Kitchen => true,
             Node::Run(run) => has_run(run),
-            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
+            Node::Cabinet(id) | Node::Front(id) | Node::Box(id) => {
+                placed.iter().any(|c| c.id == id)
+            }
+            Node::Opening(cabinet, id) => placed
+                .iter()
+                .any(|c| c.id == cabinet && c.opening_ids.contains(&id)),
             Node::Part(id, name) => placed
                 .iter()
                 .any(|c| c.id == id && c.parts().parts.iter().any(|part| part.name == name)),
@@ -89,8 +99,10 @@ impl Tree {
         self.toggled.retain(|&node| match node {
             Node::Kitchen => !runs.is_empty(),
             Node::Run(run) => has_run(run),
-            Node::Cabinet(id) | Node::Box(id) => placed.iter().any(|c| c.id == id),
-            Node::Part(..) => false,
+            Node::Cabinet(id) | Node::Front(id) | Node::Box(id) => {
+                placed.iter().any(|c| c.id == id)
+            }
+            Node::Opening(..) | Node::Part(..) => false,
         });
 
         if !self.row(ui, Node::Kitchen, 0, kitchen, !runs.is_empty()) {
@@ -109,6 +121,23 @@ impl Tree {
                         format!("⚠ {label}")
                     };
                     if self.row(ui, Node::Cabinet(cabinet.id), 2, &label, true) {
+                        if self.row(
+                            ui,
+                            Node::Front(cabinet.id),
+                            3,
+                            "Front",
+                            !cabinet.opening_ids.is_empty(),
+                        ) {
+                            for (number, id) in cabinet.opening_ids.iter().enumerate() {
+                                self.row(
+                                    ui,
+                                    Node::Opening(cabinet.id, *id),
+                                    4,
+                                    &format!("Opening {}", number + 1),
+                                    false,
+                                );
+                            }
+                        }
                         let mut box_parts = parts
                             .parts
                             .iter()
