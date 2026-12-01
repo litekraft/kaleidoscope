@@ -21,6 +21,18 @@ use kaleidoscope_report::pull_spacing;
 use self::{camera::ViewportCamera, render::Outline};
 use crate::theme::SPACE_4;
 
+#[derive(Default)]
+pub(super) struct Selection {
+    pub(super) cabinets: BTreeSet<EntityId>,
+    pub(super) focus: Option<SelectionFocus>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SelectionFocus {
+    Opening(EntityId, EntityId),
+    Part(EntityId, PartName),
+}
+
 /// One box, in inches: x along the wall, y up from the floor, z out from the wall.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -54,9 +66,8 @@ fn furnish(
         &mut layout(cabinets, openings),
         theme,
         &BTreeMap::new(),
-        &BTreeSet::new(),
+        &Selection::default(),
         Color32::TRANSPARENT,
-        None,
     )
 }
 
@@ -85,9 +96,8 @@ fn furnish_at(
     placed: &mut [Placed<'_>],
     theme: Theme,
     starts: &BTreeMap<EntityId, (Bounds, f32)>,
-    selected: &BTreeSet<EntityId>,
+    selection: &Selection,
     accent: Color32,
-    selected_part: Option<(EntityId, PartName)>,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     let front = match theme {
         Theme::Light => FRONT_LIGHT,
@@ -135,7 +145,7 @@ fn furnish_at(
                 edge: shade(BIRCH),
             }
         };
-        let tinted = selected.contains(&cabinet.id);
+        let tinted = selection.cabinets.contains(&cabinet.id);
         let tint = |face: [f32; 4], light_amount, dark_amount| {
             if !tinted {
                 return (face, shade(face));
@@ -151,10 +161,21 @@ fn furnish_at(
             )
         };
         let carcass = tint(BIRCH, 0.10, 0.0);
-        let front_face = tint(front, 0.36, 0.15);
-        let selected_name = selected_part
-            .filter(|(id, _)| *id == cabinet.id)
-            .map(|(_, name)| name);
+        let selected_name = match selection.focus {
+            Some(SelectionFocus::Part(id, name)) if id == cabinet.id => Some(name),
+            _ => None,
+        };
+        let selected_opening_index = match selection.focus {
+            Some(SelectionFocus::Opening(id, opening)) if id == cabinet.id => {
+                cabinet.opening_ids.iter().position(|&id| id == opening)
+            }
+            _ => None,
+        };
+        let front_face = if selected_opening_index.is_some() {
+            tint(front, 0.10, 0.05)
+        } else {
+            tint(front, 0.36, 0.15)
+        };
         let see_through = selected_name
             .is_some_and(|name| !matches!(name, PartName::Door | PartName::DrawerFront));
         let carcass = cabinet.part_boxes.iter().map(|b| {
@@ -171,7 +192,8 @@ fn furnish_at(
             } else {
                 PartName::Door
             };
-            let mut colour = if selected_name == Some(name) {
+            let selected_opening = selected_opening_index == Some(b.opening_index);
+            let mut colour = if selected_name == Some(name) || selected_opening {
                 (accent, accent)
             } else {
                 front_face
@@ -464,8 +486,7 @@ impl View3d {
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
-        selected: &BTreeSet<EntityId>,
-        selected_part: Option<(EntityId, PartName)>,
+        selection: &Selection,
     ) -> Option<Option<EntityId>> {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
@@ -538,9 +559,8 @@ impl View3d {
                 &mut placed,
                 ui.ctx().theme(),
                 &starts,
-                selected,
+                selection,
                 ui.visuals().selection.stroke.color,
-                selected_part,
             );
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
@@ -579,7 +599,7 @@ impl View3d {
                         if double_clicked {
                             hit.as_ref() == Some(*id)
                         } else {
-                            selected.contains(id)
+                            selection.cabinets.contains(id)
                         }
                     })
                     .flat_map(|(_, bounds)| {
@@ -983,9 +1003,11 @@ mod tests {
             &mut placed,
             Theme::Light,
             &BTreeMap::new(),
-            &BTreeSet::from([id]),
+            &Selection {
+                cabinets: BTreeSet::from([id]),
+                focus: None,
+            },
             accent,
-            None,
         );
         let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
         assert_eq!(placed[0].front_boxes.len(), 1);
@@ -1007,6 +1029,54 @@ mod tests {
     }
 
     #[test]
+    fn selected_opening_accents_only_its_paired_fronts_in_a_multi_opening_cabinet() {
+        let cabinets = kitchen([base()]);
+        let first = opening("drawer", 1);
+        let mut second = opening("doors", 2);
+        second.position = first.position.after();
+        let openings = openings([first, second]);
+        let id = EntityId::from_u128(1);
+        let opening_id = EntityId::from_u128(101);
+        let accent = Color32::from_rgb(0, 128, 255);
+        let mut placed = layout(&cabinets, &openings);
+        let (_, _, rendered) = furnish_at(
+            &mut placed,
+            Theme::Light,
+            &BTreeMap::new(),
+            &Selection {
+                cabinets: BTreeSet::from([id]),
+                focus: Some(SelectionFocus::Opening(id, opening_id)),
+            },
+            accent,
+        );
+        let cabinet = &placed[0];
+        let front_start = cabinet.part_boxes.len();
+        let front_end = front_start + cabinet.front_boxes.len();
+        let fronts = &rendered[front_start..front_end];
+        let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
+        assert_eq!(fronts.len(), 3);
+        assert_eq!(
+            fronts[0].face,
+            [
+                0.95 - 0.95 * 0.10,
+                0.92 + (accent[1] - 0.92) * 0.10,
+                0.86 + (accent[2] - 0.86) * 0.10,
+                1.0
+            ]
+        );
+        assert_eq!(fronts[0].edge, accent);
+        assert_eq!(fronts[1].face, accent);
+        assert_eq!(fronts[2].face, accent);
+        assert_eq!(fronts[1].edge, accent);
+        assert_eq!(fronts[2].edge, accent);
+        assert!(
+            rendered[..front_start]
+                .iter()
+                .all(|part| part.edge == accent)
+        );
+    }
+
+    #[test]
     fn selected_interior_part_is_accented_and_fronts_and_pulls_are_transparent() {
         let cabinets = kitchen([base()]);
         let openings = openings([opening("doors", 2)]);
@@ -1017,9 +1087,11 @@ mod tests {
             &mut placed,
             Theme::Light,
             &BTreeMap::new(),
-            &BTreeSet::from([id]),
+            &Selection {
+                cabinets: BTreeSet::from([id]),
+                focus: Some(SelectionFocus::Part(id, PartName::Shelf)),
+            },
             accent,
-            Some((id, PartName::Shelf)),
         );
         let shelf = placed[0]
             .part_boxes
@@ -1052,9 +1124,11 @@ mod tests {
             &mut placed,
             Theme::Dark,
             &BTreeMap::new(),
-            &BTreeSet::from([id]),
+            &Selection {
+                cabinets: BTreeSet::from([id]),
+                focus: None,
+            },
             Color32::from_rgb(190, 183, 226),
-            None,
         );
         let n = placed[0].part_boxes.len() + placed[0].front_boxes.len();
         assert_eq!(placed[0].front_boxes.len(), 2);
@@ -1207,7 +1281,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    view.ui(ui, None, cabinets, &openings, &BTreeSet::new(), None);
+                    view.ui(ui, None, cabinets, &openings, &Selection::default());
                 },
             );
             output.textures_delta.clear();
@@ -1405,7 +1479,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new(), None);
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &Selection::default());
                 },
                 (View3d::default(), cabinets),
             );
@@ -1443,14 +1517,7 @@ mod tests {
             .build_ui_state(
                 move |ui, view: &mut View3d| {
                     ui.allocate_ui(vec2(200.0, 200.0), |ui| {
-                        view.ui(
-                            ui,
-                            None,
-                            &cabinets,
-                            &BTreeMap::new(),
-                            &BTreeSet::new(),
-                            None,
-                        );
+                        view.ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default());
                     });
                 },
                 View3d::default(),
@@ -1462,14 +1529,9 @@ mod tests {
         let cabinets = kitchen([base()]);
         let mut app = Harness::builder().build_ui_state(
             move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
-                if let Some(clicked) = view.ui(
-                    ui,
-                    None,
-                    &cabinets,
-                    &BTreeMap::new(),
-                    &BTreeSet::new(),
-                    None,
-                ) {
+                if let Some(clicked) =
+                    view.ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default())
+                {
                     *pick = Some(clicked);
                 }
             },
@@ -1520,7 +1582,16 @@ mod tests {
         let id = EntityId::from_u128(2);
         let mut app = Harness::builder().with_step_dt(1.0 / 60.0).build_ui_state(
             move |ui, (view, selected): &mut (View3d, BTreeSet<EntityId>)| {
-                view.ui(ui, None, &cabinets, &BTreeMap::new(), selected, None);
+                view.ui(
+                    ui,
+                    None,
+                    &cabinets,
+                    &BTreeMap::new(),
+                    &Selection {
+                        cabinets: selected.clone(),
+                        focus: None,
+                    },
+                );
             },
             (View3d::default(), BTreeSet::new()),
         );
@@ -1643,8 +1714,7 @@ mod tests {
                         Some(&render_state),
                         &cabinets,
                         &BTreeMap::new(),
-                        &BTreeSet::new(),
-                        None,
+                        &Selection::default(),
                     );
                     if let Some(point) = overlay {
                         ui.place(
@@ -1807,7 +1877,7 @@ mod tests {
             .with_size(vec2(400.0, 300.0))
             .build_ui_state(
                 |ui, (view, cabinets): &mut (View3d, _)| {
-                    view.ui(ui, None, cabinets, &BTreeMap::new(), &BTreeSet::new(), None);
+                    view.ui(ui, None, cabinets, &BTreeMap::new(), &Selection::default());
                 },
                 (View3d::default(), small.clone()),
             );
