@@ -759,6 +759,7 @@ fn cabinet_opening_edits_keep_their_order_and_are_undoable() {
     click(&mut app, "Add opening");
     assert_eq!(text_value(&app, "Opening 1 Height"), "6");
     assert_eq!(text_value(&app, "Opening 2 Height"), "");
+    assert_eq!(choice_value(&app, "Opening 2 Door count"), "1 door");
     choose(&mut app, "Opening 2 Door count", "2 doors");
     assert_eq!(panel_count(&app), 11);
     press(&mut app, Modifiers::COMMAND, Key::Z);
