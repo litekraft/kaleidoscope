@@ -139,6 +139,7 @@ impl OpenJob {
                     if self.inspector_selection != selection {
                         scroll = scroll.vertical_scroll_offset(0.0);
                         self.inspector_selection = selection;
+                        self.drafts.clear_bulk_lengths();
                     }
                     scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
                 });
@@ -201,13 +202,15 @@ impl OpenJob {
         match self.tree.selection() {
             None => self.nothing(ui, store),
             Some(Node::Kitchen) => {
-                cabinet_list(ui, &job.room.name, &placed.iter().collect::<Vec<_>>())
+                let cabinets: Vec<_> = placed.iter().collect();
+                cabinet_list(ui, &job.room.name, &cabinets);
+                self.bulk_floor_values(ui, store, &cabinets);
             }
-            Some(Node::Run(run)) => cabinet_list(
-                ui,
-                run.label(),
-                &placed.iter().filter(|c| c.run == run).collect::<Vec<_>>(),
-            ),
+            Some(Node::Run(run)) => {
+                let cabinets: Vec<_> = placed.iter().filter(|c| c.run == run).collect();
+                cabinet_list(ui, run.label(), &cabinets);
+                self.bulk_floor_values(ui, store, &cabinets);
+            }
             Some(Node::Cabinet(id)) => match placed.iter().find(|c| c.id == id) {
                 Some(cabinet) => {
                     inspector::style(ui);
@@ -609,6 +612,115 @@ impl OpenJob {
             "cabinet.set",
             json!({"id": id, "key": "shelves", "value": {"int": value}}),
         );
+    }
+
+    fn bulk_floor_values(&mut self, ui: &mut Ui, store: &mut Store, cabinets: &[&Placed<'_>]) {
+        if !cabinets.iter().any(|c| {
+            c.cabinet.spec.toe.height > Length::ZERO || c.cabinet.spec.elevation > Length::ZERO
+        }) {
+            return;
+        }
+        ui.add_space(SPACE_2);
+        inspector::dimension_heading(ui, "Bulk floor properties");
+        for (key, field_label, eligible) in [
+            (
+                "toe.height",
+                "Toe height",
+                cabinets
+                    .iter()
+                    .filter(|c| c.cabinet.spec.toe.height > Length::ZERO)
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "toe.setback",
+                "Toe setback",
+                cabinets
+                    .iter()
+                    .filter(|c| c.cabinet.spec.toe.height > Length::ZERO)
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "elevation",
+                "Off floor",
+                cabinets
+                    .iter()
+                    .filter(|c| c.cabinet.spec.elevation > Length::ZERO)
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ),
+        ] {
+            if eligible.is_empty() {
+                continue;
+            }
+            let values: Vec<_> = eligible
+                .iter()
+                .map(|c| match key {
+                    "toe.height" => c.cabinet.spec.toe.height,
+                    "toe.setback" => c.cabinet.spec.toe.setback,
+                    _ => c.cabinet.spec.elevation,
+                })
+                .collect();
+            let Some((&first_value, other_values)) = values.split_first() else {
+                continue;
+            };
+            let mixed = other_values.iter().any(|value| *value != first_value);
+            let stored = (!mixed).then_some(first_value);
+            let draft_key = match key {
+                "toe.height" => "bulk.toe.height",
+                "toe.setback" => "bulk.toe.setback",
+                _ => "bulk.elevation",
+            };
+            let Some(draft_id) = eligible.first().map(|cabinet| cabinet.id) else {
+                continue;
+            };
+            let mut field = self.drafts.length((draft_id, draft_key), stored);
+            inspector::row(ui, field_label, |ui, label| {
+                let mut edit = inspector::number(&mut field.text)
+                    .id(ui.make_persistent_id((draft_id, draft_key)));
+                if field.error.is_some() {
+                    edit = edit.text_color(ui.visuals().error_fg_color);
+                }
+                let response = ui.add(edit).labelled_by(label.id);
+                self.drafts
+                    .track_length_focus((draft_id, draft_key), response.has_focus());
+                if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    field.reset(stored);
+                } else if response.lost_focus() {
+                    match Length::parse(&field.text, stored.unwrap_or(Length::ZERO)) {
+                        Ok(value) if value > Length::ZERO => {
+                            let checked = property(key)
+                                .ok_or_else(|| format!("no cabinet property `{key}`"))
+                                .and_then(|property| property.check(&Value::Length(value)));
+                            if let Err(hint) = checked {
+                                field.error = Some(hint);
+                            } else if Some(value) != stored {
+                                self.run(store, "cabinet.set_many", json!({"ids": eligible.iter().map(|c| c.id).collect::<Vec<_>>(), "key": key, "value": {"length": value.nm()}}));
+                            } else {
+                                field.reset(Some(value));
+                            }
+                        }
+                        Ok(_) => field.error = Some(format!("{field_label} must be above zero")),
+                        Err(hint) => field.error = Some(hint),
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.weak(format!(
+                    "{} cabinet{}",
+                    eligible.len(),
+                    if eligible.len() == 1 { "" } else { "s" }
+                ));
+                if mixed {
+                    ui.weak("Mixed");
+                }
+            });
+            if let Some(error) = &field.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            self.drafts.keep_length((draft_id, draft_key), field);
+        }
     }
 
     /// Everything a shop sets on an MVP cabinet. Its lengths are fields that commit one undo step each.
