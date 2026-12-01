@@ -134,6 +134,57 @@ fn selected(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
 }
 
 #[test]
+fn the_front_starts_open_and_opening_selection_edits_and_lists_generated_fronts() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(
+        tree(&app),
+        [
+            "Kitchen",
+            "  Base run",
+            "    1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
+            "      Box",
+            "      Hardware",
+        ]
+    );
+    select(&mut app, "Opening 1");
+    assert_eq!(selected(&app), ["Opening 1"]);
+    assert!(shows(&app, "Kind"));
+    assert!(shows(&app, "Height"));
+    assert!(shows(&app, "Fronts"));
+    assert!(shows(&app, "Door 1 — 23 7/8\" × 30 3/8\""));
+    let kind = app.get_by_role_and_label(Role::ComboBox, "Opening Kind");
+    assert_eq!(kind.value(), Some("Doors".to_owned()));
+    kind.click();
+    app.run();
+    app.get_by_label("Drawer").click();
+    app.run();
+    assert!(!shows(&app, "Opening Door count"));
+    commit_text_field(&mut app, "Opening Height", "6\"");
+    assert!(shows(&app, "Drawer front 1 — 23 7/8\" × 6\""));
+}
+
+#[test]
+fn selected_later_fixed_opening_uses_its_front_after_a_share_produces_no_front() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    click(&mut app, "Add opening");
+    click(&mut app, "Add opening");
+    commit_text_field(&mut app, "Opening 3 Height", "30 3/32\"");
+
+    select(&mut app, "Opening 3");
+    assert!(shows(&app, "Door 1 — 23 7/8\" × 30 3/32\""));
+}
+
+#[test]
 fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
     let mut app = app();
     new_job(&mut app);
@@ -146,6 +197,8 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
             "Kitchen",
             "  Base run",
             "    1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
             "      Box",
             "      Hardware",
         ]
@@ -153,7 +206,7 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
 
     click(&mut app, "Unfold Box");
     assert_eq!(
-        &tree(&app)[4..11],
+        &tree(&app)[6..],
         [
             "        Side",
             "        Bottom",
@@ -161,7 +214,8 @@ fn the_box_starts_folded_and_its_parts_have_a_read_only_inspector() {
             "        Rear stretcher",
             "        Back",
             "        Toe kick",
-            "        Shelf"
+            "        Shelf",
+            "      Hardware",
         ]
     );
     select(&mut app, "Side");
@@ -193,6 +247,8 @@ fn hardware_starts_folded_and_an_item_has_a_read_only_inspector() {
             "Kitchen",
             "  Base run",
             "    1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
             "      Box",
             "      Hardware",
         ]
@@ -200,7 +256,7 @@ fn hardware_starts_folded_and_an_item_has_a_read_only_inspector() {
 
     click(&mut app, "Unfold Hardware");
     assert_eq!(
-        &tree(&app)[5..],
+        &tree(&app)[7..],
         [
             "        Blum Clip Top Blumotion 110°, full overlay",
             "        Blum Clip mounting plate, 0 mm",
@@ -297,6 +353,8 @@ fn the_sidebar_header_offers_a_direct_way_to_add_another_cabinet() {
             "Kitchen",
             "  Base run",
             "    1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
             "      Box",
             "      Hardware",
             "  Wall run",
@@ -374,6 +432,8 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
             "Kitchen",
             "  Base run",
             "    ⚠ 1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
             "      Box",
             "      Hardware",
             "  Wall run",
@@ -844,6 +904,8 @@ fn a_napkin_expression_commits_as_one_undo_step_and_shows_its_exact_result() {
             "Kitchen",
             "  Base run",
             "    1 Base, 1 door",
+            "      Front",
+            "        Opening 1",
             "      Box",
             "      Hardware",
         ],
@@ -954,16 +1016,22 @@ fn selecting_a_cabinet_opens_it_and_folds_the_previous_cabinet() {
     ];
     assert_eq!(tree(&app), closed);
     select(&mut app, "1 Base, 1 door");
-    assert_eq!(&tree(&app)[3..5], ["      Box", "      Hardware"]);
+    let children = [
+        "      Front",
+        "        Opening 1",
+        "      Box",
+        "      Hardware",
+    ];
+    assert_eq!(&tree(&app)[3..7], children);
     select(&mut app, "2 Base, 2 doors");
     assert_eq!(tree(&app)[..4], closed);
-    assert_eq!(&tree(&app)[4..], ["      Box", "      Hardware"]);
+    assert_eq!(&tree(&app)[4..], children);
     click(&mut app, "Fold 2 Base, 2 doors");
     assert_eq!(selected(&app), ["2 Base, 2 doors"]);
     assert_eq!(tree(&app), closed);
     click(&mut app, "Unfold 1 Base, 1 door");
     assert_eq!(selected(&app), ["2 Base, 2 doors"]);
-    assert_eq!(&tree(&app)[3..5], ["      Box", "      Hardware"]);
+    assert_eq!(&tree(&app)[3..7], children);
 }
 
 #[test]

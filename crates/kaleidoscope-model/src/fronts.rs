@@ -16,6 +16,8 @@ const DRAWER: &str = "drawer";
 /// One front on the face of its box: x along the wall from the cabinet's left end, y up from its bottom and z out from the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrontBox {
+    /// The opening's index in the ordered stack, including openings that generated no front.
+    pub opening_index: usize,
     pub min: [Length; 3],
     pub size: [Length; 3],
     pub drawer: bool,
@@ -47,7 +49,7 @@ impl Spec {
         let mut top = h - REVEAL;
         let mut fronts = Vec::new();
         let mut skipped = false;
-        for opening in stack {
+        for (opening_index, opening) in stack.iter().enumerate() {
             let height = match opening.spec.height {
                 Some(height) => height,
                 None => shares.next().unwrap_or(zero),
@@ -65,6 +67,7 @@ impl Spec {
             for (index, width) in widths.into_iter().enumerate() {
                 if width > zero && height > zero && bottom >= self.toe.height + REVEAL {
                     fronts.push(FrontBox {
+                        opening_index,
                         min: [at[0] + left, at[1] + bottom, at[2] + d],
                         size: [width, height, T],
                         drawer: opening.spec.kind == DRAWER,
@@ -135,6 +138,7 @@ mod tests {
     /// A front from its least corner to its greatest, in inches.
     fn front(min: [f64; 3], max: [f64; 3], drawer: bool) -> FrontBox {
         FrontBox {
+            opening_index: 0,
             min: min.map(inches),
             size: std::array::from_fn(|i| inches(max[i] - min[i])),
             drawer,
@@ -199,6 +203,29 @@ mod tests {
     }
 
     #[test]
+    fn generated_fronts_keep_their_opening_index_after_a_zero_share_is_skipped() {
+        let generated = fronts(
+            &base(),
+            [Length::ZERO; 3],
+            &[
+                opening("doors", 1, None),
+                opening("doors", 1, None),
+                opening("doors", 1, Some(30.09375)),
+            ],
+        );
+
+        assert_eq!(
+            generated
+                .iter()
+                .map(|front| front.opening_index)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(generated[0].size[1], inches(1.0 / 32.0));
+        assert_eq!(generated[1].size[1], inches(30.09375));
+    }
+
+    #[test]
     fn a_front_stands_on_the_cabinet_at_its_place_and_elevation() {
         let fronts = fronts(
             &base(),
@@ -231,11 +258,14 @@ mod tests {
         // The share takes 0" of the overrun, so the first fixed front starts one gap below the top.
         assert_eq!(
             fronts(&short, [Length::ZERO; 3], &stack),
-            [front(
-                [1.0 / 16.0, 4.0 + 1.0 / 16.0 + 3.0 / 4.0, 24.0],
-                [24.0 - 1.0 / 16.0, 10.0 - 1.0 / 16.0 - 1.0 / 8.0, 24.75],
-                true
-            )]
+            [FrontBox {
+                opening_index: 1,
+                ..front(
+                    [1.0 / 16.0, 4.0 + 1.0 / 16.0 + 3.0 / 4.0, 24.0],
+                    [24.0 - 1.0 / 16.0, 10.0 - 1.0 / 16.0 - 1.0 / 8.0, 24.75],
+                    true
+                )
+            }]
         );
     }
 

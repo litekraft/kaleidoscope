@@ -212,6 +212,34 @@ impl OpenJob {
                 }
                 None => self.nothing(ui, store),
             },
+            Some(Node::Front(_)) => {
+                ui.heading("Front");
+            }
+            Some(Node::Opening(cabinet_id, opening_id)) => {
+                if let Some(cabinet) = placed.iter().find(|cabinet| cabinet.id == cabinet_id)
+                    && let Some(opening) = job.openings.get(&opening_id)
+                    && let Some(opening_index) =
+                        cabinet.opening_ids.iter().position(|&id| id == opening_id)
+                {
+                    self.opening_details(ui, store, opening_id, &opening.spec);
+                    ui.add_space(SPACE_2);
+                    ui.strong("Fronts");
+                    for (number, front) in cabinet
+                        .front_boxes
+                        .iter()
+                        .filter(|front| front.opening_index == opening_index)
+                        .enumerate()
+                    {
+                        let name = if front.drawer { "Drawer front" } else { "Door" };
+                        ui.label(format!(
+                            "{name} {} — {} × {}",
+                            number + 1,
+                            front.size[0],
+                            front.size[1]
+                        ));
+                    }
+                }
+            }
             Some(Node::Box(_)) => {
                 ui.heading("Box");
             }
