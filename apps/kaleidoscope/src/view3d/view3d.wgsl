@@ -51,8 +51,10 @@ fn fs_face(v: FaceOut) -> @location(0) vec4<f32> {
         let right_fade = smoothstep(0.0, 4.0, v.size.x - v.local.x);
         let lateral = select(1.0, left_fade, v.fade_sides.x > 0.5)
             * select(1.0, right_fade, v.fade_sides.y > 0.5);
-        let outward = select(v.local.y, v.size.z - v.local.z, floor);
-        let opacity = lateral * smoothstep(0.0, 8.0, outward);
+        // Wall shadows extend above the cabinet bottom so the exposed sides fade there too.
+        let wall_fade = smoothstep(0.0, 8.0, v.local.y)
+            * smoothstep(0.0, 4.0, v.size.y - v.local.y);
+        let opacity = lateral * select(wall_fade, smoothstep(0.0, 8.0, v.size.z - v.local.z), floor);
         return vec4<f32>(v.colour.rgb, v.colour.a * opacity);
     }
     let key = max(dot(n, normalize(vec3<f32>(0.35, 0.8, 0.6))), 0.0);

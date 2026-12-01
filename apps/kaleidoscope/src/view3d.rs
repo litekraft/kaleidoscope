@@ -383,7 +383,7 @@ fn add_shadow(
             [left - left_margin, (elevation - REACH).max(0.0), 0.01],
             [
                 right - left + left_margin + right_margin,
-                REACH.min(elevation),
+                REACH.min(elevation) + 4.0,
                 0.0,
             ],
         ),
@@ -929,6 +929,7 @@ mod tests {
         assert_eq!(before.shadows[0].min, [-4.0, 0.01, 0.0]);
         assert_eq!(before.shadows[0].size, [56.0, 0.0, 32.0]);
         assert_eq!(before.shadows[1].min, [-4.0, 46.0, 0.01]);
+        assert_eq!(before.shadows[1].size, [38.0, 12.0, 0.0]);
         cabinets.values_mut().next().unwrap().spec.size.width =
             Length::from_inches_f64(30.0).unwrap();
         let after = scene(&cabinets);
