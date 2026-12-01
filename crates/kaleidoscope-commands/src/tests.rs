@@ -731,6 +731,96 @@ fn toe_heights(s: &Session, cabs: &[EntityId]) -> Vec<Value> {
         .collect()
 }
 
+fn fixed_top_drawer(s: &mut Session, cabinet: EntityId) -> EntityId {
+    let id = Opening::stack(s.document(), cabinet).unwrap()[0].0;
+    s.execute(
+        "opening.set",
+        json!({"id": id, "kind": "drawer", "height": 152_400_000_i64}),
+    )
+    .unwrap();
+    id
+}
+
+#[test]
+fn bulk_top_drawer_height_changes_all_eligible_openings_as_one_undo_step() {
+    let mut s = job_session();
+    let cabs = [(); 2].map(|_| base_cabinet(&mut s));
+    let opening_ids = cabs.map(|cabinet| fixed_top_drawer(&mut s, cabinet));
+    s.execute(
+        "opening.set_top_drawer_height_many",
+        json!({"ids": opening_ids, "height": 203_200_000_i64}),
+    )
+    .unwrap();
+    assert_eq!(s.undo_label(), Some("Set top drawer height"));
+    assert_eq!(
+        opening_ids.map(
+            |id| Opening::read(s.document(), s.document().get(id).unwrap())
+                .unwrap()
+                .spec
+                .height
+        ),
+        [Some(Length::from_inches_f64(8.0).unwrap()); 2]
+    );
+
+    s.undo().unwrap();
+    assert_eq!(
+        opening_ids.map(
+            |id| Opening::read(s.document(), s.document().get(id).unwrap())
+                .unwrap()
+                .spec
+                .height
+        ),
+        [Some(Length::from_inches_f64(6.0).unwrap()); 2]
+    );
+}
+
+#[test]
+fn bulk_top_drawer_height_validates_every_target_before_writing() {
+    let mut s = job_session();
+    let cabinet = base_cabinet(&mut s);
+    let top = Opening::stack(s.document(), cabinet).unwrap()[0].0;
+    let bottom = id_of(
+        &s.execute(
+            "opening.add",
+            json!({"cabinet": cabinet, "kind": "drawer", "doors": 1, "height": 127_000_000_i64}),
+        )
+        .unwrap(),
+    );
+    s.execute(
+        "opening.set",
+        json!({"id": top, "kind": "drawer", "height": 152_400_000_i64}),
+    )
+    .unwrap();
+    s.execute("opening.set", json!({"id": top, "kind": "doors"}))
+        .unwrap();
+    let before_door_rejection = s.document().clone();
+    assert!(
+        s.execute(
+            "opening.set_top_drawer_height_many",
+            json!({"ids": [top], "height": 203_200_000_i64})
+        )
+        .is_err()
+    );
+    assert_eq!(s.document(), &before_door_rejection);
+    s.execute("opening.set", json!({"id": top, "kind": "drawer"}))
+        .unwrap();
+    let before = s.document().clone();
+    for (ids, height) in [
+        (json!([top, bottom]), 203_200_000_i64),
+        (json!([top]), 0),
+        (json!([top]), -1),
+    ] {
+        assert!(
+            s.execute(
+                "opening.set_top_drawer_height_many",
+                json!({"ids": ids, "height": height})
+            )
+            .is_err()
+        );
+        assert_eq!(s.document(), &before);
+    }
+}
+
 #[test]
 fn cabinet_set_many_sets_every_cabinet_as_one_undo_step() {
     let mut s = job_session();
