@@ -50,6 +50,16 @@ impl Drafts {
         }
     }
 
+    pub(super) fn clear_bulk_lengths(&mut self) {
+        self.lengths.retain(|(_, key), _| !key.starts_with("bulk."));
+        if self
+            .focused_length
+            .is_some_and(|(_, key)| key.starts_with("bulk."))
+        {
+            self.focused_length = None;
+        }
+    }
+
     pub(super) fn cancel_length(&mut self) -> bool {
         // egui has already surrendered focus in response to Escape.
         let Some(field) = self

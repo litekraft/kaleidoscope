@@ -640,6 +640,74 @@ fn a_selected_cabinet_shows_its_values_with_editable_name_and_lengths() {
 }
 
 #[test]
+fn kitchen_bulk_toe_edits_reach_only_eligible_cabinets_and_undo_together() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "Kitchen");
+
+    assert!(shows(&app, "2 cabinets"));
+    assert!(shows(&app, "1 cabinet"));
+    commit_text_field(&mut app, "Toe height", "5");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Toe height"), "5");
+    commit_text_field(&mut app, "Toe height", "6");
+    assert_eq!(text_value(&app, "Toe height"), "6");
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "Mixed"));
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Toe height"), "5");
+    select(&mut app, "2 Wall, 2 doors");
+    assert!(!shows(&app, "Toe height"));
+    select(&mut app, "Kitchen");
+    focus_text_field(&mut app, "Toe setback");
+    press(&mut app, Modifiers::COMMAND, Key::A);
+    app.get_by_role_and_label(Role::TextInput, "Toe setback")
+        .type_text("0");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(shows(&app, "Toe setback must be above zero"));
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Toe height"), "4");
+    select(&mut app, "3 Base, 1 door");
+    assert_eq!(text_value(&app, "Toe height"), "4");
+}
+
+#[test]
+fn run_bulk_edits_follow_the_cabinets_current_elevation() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 2 doors");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Off floor", "5");
+
+    select(&mut app, "Base run");
+    assert!(!shows(&app, "Off floor"));
+    commit_text_field(&mut app, "Toe height", "6");
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Toe height"), "4");
+    select(&mut app, "3 Base, 2 doors");
+    assert_eq!(text_value(&app, "Toe height"), "6");
+
+    select(&mut app, "Wall run");
+    assert!(shows(&app, "Mixed"));
+    commit_text_field(&mut app, "Off floor", "60");
+    assert_eq!(text_value(&app, "Off floor"), "60");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    select(&mut app, "1 Base, 1 door");
+    assert_eq!(text_value(&app, "Off floor"), "5");
+    select(&mut app, "2 Wall, 2 doors");
+    assert_eq!(text_value(&app, "Off floor"), "54");
+}
+
+#[test]
 fn editing_a_cabinet_name_saves_and_can_be_undone() {
     let mut app = app();
     new_job(&mut app);
