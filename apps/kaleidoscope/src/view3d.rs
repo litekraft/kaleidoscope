@@ -310,7 +310,7 @@ fn pull_boxes(
     }
 }
 
-/// One feathered patch beneath each contiguous, level run of cabinets.
+/// Feather each floor footprint or wall silhouette, joining neighbors with matching outlines.
 fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     let colour = match theme {
         Theme::Light => [0.22, 0.19, 0.16, 0.28],
@@ -318,41 +318,36 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     };
     let mut result = Vec::new();
     for run in Run::ALL {
-        let mut group: Option<(f32, f32, f32, f32)> = None;
+        let mut group: Option<(Vec3, Vec3)> = None;
         let mut left_exposed = true;
         for cabinet in placed.iter().filter(|c| c.run == run) {
             let min = Vec3::from(cabinet.bounds.min.map(inches));
             let max = min + Vec3::from(cabinet.bounds.size.map(inches));
-            let Some((left, right, depth, elevation)) = group else {
-                group = Some((min.x, max.x, max.z, min.y));
+            let Some((start, end)) = group else {
+                group = Some((min, max));
                 continue;
             };
-            let contiguous = (min.x - right).abs() < 0.001
-                && (run == Run::Base || (min.y - elevation).abs() < 0.001);
-            if contiguous && (run == Run::Wall || (max.z - depth).abs() < 0.001) {
-                group = Some((left, max.x, depth, elevation));
+            let touches = (min.x - end.x).abs() < 0.001;
+            let same_vertical_span =
+                (min.y - start.y).abs() < 0.001 && (max.y - end.y).abs() < 0.001;
+            let contiguous = touches && (run == Run::Base || same_vertical_span);
+            if contiguous && (run == Run::Wall || (max.z - end.z).abs() < 0.001) {
+                group = Some((start, Vec3::new(max.x, end.y, end.z)));
             } else {
                 add_shadow(
                     &mut result,
-                    (left, right),
-                    (depth, elevation),
+                    start,
+                    end,
                     run,
                     colour,
                     [left_exposed, !contiguous],
                 );
                 left_exposed = !contiguous;
-                group = Some((min.x, max.x, max.z, min.y));
+                group = Some((min, max));
             }
         }
-        if let Some((left, right, depth, elevation)) = group {
-            add_shadow(
-                &mut result,
-                (left, right),
-                (depth, elevation),
-                run,
-                colour,
-                [left_exposed, true],
-            );
+        if let Some((start, end)) = group {
+            add_shadow(&mut result, start, end, run, colour, [left_exposed, true]);
         }
     }
     result
@@ -360,33 +355,22 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
 
 fn add_shadow(
     result: &mut Vec<Instance>,
-    horizontal: (f32, f32),
-    vertical: (f32, f32),
+    start: Vec3,
+    end: Vec3,
     run: Run,
     colour: [f32; 4],
     exposed: [bool; 2],
 ) {
     const REACH: f32 = 8.0;
-    let (left, right) = horizontal;
-    let (depth, elevation) = vertical;
     let [left_margin, right_margin] = exposed.map(|edge| if edge { 4.0 } else { 0.0 });
+    let left = start.x - left_margin;
+    let width = end.x - start.x + left_margin + right_margin;
     let (min, size) = match run {
-        Run::Base => (
-            [left - left_margin, 0.01, 0.0],
-            [
-                right - left + left_margin + right_margin,
-                0.0,
-                depth + REACH,
-            ],
-        ),
-        Run::Wall => (
-            [left - left_margin, (elevation - REACH).max(0.0), 0.01],
-            [
-                right - left + left_margin + right_margin,
-                REACH.min(elevation),
-                0.0,
-            ],
-        ),
+        Run::Base => ([left, 0.01, 0.0], [width, 0.0, end.z + REACH]),
+        Run::Wall => {
+            let bottom = (start.y - REACH).max(0.0);
+            ([left, bottom, 0.01], [width, end.y + 4.0 - bottom, 0.0])
+        }
     };
     result.push(Instance {
         min,
@@ -929,12 +913,26 @@ mod tests {
         assert_eq!(before.shadows[0].min, [-4.0, 0.01, 0.0]);
         assert_eq!(before.shadows[0].size, [56.0, 0.0, 32.0]);
         assert_eq!(before.shadows[1].min, [-4.0, 46.0, 0.01]);
+        assert_eq!(before.shadows[1].size, [38.0, 42.0, 0.0]);
         cabinets.values_mut().next().unwrap().spec.size.width =
             Length::from_inches_f64(30.0).unwrap();
         let after = scene(&cabinets);
         assert_eq!(after.shadows.len(), 2);
         assert_eq!(after.shadows[0].size, [62.0, 0.0, 32.0]);
         assert_eq!(after.shadows[1].min, before.shadows[1].min);
+    }
+
+    #[test]
+    fn wall_shadow_tracks_the_cabinet_height_and_keeps_the_same_bottom_falloff() {
+        let mut cabinets = kitchen([wall()]);
+        let before = scene(&cabinets).shadows[0];
+        let cabinet = cabinets.values_mut().next().unwrap();
+        cabinet.spec.size.height = Length::from_inches_f64(42.0).unwrap();
+        let after = scene(&cabinets).shadows[0];
+        assert_eq!(before.min, [-4.0, 46.0, 0.01]);
+        assert_eq!(before.size, [38.0, 42.0, 0.0]);
+        assert_eq!(after.min, before.min);
+        assert_eq!(after.size, [38.0, 54.0, 0.0]);
     }
 
     #[test]
