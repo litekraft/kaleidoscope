@@ -678,6 +678,48 @@ fn kitchen_bulk_toe_edits_reach_only_eligible_cabinets_and_undo_together() {
 }
 
 #[test]
+fn kitchen_bulk_top_drawer_height_edits_only_fixed_top_drawers_and_undoes_together() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+
+    for (cabinet, height) in [("1 Base, 1 door", "6"), ("2 Base, 1 door", "8")] {
+        select(&mut app, cabinet);
+        select(&mut app, "Opening 1");
+        app.get_by_role_and_label(Role::ComboBox, "Opening Kind")
+            .click();
+        app.run();
+        app.get_by_label("Drawer").click();
+        app.run();
+        commit_text_field(&mut app, "Opening Height", height);
+    }
+
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "Top drawer height"));
+    assert!(shows(&app, "2 cabinets"));
+    assert!(shows(&app, "Mixed"));
+    commit_text_field(&mut app, "Top drawer height", "9");
+    select(&mut app, "1 Base, 1 door");
+    select(&mut app, "Opening 1");
+    assert_eq!(text_value(&app, "Opening Height"), "9");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(text_value(&app, "Opening Height"), "6");
+    select(&mut app, "Base run");
+    assert!(shows(&app, "2 cabinets"));
+    commit_text_field(&mut app, "Top drawer height", "10");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    select(&mut app, "1 Base, 1 door");
+    select(&mut app, "Opening 1");
+    assert_eq!(text_value(&app, "Opening Height"), "6");
+    select(&mut app, "3 Wall, 2 doors");
+    select(&mut app, "Opening 1");
+    assert!(!shows(&app, "Top drawer height"));
+}
+
+#[test]
 fn run_bulk_edits_follow_the_cabinets_current_elevation() {
     let mut app = app();
     app.set_size(vec2(1280.0, 1300.0));

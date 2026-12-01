@@ -1,7 +1,7 @@
 //! The openings that divide a cabinet's front. `entity.delete` deletes one, as it does a cabinet.
 
 use kaleidoscope_core::Length;
-use kaleidoscope_doc::{DocError, EntityId, Op};
+use kaleidoscope_doc::{DocError, EntityId, Op, Value};
 use kaleidoscope_model::{OPENING, Opening, OpeningSpec, Position};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value as Json, json};
@@ -29,6 +29,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "kind"?: "drawer" | "doors" | string, "doors"?: 1 | 2, "height"?: nm | null} (a null height takes an equal share)"#,
         enabled: always,
         run: set,
+        journal: true,
+    },
+    CommandSpec {
+        id: "opening.set_top_drawer_height_many",
+        label: "Set Top Drawer Height",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"ids": [uuid], "height": nm} (one undo step; IDs must be fixed-height top drawer openings)"#,
+        enabled: always,
+        run: set_top_drawer_height_many,
         journal: true,
     },
 ];
@@ -94,6 +104,57 @@ struct SetParams {
 /// Tells `"height": null`, an equal share, from leaving the height as it is.
 fn nullable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<Length>>, D::Error> {
     Option::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetTopDrawerHeightManyParams {
+    ids: std::collections::BTreeSet<EntityId>,
+    height: Length,
+}
+
+fn set_top_drawer_height_many(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    let command = "opening.set_top_drawer_height_many";
+    let p: SetTopDrawerHeightManyParams = params(command, p)?;
+    OpeningSpec {
+        kind: "drawer".into(),
+        doors: 1,
+        height: Some(p.height),
+    }
+    .check()
+    .map_err(|msg| CommandError::bad_params(command, msg))?;
+    let mut ops = Vec::new();
+    for id in p.ids {
+        let entity = s.document().get(id).ok_or(DocError::NotFound(id))?;
+        if entity.kind != OPENING {
+            return Err(CommandError::bad_params(
+                command,
+                format!("{} is a {}, not an opening", id, entity.kind),
+            ));
+        }
+        let opening = Opening::read(s.document(), entity).ok_or_else(|| unreadable(command, id))?;
+        let stack = Opening::stack(s.document(), opening.cabinet)
+            .map_err(|bad_id| unreadable(command, bad_id))?;
+        let is_top_fixed_drawer = stack.first().is_some_and(|(top_id, top)| {
+            *top_id == id && top.spec.kind == "drawer" && top.spec.height.is_some()
+        });
+        if !is_top_fixed_drawer {
+            return Err(CommandError::bad_params(
+                command,
+                format!("opening {id} is not a fixed-height top drawer"),
+            ));
+        }
+        if let Some(old_height) = opening.spec.height.filter(|height| *height != p.height) {
+            ops.push(Op::Set {
+                id,
+                key: "height".into(),
+                old: Some(Value::Length(old_height)),
+                new: Some(Value::Length(p.height)),
+            });
+        }
+    }
+    s.commit("Set top drawer height", ops)?;
+    Ok(json!({}))
 }
 
 fn set(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
