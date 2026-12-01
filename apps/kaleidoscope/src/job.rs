@@ -1,6 +1,7 @@
 //! One open job, edited through its session's commands and saved after every change.
 
 mod drafts;
+mod hardware;
 mod openings;
 mod panels;
 mod tree;
@@ -28,6 +29,7 @@ use crate::view3d::View3d;
 
 use self::{
     drafts::{Drafts, PropertyDraft},
+    hardware::hardware_items,
     panels::Panels,
     tree::{Node, Tree},
 };
@@ -240,6 +242,20 @@ impl OpenJob {
             }
             Some(Node::Box(_)) => {
                 ui.heading("Box");
+            }
+            Some(Node::Hardware(_)) => {
+                ui.heading("Hardware");
+            }
+            Some(Node::HardwareItem(id, index)) => {
+                if let Some(item) = placed
+                    .iter()
+                    .find(|cabinet| cabinet.id == id)
+                    .and_then(|cabinet| hardware_items(cabinet).into_iter().nth(index))
+                {
+                    ui.heading(&item.item);
+                    ui.label(format!("Qty: {}", item.qty));
+                    ui.label(format!("Spec: {}", item.spec));
+                }
             }
             Some(Node::Part(id, name)) => {
                 if let Some(part) = placed
