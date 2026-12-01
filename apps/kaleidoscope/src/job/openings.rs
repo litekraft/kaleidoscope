@@ -41,13 +41,23 @@ impl OpenJob {
             ui.push_id(id, |ui| {
                 let heading = ui.strong(format!("Opening {number}"));
                 self.opening_fields(ui, store, id, spec, heading.id);
-                if ui
-                    .add(Button::new(format!("Delete opening {number}")).frame_when_inactive(false))
-                    .clicked()
-                {
-                    self.run(store, "entity.delete", json!({"id": id}));
-                    self.drafts.remove_length((id, OPENING_HEIGHT));
-                }
+                inspector::row(ui, " ", |ui, _label| {
+                    ui.with_layout(
+                        eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .add(
+                                    Button::new(format!("Delete opening {number}"))
+                                        .frame_when_inactive(false),
+                                )
+                                .clicked()
+                            {
+                                self.run(store, "entity.delete", json!({"id": id}));
+                                self.drafts.remove_length((id, OPENING_HEIGHT));
+                            }
+                        },
+                    );
+                });
             });
             ui.add_space(SPACE_2);
         }
