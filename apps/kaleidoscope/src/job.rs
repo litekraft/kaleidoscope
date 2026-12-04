@@ -884,20 +884,22 @@ impl OpenJob {
         Job::read(self.session.document()).unwrap_or_else(|_| self.saved.clone())
     }
 
-    /// Runs a command, saves the job if it changed and shows its fields as they now are.
-    fn run(&mut self, store: &mut Store, command: &str, params: Json) {
-        self.error = self
-            .session
-            .execute(command, params)
-            .err()
-            .map(|e| match e {
+    /// Runs a command and saves only if that command changes the job.
+    pub(crate) fn run(&mut self, store: &mut Store, command: &str, params: Json) {
+        let revision = self.session.revision();
+        if let Err(error) = self.session.execute(command, params) {
+            self.name = self.job().fields.name;
+            self.error = Some(match error {
                 CommandError::BadParams { msg, .. } => msg,
-                _ => e.to_string(),
+                _ => error.to_string(),
             });
+            return;
+        }
+        self.error = None;
         match Job::read(self.session.document()) {
             Ok(job) => {
                 self.name = job.fields.name.clone();
-                if job != self.saved {
+                if self.session.revision() != revision && job != self.saved {
                     match store.save_job(&job, now_ms()) {
                         Ok(()) => self.saved = job,
                         Err(e) => self.error = Some(e.to_string()),
@@ -1035,6 +1037,8 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
+    use diesel::connection::SimpleConnection;
+    use diesel::{Connection, SqliteConnection};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use kaleidoscope_doc::{Op, Value};
@@ -1220,6 +1224,80 @@ mod tests {
         assert_eq!(manufacturing(&mut reopened.session), original_output);
         assert!(!reopened.session.can_undo());
         assert!(!reopened.session.can_redo());
+    }
+
+    #[test]
+    fn rejected_move_does_not_save_an_earlier_unsaved_edit() {
+        let db = TempDb::new();
+        let mut store = Store::open(&db.0).unwrap();
+        let kitchen = Uuid::from_u128(1);
+        store.create_job(kitchen, "Smith kitchen", 1_000).unwrap();
+        let moving = EntityId::from_u128(10);
+        let tall = EntityId::from_u128(11);
+        let templates = cabinet_templates().unwrap();
+        let cabinet =
+            |name: &str| Cabinet::from_template(templates.iter().find(|t| t.name == name).unwrap());
+        let mut saved = store.job(kitchen).unwrap();
+        let mut pantry = cabinet("Tall pantry");
+        pantry.spec.position.x = Length::from_nm(609_600_000);
+        saved.cabinets = BTreeMap::from([(moving, cabinet("Base, 1 door")), (tall, pantry)]);
+        store.save_job(&saved, 2_000).unwrap();
+        let summaries = store.jobs().unwrap();
+        let mut opened = OpenJob::open(&mut store, kitchen).unwrap();
+
+        let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
+        connection
+            .batch_execute(
+                "CREATE TRIGGER refuse_job_save BEFORE UPDATE ON job
+                   BEGIN SELECT RAISE(ABORT, 'fixture refuses writes'); END;",
+            )
+            .unwrap();
+        opened.run(&mut store, "job.set", json!({"name": "Pending kitchen"}));
+        assert!(
+            opened
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("fixture refuses writes")
+        );
+        let mut pending = saved.clone();
+        pending.fields.name = "Pending kitchen".into();
+        assert_eq!(opened.job(), pending);
+        assert_eq!(store.job(kitchen).unwrap(), saved);
+        let revision = opened.session.revision();
+        let journal = opened.session.journal.clone();
+        let proposal = json!({"id": moving, "x": 609_600_000});
+        let blocker = Some("the cabinet would overlap Tall pantry");
+
+        opened.run(&mut store, "cabinet.move", proposal.clone());
+        assert_eq!(
+            opened.error.as_deref(),
+            blocker,
+            "keep the blocker if writes are still refused"
+        );
+        connection
+            .batch_execute("DROP TRIGGER refuse_job_save")
+            .unwrap();
+
+        opened.run(&mut store, "cabinet.move", proposal.clone());
+        assert_eq!(
+            store.job(kitchen).unwrap(),
+            saved,
+            "a reject must not retry the pending save"
+        );
+        assert_eq!(opened.error.as_deref(), blocker);
+        opened.run(&mut store, "cabinet.preview_move", proposal);
+        assert_eq!(opened.error, None);
+        assert_eq!(
+            store.job(kitchen).unwrap(),
+            saved,
+            "a preview must not retry the pending save"
+        );
+        assert_eq!(store.jobs().unwrap(), summaries, "no job timestamp write");
+        assert_eq!(opened.job(), pending);
+        assert_eq!(opened.session.revision(), revision);
+        assert_eq!(opened.session.journal, journal);
+        assert_eq!(opened.session.undo_label(), Some("Rename job"));
     }
 
     /// The app embeds a Library that loads, so a broken one reaches the tiles only here.
