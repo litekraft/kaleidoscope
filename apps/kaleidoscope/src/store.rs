@@ -484,14 +484,13 @@ fn refuse_unknown_migrations(conn: &mut SqliteConnection) -> Result<(), StoreErr
 #[cfg(test)]
 mod tests {
     use diesel::connection::SimpleConnection;
-    use diesel::migration::MigrationConnection;
     use diesel::sql_types::{BigInt, Text};
 
     use super::*;
     use kaleidoscope_commands::Session;
     use kaleidoscope_core::Length;
     use kaleidoscope_library::cabinet_templates;
-    use kaleidoscope_model::{Opening, OpeningSpec, Position, Size, Toe};
+    use kaleidoscope_model::{CabinetPosition, Opening, OpeningSpec, Position, Size, Toe};
     use serde_json::json;
 
     /// A database file of its own, deleted when the test ends.
@@ -624,7 +623,7 @@ mod tests {
                 },
                 top: "stretchers".into(),
                 shelves: 1,
-                elevation: Length::ZERO,
+                position: CabinetPosition::default(),
             },
         }
     }
@@ -663,7 +662,7 @@ mod tests {
             .execute(&mut store.conn)
     }
 
-    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
+    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875}}"#;
 
     #[test]
     fn a_job_edited_through_its_document_saves_and_loads_back() {
@@ -708,6 +707,73 @@ mod tests {
     }
 
     #[test]
+    fn reopening_a_kitchen_after_delete_keeps_the_gap_at_exact_coordinates() {
+        use kaleidoscope_model::layout;
+
+        let db = TempDb::new();
+        let id = Uuid::from_u128(1);
+        let mut store = Store::open(&db.0).unwrap();
+        store.create_job(id, "Gap kitchen", 1_000).unwrap();
+        let job = store.job(id).unwrap();
+        let mut ids = (10..).map(EntityId::from_u128);
+        let mut session = Session::open(
+            job.document().unwrap(),
+            Box::new(move || ids.next().unwrap()),
+        );
+        let template = cabinet_templates()
+            .unwrap()
+            .iter()
+            .find(|t| t.name == "Base, 1 door")
+            .unwrap();
+        let add_base = |session: &mut Session| -> EntityId {
+            let result = session
+                .execute("cabinet.create", json!({"template": template.id}))
+                .unwrap();
+            serde_json::from_value(result["id"].clone()).unwrap()
+        };
+        let first = add_base(&mut session);
+        session
+            .execute(
+                "cabinet.set",
+                json!({
+                    "id": first, "key": "size.width", "value": {"length": 611_187_500} // 24 1/16"
+                }),
+            )
+            .unwrap();
+        let [middle, last] = [(); 2].map(|_| add_base(&mut session));
+        let placed = |job: &Job| {
+            layout(&job.cabinets, &job.openings)
+                .iter()
+                .map(|c| (c.id, c.bounds.min.map(Length::nm)))
+                .collect::<Vec<_>>()
+        };
+        let with_middle = Job::read(session.document()).unwrap();
+        assert_eq!(
+            placed(&with_middle),
+            [
+                (first, [0, 0, 0]),
+                (middle, [611_187_500, 0, 0]),
+                (last, [1_220_787_500, 0, 0]),
+            ]
+        );
+        store.save_job(&with_middle, 2_000).unwrap();
+        session
+            .execute("entity.delete", json!({"id": middle}))
+            .unwrap();
+        store
+            .save_job(&Job::read(session.document()).unwrap(), 3_000)
+            .unwrap();
+        drop(store);
+
+        let reopened = Store::open(&db.0).unwrap().job(id).unwrap();
+        assert_eq!(reopened.room, job.room);
+        assert_eq!(
+            placed(&reopened),
+            [(first, [0, 0, 0]), (last, [1_220_787_500, 0, 0])]
+        );
+    }
+
+    #[test]
     fn a_new_job_has_exactly_one_room_named_kitchen() {
         let mut store = in_memory();
         let (smith, lee) = (Uuid::from_u128(1), Uuid::from_u128(2));
@@ -733,28 +799,39 @@ mod tests {
 
     #[test]
     fn saved_jobs_gain_a_kitchen_holding_their_cabinets() {
-        let (db, mut store) = database_before("20261112000000");
+        let mut store = database_before("20261112000000");
         let (smith, park) = (Uuid::from_u128(1), Uuid::from_u128(2));
         for job in [smith, park] {
             insert(&mut store, &job.to_string(), "quoting", 0).unwrap();
         }
+        let legacy_spec = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"elevation":0}"#;
         for n in [10, 11] {
-            insert_roomless_cabinet(&mut store, n, smith, SINK_BASE_SPEC).unwrap();
+            insert_roomless_cabinet(&mut store, n, smith, legacy_spec).unwrap();
         }
-        drop(store);
+        store.conn.run_next_migration(MIGRATIONS).unwrap();
 
-        let mut store = Store::open(&db.0).unwrap();
         assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
         assert_eq!(room_names(&mut store, park), ["Kitchen"]);
-        let sink_base = Cabinet {
-            template_ref: Uuid::from_u128(9),
-            spec: serde_json::from_str(SINK_BASE_SPEC).unwrap(),
-        };
+        let kitchen = store.room(smith).unwrap().id;
+        let stored: Vec<(String, String, String, String)> = cabinet::table
+            .order(cabinet::id)
+            .select((
+                cabinet::id,
+                cabinet::room_id,
+                cabinet::template_ref,
+                cabinet::spec,
+            ))
+            .load(&mut store.conn)
+            .unwrap();
         assert_eq!(
-            store.job(smith).unwrap().cabinets,
-            BTreeMap::from([10, 11].map(|n| (EntityId::from_u128(n), sink_base.clone())))
+            stored,
+            [10, 11].map(|n| (
+                Uuid::from_u128(n).to_string(),
+                kitchen.to_string(),
+                Uuid::from_u128(9).to_string(),
+                legacy_spec.to_owned(),
+            ))
         );
-        assert_eq!(store.job(park).unwrap().cabinets, BTreeMap::new());
     }
 
     #[test]
@@ -1269,13 +1346,19 @@ mod tests {
         );
     }
 
-    /// Changing this JSON needs a migration that rewrites every saved spec (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
+    /// This JSON is part of the versioned native format (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
     #[test]
     fn a_cabinet_spec_is_stored_as_readable_json() {
         let mut store = in_memory();
         let kitchen = Uuid::from_u128(1);
         store.create_job(kitchen, "Smith kitchen", 0).unwrap();
-        let cabinets = BTreeMap::from([(EntityId::from_u128(10), cabinet("Sink base", 914))]);
+        let mut sink = cabinet("Sink base", 914);
+        sink.spec.position = CabinetPosition {
+            x: Length::from_nm(914_000_001),
+            y: Length::from_nm(1_587_500),
+            z: Length::from_nm(396_875),
+        };
+        let cabinets = BTreeMap::from([(EntityId::from_u128(10), sink)]);
         let job = with_cabinets(&mut store, kitchen, cabinets);
         store.save_job(&job, 0).unwrap();
         let stored: Vec<String> = cabinet::table
@@ -1283,24 +1366,29 @@ mod tests {
             .load(&mut store.conn)
             .unwrap();
         assert_eq!(stored, [SINK_BASE_SPEC]);
+        let loaded = store.job(kitchen).unwrap();
+        let bounds = loaded.cabinets[&EntityId::from_u128(10)].spec.bounds();
+        assert_eq!(
+            bounds.min.map(Length::nm),
+            [914_000_001, 1_587_500, 396_875]
+        );
     }
 
-    /// A database file with every migration before `version` applied, as an older app left it.
-    fn database_before(version: &str) -> (TempDb, Store) {
-        let db = TempDb::new();
-        let mut conn = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
-        conn.setup().unwrap();
-        for migration in MigrationSource::<Sqlite>::migrations(&MIGRATIONS).unwrap() {
-            if migration.name().version().to_string().as_str() < version {
-                conn.run_migration(&*migration).unwrap();
+    /// An in-memory database at the historical schema immediately before `version`.
+    fn database_before(version: &str) -> Store {
+        let mut conn = SqliteConnection::establish(":memory:").unwrap();
+        for migration in conn.pending_migrations(MIGRATIONS).unwrap() {
+            if migration.name().version().to_string().as_str() >= version {
+                break;
             }
+            conn.run_migration(&*migration).unwrap();
         }
-        (db, Store { conn })
+        Store { conn }
     }
 
     #[test]
     fn saved_cabinets_gain_toe_top_shelves_and_elevation_by_type() {
-        let (db, mut store) = database_before("20261111000000");
+        let mut store = database_before("20261111000000");
         let kitchen = Uuid::from_u128(1);
         insert(&mut store, &kitchen.to_string(), "quoting", 0).unwrap();
         for (n, cabinet_type) in (10..).zip(["base", "wall", "tall", "vanity", "closet"]) {
@@ -1309,41 +1397,36 @@ mod tests {
             );
             insert_roomless_cabinet(&mut store, n, kitchen, &spec).unwrap();
         }
-        drop(store);
+        store.conn.run_next_migration(MIGRATIONS).unwrap();
 
-        let cabinets = Store::open(&db.0).unwrap().job(kitchen).unwrap().cabinets;
-        let inches = |v| Length::from_inches_f64(v).unwrap();
-        let carried: Vec<_> = cabinets
-            .values()
-            .map(|c| {
-                let s = &c.spec;
-                (
-                    s.cabinet_type.as_str(),
-                    s.toe,
-                    s.top.as_str(),
-                    s.shelves,
-                    s.elevation,
-                )
-            })
-            .collect();
+        let carried: Vec<_> = texts(
+            &mut store.conn,
+            "SELECT spec AS text FROM cabinet ORDER BY id",
+        )
+        .iter()
+        .map(|spec| {
+            let spec: serde_json::Value = serde_json::from_str(spec).unwrap();
+            json!([
+                spec["type"],
+                spec["toe"],
+                spec["top"],
+                spec["shelves"],
+                spec["elevation"]
+            ])
+        })
+        .collect();
         let (toe, none) = (
-            Toe {
-                height: inches(4.0),
-                setback: inches(3.0),
-            },
-            Toe {
-                height: Length::ZERO,
-                setback: Length::ZERO,
-            },
+            json!({"height": 101_600_000, "setback": 76_200_000}),
+            json!({"height": 0, "setback": 0}),
         );
         assert_eq!(
             carried,
             [
-                ("base", toe, "stretchers", 0, Length::ZERO),
-                ("wall", none, "full top", 0, inches(54.0)),
-                ("tall", toe, "full top", 0, Length::ZERO),
-                ("vanity", toe, "stretchers", 0, Length::ZERO),
-                ("closet", toe, "stretchers", 0, Length::ZERO),
+                json!(["base", toe, "stretchers", 0, 0]),
+                json!(["wall", none, "full top", 0, 1_371_600_000]),
+                json!(["tall", toe, "full top", 0, 0]),
+                json!(["vanity", toe, "stretchers", 0, 0]),
+                json!(["closet", toe, "stretchers", 0, 0]),
             ]
         );
     }
@@ -1364,8 +1447,9 @@ mod tests {
             edited(r#""toe":{"height":101600000"#, r#""toe":{"height":-1"#),
             edited(r#""shelves":1"#, r#""shelves":21"#),
             edited(r#""top":"stretchers""#, r#""top":1"#),
-            edited(r#","elevation":0"#, ""),
-            edited(r#""elevation":0"#, r#""elevation":0,"colour":"red""#),
+            edited(r#","z":396875"#, ""),
+            edited(r#""x":914000001"#, r#""x":0.5"#),
+            edited(r#""z":396875"#, r#""z":396875,"elevation":0"#),
             r#"[]"#.into(),
         ];
         for (n, spec) in (2..).zip(&refused) {

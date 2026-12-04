@@ -103,7 +103,7 @@ pub const PROPERTIES: &[Property] = &[
         kind: PropertyKind::Count { max: 20 },
     },
     Property {
-        key: ELEVATION,
+        key: POSITION_Y,
         kind: PropertyKind::Length { allows_zero: true },
     },
 ];
@@ -122,7 +122,9 @@ const TOE_HEIGHT: &str = "toe.height";
 const TOE_SETBACK: &str = "toe.setback";
 const TOP: &str = "top";
 const SHELVES: &str = "shelves";
-const ELEVATION: &str = "elevation";
+const POSITION_X: &str = "position.x";
+pub const POSITION_Y: &str = "position.y";
+const POSITION_Z: &str = "position.z";
 
 /// The `top` values the parts know.
 pub(crate) const STRETCHERS: &str = "stretchers";
@@ -135,7 +137,7 @@ pub struct Cabinet {
     pub spec: Spec,
 }
 
-/// Everything about a cabinet besides its links, nested by topic. Stored as JSON; changing its shape needs a migration that rewrites every saved spec (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
+/// Everything about a cabinet besides its links, nested by topic. Stored as JSON, versioned by the database migrations (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
@@ -146,8 +148,16 @@ pub struct Spec {
     pub toe: Toe,
     pub top: String,
     pub shelves: u8,
-    /// How high the cabinet's bottom sits off the floor.
-    pub elevation: Length,
+    pub position: CabinetPosition,
+}
+
+/// The left/bottom/back corner of the box in room space, in exact lengths.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabinetPosition {
+    pub x: Length,
+    pub y: Length,
+    pub z: Length,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +194,10 @@ impl Cabinet {
                 },
                 top: template.top.clone(),
                 shelves: template.shelves,
-                elevation: template.elevation,
+                position: CabinetPosition {
+                    y: template.elevation,
+                    ..CabinetPosition::default()
+                },
             },
         }
     }
@@ -202,7 +215,17 @@ impl Cabinet {
         self.props()
             .iter()
             .filter_map(|(key, value)| property(key).map(|p| p.check(value)))
-            .collect()
+            .collect::<Result<(), _>>()?;
+        let bounds = self.spec.bounds();
+        if bounds
+            .min
+            .into_iter()
+            .zip(bounds.size)
+            .any(|(min, size)| min.checked_add(size).is_none())
+        {
+            return Err("the cabinet box exceeds the range of room coordinates".into());
+        }
+        Ok(())
     }
 
     /// Every cabinet in `doc`. `Err` names a cabinet entity that cannot be read.
@@ -239,7 +262,11 @@ impl Cabinet {
                 },
                 top: text(TOP)?,
                 shelves: count(SHELVES)?,
-                elevation: length(ELEVATION)?,
+                position: CabinetPosition {
+                    x: length(POSITION_X)?,
+                    y: length(POSITION_Y)?,
+                    z: length(POSITION_Z)?,
+                },
             },
         })
     }
@@ -253,7 +280,7 @@ impl Cabinet {
             toe,
             top,
             shelves,
-            elevation,
+            position,
         } = &self.spec;
         BTreeMap::from([
             (
@@ -269,7 +296,9 @@ impl Cabinet {
             (TOE_SETBACK.into(), Value::Length(toe.setback)),
             (TOP.into(), Value::Text(top.clone())),
             (SHELVES.into(), Value::Int((*shelves).into())),
-            (ELEVATION.into(), Value::Length(*elevation)),
+            (POSITION_X.into(), Value::Length(position.x)),
+            (POSITION_Y.into(), Value::Length(position.y)),
+            (POSITION_Z.into(), Value::Length(position.z)),
         ])
     }
 }

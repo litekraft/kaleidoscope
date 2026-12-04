@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 
-use crate::{Cabinet, FrontBox, Opening, PartBox, Parts};
+use crate::{Cabinet, CabinetPosition, FrontBox, Opening, PartBox, Parts, Size, Spec};
 
 /// A row of cabinets side by side along the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,7 +25,7 @@ impl Run {
     }
 }
 
-/// One cabinet as its room lays it out: its number, its run, and where it and each of its parts stand.
+/// One cabinet in its room: its number, its run, and where it and each of its parts stand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed<'a> {
     pub id: EntityId,
@@ -33,7 +33,7 @@ pub struct Placed<'a> {
     /// From 1, in creation order.
     pub number: u32,
     pub run: Run,
-    /// The cabinet's box in the room. Its least corner is its place: along the wall from the left end, at its elevation, with its back against the wall.
+    /// The cabinet's box in the room, with its stored position as the least corner.
     pub bounds: Bounds,
     /// Each piece of each listed part, in the list's order.
     pub part_boxes: Vec<PartBox>,
@@ -67,51 +67,72 @@ impl Placed<'_> {
     }
 }
 
-/// A box in the room, square to the wall: x along the wall from its left end, y up from the floor and z out from the wall.
+/// A box in room space: x along the wall, y up from the floor, and z out from the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bounds {
     pub min: [Length; 3],
     pub size: [Length; 3],
 }
 
-/// One room's cabinets in creation order, each numbered and placed along the wall, calculated and never stored (see `docs/decisions.md`, a room lays its cabinets out along one wall). Every list and view reads cabinets, their places and their boxes from here.
+impl Bounds {
+    pub fn right(self) -> Length {
+        self.min[0] + self.size[0]
+    }
+
+    /// Boxes sharing a face, edge or point still fit; only intersecting interiors overlap.
+    pub fn overlaps(self, other: Self) -> bool {
+        self.min
+            .into_iter()
+            .zip(self.size)
+            .zip(other.min.into_iter().zip(other.size))
+            .all(|((a, a_size), (b, b_size))| a.max(b) < (a + a_size).min(b + b_size))
+    }
+}
+
+impl Spec {
+    pub fn bounds(&self) -> Bounds {
+        let CabinetPosition { x, y, z } = self.position;
+        let Size {
+            width,
+            height,
+            depth,
+        } = self.size;
+        Bounds {
+            min: [x, y, z],
+            size: [width, height, depth],
+        }
+    }
+
+    pub fn run(&self) -> Run {
+        if self.position.y == Length::ZERO {
+            Run::Base
+        } else {
+            Run::Wall
+        }
+    }
+}
+
+/// One room's cabinets in creation order, numbered from 1, with boxes at their stored positions.
 pub fn layout<'a>(
     cabinets: &'a BTreeMap<EntityId, Cabinet>,
     openings: &BTreeMap<EntityId, Opening>,
 ) -> Vec<Placed<'a>> {
     let stacks = stacks(openings);
-    let (base, wall): (Vec<_>, Vec<_>) = cabinets
+    cabinets
         .iter()
-        .partition(|(_, c)| c.spec.elevation == Length::ZERO);
-    let base = pack(base, &[]);
-    let wall = pack(wall, &base);
-    let in_creation_order: BTreeMap<_, _> = [(Run::Base, base), (Run::Wall, wall)]
-        .into_iter()
-        .flat_map(|(run, packed)| {
-            packed
-                .into_iter()
-                .map(move |(id, cabinet, span)| (id, (cabinet, run, span)))
-        })
-        .collect();
-    in_creation_order
-        .into_iter()
         .zip(1..)
-        .map(|((id, (cabinet, run, span)), number)| {
-            let size = cabinet.spec.size;
-            let min = [span.left, cabinet.spec.elevation, Length::ZERO];
+        .map(|((&id, cabinet), number)| {
+            let bounds = cabinet.spec.bounds();
             let (opening_ids, stack): (Vec<_>, Vec<_>) =
                 stacks.get(&id).into_iter().flatten().copied().unzip();
-            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(min, &stack);
+            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(bounds.min, &stack);
             Placed {
                 id,
                 cabinet,
                 number,
-                run,
-                bounds: Bounds {
-                    min,
-                    size: [size.width, size.height, size.depth],
-                },
-                part_boxes: cabinet.spec.boxes(min),
+                run: cabinet.spec.run(),
+                bounds,
+                part_boxes: cabinet.spec.boxes(bounds.min),
                 opening_ids,
                 front_boxes,
                 skipped_fronts,
@@ -136,60 +157,21 @@ fn stacks(openings: &BTreeMap<EntityId, Opening>) -> BTreeMap<EntityId, Vec<(Ent
     stacks
 }
 
-/// The stretch of wall a cabinet covers and the height its top reaches.
-#[derive(Debug, Clone, Copy)]
-struct Span {
-    left: Length,
-    right: Length,
-    reach: Length,
-}
-
-/// Packs one run's `cabinets` side by side from the left end in creation order, moving each past any of `obstacles`, ordered left to right, that reaches above its bottom.
-fn pack<'a>(
-    cabinets: Vec<(&EntityId, &'a Cabinet)>,
-    obstacles: &[(EntityId, &Cabinet, Span)],
-) -> Vec<(EntityId, &'a Cabinet, Span)> {
-    let mut end = Length::ZERO;
-    cabinets
-        .into_iter()
-        .map(|(&id, cabinet)| {
-            let (size, bottom) = (cabinet.spec.size, cabinet.spec.elevation);
-            let left = obstacles
-                .iter()
-                .map(|(_, _, o)| o)
-                .filter(|o| o.reach > bottom)
-                .fold(end, |left, o| {
-                    if o.left < left + size.width && left < o.right {
-                        o.right
-                    } else {
-                        left
-                    }
-                });
-            end = left + size.width;
-            let span = Span {
-                left,
-                right: end,
-                reach: bottom + size.height,
-            };
-            (id, cabinet, span)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use kaleidoscope_library::Uuid;
 
     use super::Run::{Base, Wall};
     use super::*;
-    use crate::{PartName, Size, Spec, Toe};
+    use crate::{PartName, Toe};
 
     fn inches(v: f64) -> Length {
         Length::from_inches_f64(v).unwrap()
     }
 
-    /// Width, height and elevation in inches.
-    fn cabinet(cabinet_type: &str, width: f64, height: f64, elevation: f64) -> Cabinet {
+    /// Width, height and room coordinates in inches.
+    fn cabinet(cabinet_type: &str, width: f64, height: f64, xyz: [f64; 3]) -> Cabinet {
+        let [x, y, z] = xyz.map(inches);
         Cabinet {
             template_ref: Uuid::nil(),
             spec: Spec {
@@ -206,21 +188,9 @@ mod tests {
                 },
                 top: "full top".into(),
                 shelves: 0,
-                elevation: inches(elevation),
+                position: CabinetPosition { x, y, z },
             },
         }
-    }
-
-    fn base(width: f64) -> Cabinet {
-        cabinet("base", width, 34.5, 0.0)
-    }
-
-    fn wall(width: f64) -> Cabinet {
-        cabinet("wall", width, 30.0, 54.0)
-    }
-
-    fn tall(width: f64) -> Cabinet {
-        cabinet("tall", width, 84.0, 0.0)
     }
 
     /// Cabinets keyed 1, 2, 3… in the order given, which is creation order.
@@ -228,21 +198,13 @@ mod tests {
         (1..).map(EntityId::from_u128).zip(cabinets).collect()
     }
 
-    /// Each cabinet's run and distance in inches from the wall's left end, in the order laid out.
-    fn places(cabinets: &BTreeMap<EntityId, Cabinet>) -> Vec<(Run, f64)> {
-        layout(cabinets, &BTreeMap::new())
-            .iter()
-            .map(|c| (c.run, c.bounds.min[0].as_inches_f64()))
-            .collect()
-    }
-
     #[test]
-    fn cabinets_come_in_creation_order_numbered_from_1() {
+    fn cabinets_come_in_creation_order_numbered_from_1_not_left_to_right() {
         let id = EntityId::from_u128;
         let cabinets = BTreeMap::from([
-            (id(30), wall(18.0)),
-            (id(7), base(24.0)),
-            (id(12), base(36.0)),
+            (id(30), cabinet("wall", 18.0, 30.0, [12.0, 54.0, 0.0])),
+            (id(7), cabinet("base", 24.0, 34.5, [42.0, 0.0, 0.0])),
+            (id(12), cabinet("base", 36.0, 34.5, [0.0, 0.0, 0.0])),
         ]);
         let numbered: Vec<_> = layout(&cabinets, &BTreeMap::new())
             .iter()
@@ -266,15 +228,18 @@ mod tests {
         }
     }
 
-    /// A base, a tall cabinet, and a wall cabinet 12" deep that moves past the tall one, which reaches above its bottom.
     fn kitchen() -> BTreeMap<EntityId, Cabinet> {
-        let mut hung = wall(30.0);
+        let mut hung = cabinet("wall", 30.0, 30.0, [54.0, 54.0, 2.0]);
         hung.spec.size.depth = inches(12.0);
-        created([base(24.0), tall(24.0), hung])
+        created([
+            cabinet("base", 24.0, 34.5, [0.0, 0.0, 0.0]),
+            cabinet("tall", 24.0, 84.0, [30.0, 0.0, 0.0]),
+            hung,
+        ])
     }
 
     #[test]
-    fn each_cabinets_box_stands_at_its_place_along_the_wall_and_its_elevation() {
+    fn each_cabinet_box_stands_at_its_room_coordinates() {
         let boxes: Vec<_> = layout(&kitchen(), &BTreeMap::new())
             .iter()
             .map(|c| c.bounds)
@@ -283,8 +248,8 @@ mod tests {
             boxes,
             [
                 bounds([0.0, 0.0, 0.0], [24.0, 34.5, 24.0]),
-                bounds([24.0, 0.0, 0.0], [48.0, 84.0, 24.0]),
-                bounds([48.0, 54.0, 0.0], [78.0, 84.0, 12.0]),
+                bounds([30.0, 0.0, 0.0], [54.0, 84.0, 24.0]),
+                bounds([54.0, 54.0, 2.0], [84.0, 84.0, 14.0]),
             ]
         );
     }
@@ -296,73 +261,30 @@ mod tests {
     }
 
     #[test]
-    fn each_part_stands_in_the_room_at_its_cabinets_place_and_elevation() {
+    fn each_part_follows_its_cabinets_room_coordinates() {
         let cabinets = kitchen();
         let placed = layout(&cabinets, &BTreeMap::new());
-        // A 30" × 30" × 12" full top with no toe, 48" along the wall and 54" off the floor.
         assert_eq!(
             placed[2].part_boxes,
             [
-                piece(PartName::Side, [48.0, 54.0, 0.75], [48.75, 84.0, 12.0]),
-                piece(PartName::Side, [77.25, 54.0, 0.75], [78.0, 84.0, 12.0]),
-                piece(PartName::Bottom, [48.75, 54.0, 0.75], [77.25, 54.75, 12.0]),
-                piece(PartName::Top, [48.75, 83.25, 0.75], [77.25, 84.0, 12.0]),
-                piece(PartName::Back, [48.0, 54.0, 0.0], [78.0, 84.0, 0.75]),
+                piece(PartName::Side, [54.0, 54.0, 2.75], [54.75, 84.0, 14.0]),
+                piece(PartName::Side, [83.25, 54.0, 2.75], [84.0, 84.0, 14.0]),
+                piece(PartName::Bottom, [54.75, 54.0, 2.75], [83.25, 54.75, 14.0]),
+                piece(PartName::Top, [54.75, 83.25, 2.75], [83.25, 84.0, 14.0]),
+                piece(PartName::Back, [54.0, 54.0, 2.0], [84.0, 84.0, 2.75]),
             ]
         );
     }
 
     #[test]
-    fn the_base_run_packs_its_cabinets_side_by_side_from_the_left_end() {
-        let cabinets = created([base(24.0), base(36.0), base(18.0)]);
-        assert_eq!(places(&cabinets), [(Base, 0.0), (Base, 24.0), (Base, 60.0)]);
-    }
-
-    #[test]
-    fn cabinets_off_the_floor_pack_into_the_wall_run_from_the_left_end() {
-        let cabinets = created([base(24.0), wall(18.0), base(36.0), wall(30.0)]);
-        assert_eq!(
-            places(&cabinets),
-            [(Base, 0.0), (Wall, 0.0), (Base, 24.0), (Wall, 18.0)]
-        );
-    }
-
-    #[test]
-    fn the_wall_run_moves_past_base_run_cabinets_that_reach_above_its_bottom() {
-        let up_to_the_tall = wall(24.0);
-        let cabinets = created([
-            base(24.0),
-            tall(24.0),
-            up_to_the_tall,
-            wall(30.0),
-            tall(18.0),
-            base(36.0),
-        ]);
-        assert_eq!(
-            places(&cabinets),
-            [
-                (Base, 0.0),
-                (Base, 24.0),
-                (Wall, 0.0),
-                (Wall, 66.0),
-                (Base, 48.0),
-                (Base, 66.0),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_base_cabinet_that_stops_at_or_below_a_wall_cabinets_bottom_does_not_move_it() {
-        let up_to_the_wall_cabinets = cabinet("base", 24.0, 54.0, 0.0);
-        let cabinets = created([base(24.0), up_to_the_wall_cabinets, wall(48.0)]);
-        assert_eq!(places(&cabinets), [(Base, 0.0), (Base, 24.0), (Wall, 0.0)]);
-    }
-
-    #[test]
-    fn the_run_follows_elevation_never_the_type() {
-        let on_the_floor = cabinet("wall", 24.0, 30.0, 0.0);
-        let hung = cabinet("base", 18.0, 34.5, 54.0);
+    fn the_run_follows_the_off_floor_value_never_the_type() {
+        let on_the_floor = cabinet("wall", 24.0, 30.0, [0.0, 0.0, 0.0]);
+        let hung = cabinet("base", 18.0, 34.5, [0.0, 54.0, 0.0]);
         let cabinets = created([on_the_floor, hung]);
-        assert_eq!(places(&cabinets), [(Base, 0.0), (Wall, 0.0)]);
+        let runs: Vec<_> = layout(&cabinets, &BTreeMap::new())
+            .into_iter()
+            .map(|c| c.run)
+            .collect();
+        assert_eq!(runs, [Base, Wall]);
     }
 }

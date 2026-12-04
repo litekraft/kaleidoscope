@@ -112,7 +112,7 @@ mod tests {
             },
             top: crate::cabinet::STRETCHERS.into(),
             shelves: 1,
-            elevation: Length::ZERO,
+            position: crate::CabinetPosition::default(),
         }
     }
 
