@@ -388,3 +388,11 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Swapping to a product with another fit rebuilds the cabinet's parts, even when its look stays the same.
   - A fit holds only the numbers the app reads. Drilling patterns, notches and rear holes join it with machining.
   - The Library is read live, so a change to a product's fit changes saved jobs' parts. Whether a job pins its fits is decided with machining.
+
+## 2026-12-04: A cabinet keeps its room position
+- **Context:** The 2026-11-04 room layout packed cabinets on every edit, closing gaps that shops may have left for a reason. Placement rules were agreed in #174.
+- **Decision:** A cabinet spec requires `position: {x, y, z}` for the box's left/bottom/back corner, in room-space integer nanometres. `position.y` replaces `elevation` and is the value **Off floor** edits. The wall guides alignment, but is not a transform parent. A Kitchen still has no measured wall.
+- **Consequences:**
+  - The base run is at Y = 0 and the wall run is above it. Quick add starts at the rightmost end of its run (or X = 0 for an empty run); a new wall cabinet can pass a tall one. A new cabinet or an edit must fit without moving neighbours. Boxes may touch, but their interiors may not overlap.
+  - Cabinet numbering follows creation order, and cuts and hardware depend on construction rather than position.
+  - This pre-alpha format change does not backfill positions. Its migration refuses databases with old cabinet specs without changing them; keep a copy and start with a fresh database. The schema version marks the spec change, not a per-row version.

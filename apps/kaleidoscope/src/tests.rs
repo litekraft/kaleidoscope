@@ -720,22 +720,40 @@ fn kitchen_bulk_top_drawer_height_edits_only_fixed_top_drawers_and_undoes_togeth
 }
 
 #[test]
-fn run_bulk_edits_follow_the_cabinets_current_elevation() {
+fn off_floor_keeps_the_last_fitting_height_when_the_kitchen_reopens() {
     let mut app = app();
-    app.set_size(vec2(1280.0, 1300.0));
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     click(&mut app, "Wall, 2 doors");
+    select(&mut app, "2 Wall, 2 doors");
+    commit_text_field(&mut app, "Off floor", "54 1/16");
+    assert_eq!(text_value(&app, "Off floor"), "54 1/16");
+
+    commit_text_field(&mut app, "Off floor", "34");
+    assert!(shows(&app, "the cabinet would overlap Base, 1 door"));
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Untitled job");
+    select(&mut app, "2 Wall, 2 doors");
+    assert_eq!(text_value(&app, "Off floor"), "54 1/16");
+}
+
+#[test]
+fn run_bulk_edits_follow_the_cabinets_current_off_floor_value() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
     click(&mut app, "Base, 2 doors");
-    select(&mut app, "1 Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "3 Base, 1 door");
     commit_text_field(&mut app, "Off floor", "5");
 
     select(&mut app, "Base run");
     assert!(!shows(&app, "Off floor"));
     commit_text_field(&mut app, "Toe height", "6");
-    select(&mut app, "1 Base, 1 door");
+    select(&mut app, "3 Base, 1 door");
     assert_eq!(text_value(&app, "Toe height"), "4");
-    select(&mut app, "3 Base, 2 doors");
+    select(&mut app, "1 Base, 2 doors");
     assert_eq!(text_value(&app, "Toe height"), "6");
 
     select(&mut app, "Wall run");
@@ -743,7 +761,7 @@ fn run_bulk_edits_follow_the_cabinets_current_elevation() {
     commit_text_field(&mut app, "Off floor", "60");
     assert_eq!(text_value(&app, "Off floor"), "60");
     press(&mut app, Modifiers::COMMAND, Key::Z);
-    select(&mut app, "1 Base, 1 door");
+    select(&mut app, "3 Base, 1 door");
     assert_eq!(text_value(&app, "Off floor"), "5");
     select(&mut app, "2 Wall, 2 doors");
     assert_eq!(text_value(&app, "Off floor"), "54");

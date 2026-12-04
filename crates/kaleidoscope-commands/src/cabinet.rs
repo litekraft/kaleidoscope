@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
 use kaleidoscope_model::{
-    CABINET, Cabinet, Opening, OpeningSpec, PROPERTIES, Position, PropertyKind, Room, property,
+    CABINET, Cabinet, Opening, OpeningSpec, POSITION_Y, PROPERTIES, Position, PropertyKind, Room,
+    Run, property,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -129,10 +130,14 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         })?;
     let room = Room::find(s.document())
         .ok_or_else(|| CommandError::bad_params("cabinet.create", NO_ROOM))?;
+    let mut cabinet = Cabinet::from_template(template);
+    let cabinets = read_cabinets(s, "cabinet.create")?;
+    append(&mut cabinet, &cabinets);
+    require_fit("cabinet.create", &cabinet, cabinets.values())?;
     let id = s.new_id();
     let mut ops = vec![Op::Insert {
         id,
-        entity: Cabinet::from_template(template).entity(room.id),
+        entity: cabinet.entity(room.id),
     }];
     let mut position = Position::first();
     for opening in &template.openings {
@@ -161,6 +166,47 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     }
     s.commit(format!("Create {}", template.name), ops)?;
     Ok(json!({ "id": id }))
+}
+
+fn append(cabinet: &mut Cabinet, existing: &BTreeMap<EntityId, Cabinet>) {
+    let run = cabinet.spec.run();
+    cabinet.spec.position.x = existing
+        .values()
+        .filter(|other| other.spec.run() == run)
+        .map(|other| other.spec.bounds().right())
+        .max()
+        .unwrap_or_default();
+    if run == Run::Wall {
+        let mut floor_boxes: Vec<_> = existing
+            .values()
+            .filter(|other| other.spec.run() == Run::Base)
+            .map(|other| other.spec.bounds())
+            .collect();
+        floor_boxes.sort_unstable_by_key(|bounds| bounds.min[0]);
+        for bounds in floor_boxes {
+            if cabinet.spec.bounds().overlaps(bounds) {
+                cabinet.spec.position.x = bounds.right();
+            }
+        }
+    }
+}
+
+fn require_fit<'a>(
+    command: &str,
+    cabinet: &Cabinet,
+    mut others: impl Iterator<Item = &'a Cabinet>,
+) -> Result<(), CommandError> {
+    cabinet
+        .check()
+        .map_err(|msg| CommandError::bad_params(command, msg))?;
+    let bounds = cabinet.spec.bounds();
+    if let Some(blocker) = others.find(|other| bounds.overlaps(other.spec.bounds())) {
+        return Err(CommandError::bad_params(
+            command,
+            format!("the cabinet would overlap {}", blocker.spec.name),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -210,6 +256,25 @@ fn set_on(
                 old,
                 new: Some(value.clone()),
             });
+        }
+    }
+    if matches!(
+        key.as_str(),
+        "size.width" | "size.height" | "size.depth" | POSITION_Y
+    ) && !ops.is_empty()
+    {
+        // Test the bulk edit's final state, not each new box against the others' old boxes.
+        let mut proposed = s.document().clone();
+        proposed.apply_all(&ops)?;
+        let cabinets = Cabinet::all(&proposed).map_err(|id| unreadable(command, id))?;
+        for op in &ops {
+            if let Op::Set { id, .. } = op {
+                let cabinet = cabinets.get(id).ok_or_else(|| unreadable(command, *id))?;
+                let others = cabinets
+                    .iter()
+                    .filter_map(|(other_id, c)| (other_id != id).then_some(c));
+                require_fit(command, cabinet, others)?;
+            }
         }
     }
     s.commit(format!("Set {key}"), ops)?;

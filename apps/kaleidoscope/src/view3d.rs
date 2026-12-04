@@ -318,9 +318,11 @@ fn shadows(placed: &[Placed<'_>], theme: Theme) -> Vec<Instance> {
     };
     let mut result = Vec::new();
     for run in Run::ALL {
+        let mut cabinets: Vec<_> = placed.iter().filter(|c| c.run == run).collect();
+        cabinets.sort_unstable_by_key(|c| c.bounds.min[0]);
         let mut group: Option<(Vec3, Vec3)> = None;
         let mut left_exposed = true;
-        for cabinet in placed.iter().filter(|c| c.run == run) {
+        for cabinet in cabinets {
             let min = Vec3::from(cabinet.bounds.min.map(inches));
             let max = min + Vec3::from(cabinet.bounds.size.map(inches));
             let Some((start, end)) = group else {
@@ -853,6 +855,11 @@ mod tests {
         template("Tall pantry")
     }
 
+    fn at_x(mut cabinet: Cabinet, x: f64) -> Cabinet {
+        cabinet.spec.position.x = Length::from_inches_f64(x).unwrap();
+        cabinet
+    }
+
     /// Cabinets keyed by IDs that sort in the order given, as UUIDv7 IDs sort in creation order.
     fn kitchen(cabinets: impl IntoIterator<Item = Cabinet>) -> BTreeMap<EntityId, Cabinet> {
         (1..).map(EntityId::from_u128).zip(cabinets).collect()
@@ -906,20 +913,22 @@ mod tests {
     }
 
     #[test]
-    fn shadows_follow_contiguous_groups_and_resize_with_cabinets() {
-        let mut cabinets = kitchen([base(), wall(), base()]);
+    fn shadows_join_spatial_neighbours_and_split_when_a_resize_leaves_a_gap() {
+        let mut cabinets = kitchen([at_x(base(), 24.0), wall(), base()]);
         let before = scene(&cabinets);
         assert_eq!(before.shadows.len(), 2);
         assert_eq!(before.shadows[0].min, [-4.0, 0.01, 0.0]);
         assert_eq!(before.shadows[0].size, [56.0, 0.0, 32.0]);
         assert_eq!(before.shadows[1].min, [-4.0, 46.0, 0.01]);
         assert_eq!(before.shadows[1].size, [38.0, 42.0, 0.0]);
-        cabinets.values_mut().next().unwrap().spec.size.width =
-            Length::from_inches_f64(30.0).unwrap();
+        cabinets.values_mut().next_back().unwrap().spec.size.width =
+            Length::from_inches_f64(18.0).unwrap();
         let after = scene(&cabinets);
-        assert_eq!(after.shadows.len(), 2);
-        assert_eq!(after.shadows[0].size, [62.0, 0.0, 32.0]);
-        assert_eq!(after.shadows[1].min, before.shadows[1].min);
+        assert_eq!(after.shadows.len(), 3);
+        assert_eq!(after.shadows[0].size, [26.0, 0.0, 32.0]);
+        assert_eq!(after.shadows[1].min, [20.0, 0.01, 0.0]);
+        assert_eq!(after.shadows[1].size, [32.0, 0.0, 32.0]);
+        assert_eq!(after.shadows[2], before.shadows[1]);
     }
 
     #[test]
@@ -941,7 +950,7 @@ mod tests {
         shallow.spec.size.depth = Length::from_inches_f64(12.0).unwrap();
         let mut deep = base();
         deep.spec.size.depth = Length::from_inches_f64(24.0).unwrap();
-        let mut cabinets = kitchen([shallow, deep]);
+        let mut cabinets = kitchen([shallow, at_x(deep, 24.0)]);
         let shadows = scene(&cabinets).shadows;
 
         assert_eq!(shadows.len(), 2);
@@ -961,7 +970,7 @@ mod tests {
 
     #[test]
     fn every_part_in_the_room_draws_as_a_birch_box() {
-        let cabinets = kitchen([base(), wall(), tall()]);
+        let cabinets = kitchen([base(), wall(), at_x(tall(), 30.0)]);
         let boxes: Vec<_> = layout(&cabinets, &BTreeMap::new())
             .into_iter()
             .flat_map(|c| c.part_boxes)
@@ -1113,7 +1122,7 @@ mod tests {
 
     #[test]
     fn dark_selection_keeps_birch_and_gently_darkens_fronts() {
-        let cabinets = kitchen([base(), base()]);
+        let cabinets = kitchen([base(), at_x(base(), 24.0)]);
         let openings = openings([opening("doors", 2)]);
         let id = *cabinets.keys().next().unwrap();
         let (_, _, plain) = furnish(&cabinets, &openings, Theme::Dark);
@@ -1254,15 +1263,20 @@ mod tests {
         let mut big = tall();
         big.spec.size.height = Length::from_inches_f64(120.0).unwrap();
         big.spec.size.depth = Length::from_inches_f64(40.0).unwrap();
-        let long = [base(), wall(), tall(), wall()]
-            .into_iter()
-            .cycle()
-            .take(12);
+        let long = (0..3).flat_map(|i| {
+            let x = f64::from(i) * 84.0;
+            [
+                at_x(base(), x),
+                at_x(wall(), x),
+                at_x(tall(), x + 30.0),
+                at_x(wall(), x + 54.0),
+            ]
+        });
         vec![
             kitchen([]),
             kitchen([base()]),
             kitchen(long),
-            kitchen([wall(), big]),
+            kitchen([wall(), at_x(big, 30.0)]),
         ]
     }
 
@@ -1270,7 +1284,7 @@ mod tests {
     fn production_view_glides_retargets_and_settles() {
         let context = eframe::egui::Context::default();
         let mut view = View3d::default();
-        let mut cabinets = kitchen([base(), base()]);
+        let mut cabinets = kitchen([base(), at_x(base(), 48.0)]);
         let openings = BTreeMap::new();
         let frame = |time: f64, view: &mut View3d, cabinets: &BTreeMap<EntityId, Cabinet>| {
             let mut output = context.run_ui(
@@ -1428,7 +1442,7 @@ mod tests {
 
     #[test]
     fn the_home_view_looks_through_a_30_degree_lens_from_28_degrees_right_and_16_up() {
-        let scene = scene(&kitchen([base(), tall()]));
+        let scene = scene(&kitchen([base(), at_x(tall(), 24.0)]));
         let look = ray(&scene, 0.0, 0.0);
         let right = (-look.x).atan2(-look.z).to_degrees();
         let up = (-look.y).asin().to_degrees();
@@ -1576,7 +1590,7 @@ mod tests {
 
     #[test]
     fn framing_requires_f_or_a_double_click_and_reset_restores_the_room() {
-        let cabinets = kitchen([base(), base()]);
+        let cabinets = kitchen([base(), at_x(base(), 24.0)]);
         let id = EntityId::from_u128(2);
         let mut app = Harness::builder().with_step_dt(1.0 / 60.0).build_ui_state(
             move |ui, (view, selected): &mut (View3d, BTreeSet<EntityId>)| {
@@ -1869,7 +1883,7 @@ mod tests {
     #[test]
     fn framing_eases_with_kitchen_size_until_manual_zoom_then_resumes_on_reset() {
         let small = kitchen([base()]);
-        let large = kitchen((0..8).map(|_| base()));
+        let large = kitchen((0..8).map(|i| at_x(base(), f64::from(i) * 24.0)));
         let mut app = Harness::builder()
             .with_step_dt(1.0 / 60.0)
             .with_size(vec2(400.0, 300.0))
