@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaleidoscope · Cabinet move prototype</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f3f1ec;color:#272e2d;font:15px/1.45 system-ui,sans-serif} main{max-width:1280px;margin:auto;padding:24px} h1{margin:2px 0;font-size:30px;letter-spacing:-.04em} h2{font-size:15px;margin:0 0 6px} p{margin:4px 0 14px;color:#4d5a57} small{color:#52605e} .kicker{font-size:11px;font-weight:750;letter-spacing:.1em;color:#356760;text-transform:uppercase} .layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:12px;margin-top:12px} section,aside{background:#fff;border:1px solid #d8dcda;border-radius:8px;padding:12px} button,select,input{font:inherit} button,select{border:1px solid #afbab7;border-radius:5px;background:#fff;color:#283733;padding:5px 9px;cursor:pointer} button[aria-pressed=true]{background:#dbeee9;border-color:#527f77;color:#194f46} button:disabled{opacity:.5;cursor:default} input{min-width:0;width:9em;border:1px solid #afbab7;border-radius:5px;padding:5px 8px} .bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap} .divider{border-top:1px solid #e2e6e3;padding-top:10px;margin-top:10px} #tree button{display:flex;justify-content:space-between;gap:7px;width:100%;text-align:left;margin:3px 0} #tree .cab{width:calc(100% - 14px);margin-left:14px} #tree small{white-space:nowrap} #scene{width:100%;height:auto;display:block;background:#eaece8;border-radius:6px;margin:9px 0;touch-action:none;user-select:none;cursor:grab} #scene:active{cursor:grabbing} [data-handle]{cursor:ew-resize} #gesture{min-height:2.9em;margin:0} #status{font-weight:650;min-height:1.6em;margin:0} #status.bad{color:#a43c2b} #status.good{color:#17665d} #guide{margin-top:12px} #guide p{margin:7px 0} .setup{margin-left:auto} @media(max-width:780px){main{padding:10px}.layout{grid-template-columns:1fr}.viewport{grid-row:1}}
+</style>
+<main>
+<div class="kicker">Kaleidoscope / Throwaway interaction prototype</div>
+<h1>Move cabinets without moving the camera</h1>
+<p>Try three ways to move the same cabinets along one wall. Which lets you switch between layout and inspection without surprises? Nothing is saved, and the boxes stand in for real parts.</p>
+<div class="bar" id="modes" role="group" aria-label="Interaction variant">
+  <button data-mode="handle">A · Move handle</button><button data-mode="tool">B · Move tool</button><button data-mode="modifier">C · Option / Alt + drag</button>
+  <button id="reset" class="setup">Reset Kitchen</button>
+</div>
+<div class="layout">
+<aside><h2>Kitchen</h2><div id="tree"></div><div class="divider"><small>Positions are left edges measured from the left wall end. Shift-click or Shift-press a cabinet button to toggle it in the selection.</small></div></aside>
+<section class="viewport" aria-label="3D view">
+<div class="bar"><button id="tool" hidden>Move tool</button><label class="setup"><input id="trackpad" type="checkbox" style="width:auto"> Two-finger scroll pans</label><button id="camera">Reset view</button></div>
+<p id="gesture"></p>
+<svg id="scene" viewBox="0 0 960 448" aria-label="Perspective view of cabinets, wall and reservation"></svg>
+<div class="bar">
+  <label for="snap">Drag snap</label><select id="snap"><option value="0.25">¼″ + edges</option><option value="0.0625">1/16″ + edges</option><option value="0">No snap</option></select>
+  <button id="override" aria-pressed="false" title="Also available by holding Control during a drag">Bypass snap</button>
+</div>
+<form id="exact" class="bar divider">
+  <label for="dest">Left edge from wall</label><input id="dest" placeholder="e.g. 108 1/16" aria-label="Left edge from wall in inches"><span>in</span>
+  <button id="apply" type="submit">Place</button><button id="cancel" type="button">Cancel</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+</div>
+<section id="guide"><h2>Try a situation</h2><div class="bar" id="tabs" role="group" aria-label="Walkthrough setup"><button data-scenario="one">One cabinet</button><button data-scenario="run">Whole run</button><button data-scenario="end">Wall end</button></div><p id="prompt"></p><div class="bar" id="steps"></div></section>
+</main>
+<script>
+'use strict';
+// In-memory shop scenario. Placement is an atomic translation of the selection.
+const wall = 168;
+const reservation = {id:'reserved', name:'24″ dishwasher reservation', x:54, w:24, y:0, h:34.5, d:24, run:'base'};
+const initial = [
+  {id:'drawers',name:'Drawer base',x:0,w:24,y:0,h:34.5,d:24,run:'base'},
+  {id:'sink',name:'Sink base',x:24,w:30,y:0,h:34.5,d:24,run:'base'},
+  {id:'tall',name:'Tall pantry',x:78,w:24,y:0,h:84,d:24,run:'base'},
+  {id:'upper1',name:'Wall cabinet A',x:6,w:30,y:54,h:30,d:12,run:'wall'},
+  {id:'upper2',name:'Wall cabinet B',x:40,w:30,y:54,h:30,d:12,run:'wall'}
+];
+const epsilon=1e-7;
+const over=(a,b)=>a.x<b.x+b.w-epsilon && b.x<a.x+a.w-epsilon;
+function destination(cabinets, selection, left, step, edgeRange) {
+  const group=cabinets.filter(c=>selection.includes(c.id));
+  const other=cabinets.filter(c=>!selection.includes(c.id));
+  const anchor=Math.min(...group.map(c=>c.x));
+  const near=(a,b)=>a.y < b.y+b.h && b.y < a.y+a.h;
+  let snap='';
+  if(step) {
+    const edges=[];
+    for(const c of group) {
+      const offset=c.x-anchor;
+      edges.push([0-offset,'left wall end'],[wall-offset-c.w,'right wall end']);
+      for(const o of [...other,reservation]) {
+        if(o===reservation ? o.run!==c.run : !near(c,o)) continue;
+        edges.push([o.x+o.w-offset,o.name],[o.x-offset-c.w,o.name]);
+      }
+    }
+    edges.sort((a,b)=>Math.abs(a[0]-left)-Math.abs(b[0]-left));
+    if(edges.length && Math.abs(edges[0][0]-left)<=edgeRange) [left,snap]=edges[0];
+    else left=Math.round(left/step)*step;
+  }
+  const moved=group.map(c=>({...c,x:c.x+(left-anchor)}));
+  const blockers=new Map();
+  for(const c of moved) {
+    if(c.x < -epsilon) blockers.set('left','Left wall end');
+    if(c.x+c.w > wall+epsilon) blockers.set('right','Right wall end');
+    for(const o of other) if(near(c,o)&&over(c,o)) blockers.set(o.id,o.name);
+    if(c.run===reservation.run&&over(c,reservation)) blockers.set(reservation.id,reservation.name);
+  }
+  return {left,moved,blockers,snap};
+}
+function parseInches(text) {
+  const s=text.trim().replace(/[″"]/g,'');
+  if (/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return Number(s);
+  const m=s.match(/^(-)?(?:(\d+)\s+)?(\d+)\/(\d+)$/);
+  return m && +m[4] ? (m[1]?-1:1)*((+m[2]||0)+m[3]/m[4]) : NaN;
+}
+const fmt=n=>{
+  const ticks=Math.round(Math.abs(n)*64), whole=Math.floor(ticks/64);
+  let numerator=ticks%64, denominator=64;
+  if (Math.abs(ticks/64-Math.abs(n))>epsilon) return String(+n.toFixed(4));
+  if(!numerator) return String(n<0?-whole:whole);
+  while(numerator%2===0){numerator/=2;denominator/=2;}
+  return `${n<0?'-':''}${whole?whole+' ':''}${numerator}/${denominator}`;
+};
+const $=id=>document.getElementById(id), scene=$('scene'), field=$('dest');
+const modes={handle:'Drag the ↔ handle to move. Drag anywhere else to orbit.',tool:'Arm Move, then drag a selected cabinet. Drag empty space to orbit even while armed.',modifier:'Hold Option / Alt and drag a selected cabinet to move it. An unmodified drag orbits.'};
+const home=()=>({yaw:.39,tilt:.28,zoom:.82,panX:0,panY:0});
+let cabinets, selection, camera, mode, armed, drag, preview, message, scenario;
+const chosen=()=>cabinets.filter(c=>selection.includes(c.id));
+const anchor=()=>Math.min(...chosen().map(c=>c.x));
+const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+function project([x,y,z]) {
+  x-=84;y-=40;z-=8;
+  const ha=Math.cos(camera.yaw),sa=Math.sin(camera.yaw),va=Math.cos(camera.tilt),ta=Math.sin(camera.tilt);
+  const across=ha*x-sa*z, forward=sa*x+ha*z;
+  const up=va*y-ta*forward, depth=ta*y+va*forward;
+  const scale=1100*camera.zoom/(255-depth);
+  return [480+camera.panX+across*scale,217+camera.panY-up*scale,depth];
+}
+const pt=p=>p.slice(0,2).map(n=>n.toFixed(1)).join(',');
+const polygon=(ps,fill,stroke,width=1,extra='')=>`<polygon points="${ps.map(p=>pt(project(p))).join(' ')}" fill="${fill}" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" ${extra}/>`;
+const line=(a,b,color,width=1,extra='')=>`<line x1="${project(a)[0]}" y1="${project(a)[1]}" x2="${project(b)[0]}" y2="${project(b)[1]}" stroke="${color}" stroke-width="${width}" ${extra}/>`;
+function box(c, kind) {
+  const {x,y,w,h,d}=c, r=x+w,t=y+h;
+  const palettes={normal:['#f7f3e9','#c8bba6','#e4d9c6','#827968'],selected:['#c5e4db','#86b2a5','#dbefe8','#26695e'],blocked:['#f2c2b2','#cc8572','#f6d4c9','#a63827'],ghost:['#c1e5dd','#93c7b9','#d7eee8','#167367'],bad:['#ffcbb8','#e6a391','#ffddcf','#b43c28']};
+  const [front,side,top,edge]=palettes[kind];
+  let out='';
+  const tag=`data-cab="${c.id}"`;
+  if(camera.yaw>=0) out+=polygon([[r,y,0],[r,y,d],[r,t,d],[r,t,0]],side,edge,1,tag);
+  else out+=polygon([[x,y,0],[x,y,d],[x,t,d],[x,t,0]],side,edge,1,tag);
+  if(camera.tilt>0) out+=polygon([[x,t,0],[r,t,0],[r,t,d],[x,t,d]],top,edge,1,tag);
+  out+=polygon([[x,y,d],[r,y,d],[r,t,d],[x,t,d]],front,edge,kind==='normal'?1:1.6,tag);
+  if(c.id==='drawers') for(const f of [.33,.66]) out+=line([x,y+h*f,d],[r,y+h*f,d],edge,1,'pointer-events="none"');
+  else if(c.w===30) out+=line([x+w/2,y,d],[x+w/2,t,d],edge,1,'pointer-events="none"');
+  return out;
+}
+function handlePosition() {
+  const cs=chosen(), left=anchor(), right=Math.max(...cs.map(c=>c.x+c.w));
+  return [(left+right)/2,Math.min(...cs.map(c=>c.y))+8,Math.max(...cs.map(c=>c.d))+.2];
+}
+function paint() {
+  const b=preview?.blockers;
+  let out=polygon([[0,0,0],[wall,0,0],[wall,0,51],[0,0,51]],'#dbd9ce','#a2a49a');
+  out+=polygon([[0,0,0],[wall,0,0],[wall,96,0],[0,96,0]],'#eef0eb','#a2a49a');
+  for(const [id,x] of [['left',0],['right',wall]]) {
+    out+=line([x,0,0],[x,92,0],b?.has(id)?'#b43c28':'#808d84',b?.has(id)?4:1.5);
+    out+=line([x,0,0],[x,0,50],b?.has(id)?'#b43c28':'#808d84',b?.has(id)?4:1.5);
+  }
+  const {x,w,d}=reservation;
+  out+=polygon([[x,0,0],[x+w,0,0],[x+w,0,d],[x,0,d]],b?.has('reserved')?'#f8c4b4':'#d0cfb5',b?.has('reserved')?'#b43c28':'#787853',2,'stroke-dasharray="5 4"');
+  const spots=[[x+w/2,0,d+8,'24″ reserved'],[0,0,55,'0″'],[wall-6,0,23,'168″']];
+  for(const [x,y,z,label] of spots){const p=project([x,y,z]);out+=`<text x="${p[0]}" y="${p[1]}" text-anchor="middle" fill="#35433e" font-size="13" pointer-events="none">${label}</text>`;}
+  for(const c of [...cabinets].sort((a,b)=>project([a.x+a.w/2,a.y+a.h/2,a.d/2])[2]-project([b.x+b.w/2,b.y+b.h/2,b.d/2])[2])) {
+    out+=`<g opacity="${preview&&selection.includes(c.id)?'.30':'1'}">${box(c,b?.has(c.id)?'blocked':selection.includes(c.id)?'selected':'normal')}</g>`;
+  }
+  if(preview) out+=`<g opacity=".76" pointer-events="none">${[...preview.moved].sort((a,b)=>project([a.x+a.w/2,a.y+a.h/2,a.d/2])[2]-project([b.x+b.w/2,b.y+b.h/2,b.d/2])[2]).map(c=>box(c,b.size?'bad':'ghost')).join('')}</g>`;
+  if(mode==='handle' && selection.length && !drag && !preview){
+    const [x,y]=project(handlePosition());
+    out+=`<g data-handle transform="translate(${clamp(x,30,930)},${clamp(y,18,428)})"><title>Move selection along the wall</title><rect x="-25" y="-14" width="50" height="28" rx="7" fill="#205d53" stroke="white" stroke-width="2"/><text text-anchor="middle" y="6" fill="white" font-size="20" pointer-events="none">↔</text></g>`;
+  }
+  scene.innerHTML=out;
+}
+function tree() {
+  // Keep buttons mounted so keyboard focus survives placement/selection.
+  for(const btn of $('tree').querySelectorAll('button')) {
+    const ids=btn.dataset.ids.split(' '), c=cabinets.find(c=>c.id===ids[0]);
+    btn.setAttribute('aria-pressed',selection.length===ids.length&&ids.every(id=>selection.includes(id)) || ids.length===1&&selection.includes(ids[0]));
+    btn.querySelector('small').textContent=ids.length===1?`${fmt(c.x)}″`:'';
+  }
+}
+function render() {
+  for(const b of $('modes').querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed',b.dataset.mode===mode);
+  $('tool').hidden=mode!=='tool'; $('tool').setAttribute('aria-pressed',armed); $('tool').textContent=armed?'Move armed':'Arm Move';
+  $('gesture').textContent=`${modes[mode]} Shift-drag or right-drag to pan; wheel or pinch to zoom. On a trackpad, enable two-finger pan. Esc cancels before clearing selection.`;
+  const s=$('status');
+  s.className=preview?(preview.blockers.size?'bad':'good'):'';
+  if(preview){
+    const change=preview.left-anchor();
+    s.textContent=`${fmt(preview.left)}″ from left wall · ${change>0?'+':''}${fmt(change)}″ move · ${preview.blockers.size?'Blocked by '+[...preview.blockers.values()].join(', '):'Fits'+(preview.snap?' · snapped to '+preview.snap:'')}`;
+  }else s.textContent=message || (selection.length?`${selection.length} selected · left edge ${fmt(anchor())}″`:'No selection');
+  field.disabled=$('apply').disabled=!selection.length;
+  $('cancel').disabled=!preview&&!drag;
+  tree(); paint();
+}
+function select(ids, toggle=false) {
+  preview=null; field.value=''; message='';
+  selection=toggle?ids.reduce((s,id)=>s.includes(id)?s.filter(old=>old!==id):[...s,id],selection):ids;
+  render();
+}
+function reset() {
+  cabinets=initial.map(c=>({...c})); selection=[]; drag=null; preview=null; armed=false; message=''; field.value=''; camera=home();
+  $('override').setAttribute('aria-pressed','false'); $('snap').value='0.25'; render();
+}
+function cancel() {
+  drag=null; preview=null; message='Move cancelled. Cabinets stayed put.'; field.value=''; render();
+}
+function place(byDrop) {
+  if(!preview) return;
+  if(preview.blockers.size){
+    if(byDrop) {message=`Move rejected: ${[...preview.blockers.values()].join(', ')}. Cabinets stayed put.`;preview=null;field.value='';}
+    render(); return;
+  }
+  const moved=preview.moved;
+  cabinets=cabinets.map(c=>moved.find(m=>m.id===c.id)||c);
+  message=`Placed ${moved.length===1?moved[0].name:`${moved.length} cabinets`} at ${fmt(preview.left)}″ from left wall.`;
+  preview=null; field.value=''; render();
+}
+const buttonRow=(label,ids,child='')=>`<button class="${child}" data-ids="${ids.join(' ')}">${label}<small></small></button>`;
+$('tree').innerHTML=buttonRow('Select Kitchen',initial.map(c=>c.id))+['base','wall'].map(run=>{
+  const cs=initial.filter(c=>c.run===run);
+  return buttonRow(run==='base'?'Base run':'Wall run',cs.map(c=>c.id))+cs.map(c=>buttonRow(c.name,[c.id],'cab')).join('');
+}).join('');
+$('tree').onclick=e=>{const b=e.target.closest('[data-ids]');if(b) select(b.dataset.ids.split(' '),e.shiftKey);};
+$('modes').onclick=e=>{
+  if(!e.target.dataset.mode) return;
+  const u=new URL(location.href);u.searchParams.set('variant',e.target.dataset.mode);
+  // Some browsers forbid history changes for local files; switching still works there.
+  try{history.replaceState(null,'',u);}catch{}
+  mode=e.target.dataset.mode;armed=false;render();
+};
+$('tool').onclick=()=>{armed=!armed;render();};
+$('reset').onclick=reset;
+$('camera').onclick=()=>{camera=home();render();};
+$('override').onclick=e=>e.target.setAttribute('aria-pressed',e.target.getAttribute('aria-pressed')!=='true');
+$('cancel').onclick=cancel;
+function exactPreview(){
+  if(!selection.length) return;
+  const n=parseInches(field.value);
+  preview=Number.isFinite(n)&&Math.abs(n)<10000?destination(cabinets,selection,n,0,0):null;
+  message=field.value&&!preview?'Enter inches as a number, fraction, or mixed number.':'';
+  render();
+}
+field.oninput=exactPreview;
+$('exact').onsubmit=e=>{e.preventDefault();exactPreview();place(false);};
+window.addEventListener('keydown',e=>{
+  if(e.key!=='Escape') return;
+  if(drag||preview||field.value) cancel(); else if(armed){armed=false;render();} else select([]);
+});
+function cursor(e) {
+  const rect=scene.getBoundingClientRect();
+  return [(e.clientX-rect.left)*960/rect.width,(e.clientY-rect.top)*448/rect.height];
+}
+scene.addEventListener('pointerdown',e=>{
+  if(drag || e.button>2) return;
+  const id=e.target.closest('[data-cab]')?.dataset.cab;
+  const handle=Boolean(e.target.closest('[data-handle]'));
+  const move=e.button===0&&(mode==='handle'?handle:selection.includes(id)&&(mode==='tool'?armed:e.altKey));
+  const op=move?'move':e.button!==0||e.shiftKey?'pan':'orbit';
+  drag={id,handle,op,start:cursor(e),camera:{...camera},active:false,pointer:e.pointerId,ref:move?handlePosition():null};
+  scene.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+scene.addEventListener('pointermove',e=>{
+  if(drag?.pointer!==e.pointerId) return;
+  const [x,y]=cursor(e), dx=x-drag.start[0],dy=y-drag.start[1];
+  if(!drag.active&&Math.hypot(dx,dy)<4) return;
+  drag.active=true;
+  if(drag.op==='move') {
+    // Invert screen-space motion along the projected wall axis, keeping the mouse's grab offset.
+    const [a,b]=project(drag.ref), [u,v]=project([drag.ref[0]+1,drag.ref[1],drag.ref[2]]), norm=Math.hypot(u-a,v-b);
+    if(norm<.45){message='Orbit toward the wall to drag, or enter an exact position.';preview=null;render();return;}
+    const target=(dx*(u-a)+dy*(v-b))/norm;
+    const start=anchor();
+    let lo=-36-start,hi=wall+36-start;
+    for(let i=0;i<21;i++){
+      const mid=(lo+hi)/2, [p,q]=project([drag.ref[0]+mid,drag.ref[1],drag.ref[2]]);
+      if(((p-a)*(u-a)+(q-b)*(v-b))/norm<target) lo=mid; else hi=mid;
+    }
+    const step=e.ctrlKey||$('override').getAttribute('aria-pressed')==='true'?0:Number($('snap').value);
+    preview=destination(cabinets,selection,start+(lo+hi)/2,step,Math.min(3,9/norm));
+    field.value=fmt(preview.left);
+  }else if(drag.op==='pan'){
+    camera.panX=drag.camera.panX+dx; camera.panY=drag.camera.panY+dy;
+  }else{
+    camera.yaw=clamp(drag.camera.yaw-dx*.006,-1.48,1.48);
+    camera.tilt=clamp(drag.camera.tilt+dy*.005,0,1.30);
+  }
+  render();
+});
+scene.addEventListener('pointerup',e=>{
+  if(drag?.pointer!==e.pointerId) return;
+  const {id,active,op,handle}=drag; drag=null;
+  if(active&&op==='move') place(true);
+  else if(!active&&e.button===0&&!handle) select(id?[id]:[],e.shiftKey&&Boolean(id));
+  render();
+});
+scene.addEventListener('pointercancel',e=>{if(drag?.pointer===e.pointerId) cancel();});
+scene.addEventListener('lostpointercapture',e=>{if(drag?.pointer===e.pointerId) cancel();});
+scene.addEventListener('contextmenu',e=>e.preventDefault());
+scene.addEventListener('wheel',e=>{
+  e.preventDefault(); if(drag) return;
+  if(!e.ctrlKey&&(e.shiftKey||$('trackpad').checked)){
+    camera.panX-=(e.shiftKey?(e.deltaX||e.deltaY):e.deltaX);camera.panY-=e.shiftKey?0:e.deltaY;
+  }else camera.zoom=clamp(camera.zoom*Math.exp(-e.deltaY*(e.deltaMode===1?.045:.0017)),.55,2.3);
+  paint();
+},{passive:false});
+const scenarios={
+  one:{ids:['drawers'],copy:'Orbit by dragging the selected drawer base without invoking Move. Then use the variant’s gesture to drag it right past the reservation and pantry. It fits at 102″, touching the pantry. Try releasing over the reservation, cancelling mid-drag, and placing exactly at 108 1/16″ without snap.',steps:[['Try exact 108 1/16″','108 1/16'],['Preview blocked at 54″','54'],['Preview pantry edge at 102″','102']]},
+  run:{ids:['upper1','upper2'],copy:'Move the selected Wall run left 6″: both cabinets should move, keeping the 4″ between them. Reset, then try moving it right 12″: only the second cabinet hits the pantry, but neither cabinet should move.',steps:[['Preview left edge at 0″','0'],['Preview left edge at 18″','18']]},
+  end:{ids:['drawers'],copy:'A 24″ cabinet fits when its left edge is at 144″. Go another 1/16″ to cross the measured wall end. Compare dragging on each increment, using Bypass snap, and typing the destination.',steps:[['Preview flush at 144″','144'],['Preview past end at 144 1/16″','144 1/16']]}
+};
+function setup(key){
+  scenario=key; reset(); select(scenarios[key].ids);
+  for(const b of $('tabs').querySelectorAll('button')) b.setAttribute('aria-pressed',b.dataset.scenario===key);
+  $('prompt').textContent=scenarios[key].copy;
+  $('steps').innerHTML=scenarios[key].steps.map(([label,value])=>`<button data-value="${value}">${label}</button>`).join('');
+}
+$('tabs').onclick=e=>{if(e.target.dataset.scenario) setup(e.target.dataset.scenario);};
+$('steps').onclick=e=>{
+  if(e.target.dataset.value){
+    reset();select(scenarios[scenario].ids);field.value=e.target.dataset.value;exactPreview();
+  }
+};
+mode=new URL(location.href).searchParams.get('variant');if(!Object.hasOwn(modes,mode)) mode='handle';
+setup('one');
+</script>
+</html>
