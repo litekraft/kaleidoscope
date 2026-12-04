@@ -4,3 +4,6 @@
 
 # Never commit real customer job files
 /corpus/
+
+# Local Matt implementation workflow state
+/.pi/matt-implement/
