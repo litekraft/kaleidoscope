@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_model::{
-    Cabinet, Job, JobFields, MAX_LENGTH, Opening, OpeningSpec, PROPERTIES, PropertyKind, ReadError,
-    Room, Status, layout,
+    Cabinet, CabinetPosition, Job, JobFields, MAX_LENGTH, Opening, OpeningSpec, PROPERTIES,
+    PropertyKind, ReadError, Room, Status, layout,
 };
 use serde_json::{Value as Json, json};
 
@@ -70,6 +70,8 @@ fn text(s: &str) -> Value {
 
 const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
 const WALL_TEMPLATE: &str = "01a14f98-58c0-7144-9251-d0c4143aa101";
+const TALL_TEMPLATE: &str = "01a14f98-58c1-7020-9ffd-980675023a7d";
+const NARROW_WALL_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14608";
 
 #[test]
 fn create_set_undo_redo() {
@@ -320,7 +322,9 @@ fn cabinet_from_template_copies_its_values() {
             ("toe.setback".into(), inches(3.0)),
             ("top".into(), text("stretchers")),
             ("shelves".into(), Value::Int(1)),
-            ("elevation".into(), inches(0.0)),
+            ("position.x".into(), inches(0.0)),
+            ("position.y".into(), inches(0.0)),
+            ("position.z".into(), inches(0.0)),
         ])
     );
     assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
@@ -467,16 +471,16 @@ fn templates_list_the_library_and_property_suggestions() {
             "toe.setback": {"kind": "length", "allows_zero": true},
             "top": {"kind": "choice", "suggestions": ["stretchers", "full top"]},
             "shelves": {"kind": "count", "max": 20},
-            "elevation": {"kind": "length", "allows_zero": true},
+            "position.y": {"kind": "length", "allows_zero": true},
         })
     );
 }
 
 #[test]
-fn every_listed_template_creates_a_matching_cabinet() {
-    let mut s = job_session();
-    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+fn every_listed_template_creates_a_matching_cabinet_in_an_empty_kitchen() {
+    let listed = session().execute("cabinet.templates", json!({})).unwrap();
     for t in listed["templates"].as_array().unwrap() {
+        let mut s = job_session();
         let cab = id_of(
             &s.execute("cabinet.create", json!({"template": t["id"]}))
                 .unwrap(),
@@ -487,7 +491,7 @@ fn every_listed_template_creates_a_matching_cabinet() {
 }
 
 #[test]
-fn templates_carry_toe_top_shelves_and_elevation_by_type() {
+fn templates_carry_toe_top_shelves_and_off_floor_by_type() {
     let mut s = session();
     let listed = s.execute("cabinet.templates", json!({})).unwrap();
     let keys = [
@@ -496,7 +500,7 @@ fn templates_carry_toe_top_shelves_and_elevation_by_type() {
         "toe.setback",
         "top",
         "shelves",
-        "elevation",
+        "position.y",
     ];
     let carried: Vec<Vec<Value>> = listed["templates"]
         .as_array()
@@ -613,31 +617,220 @@ fn wall_cabinet(s: &mut Session) -> EntityId {
     )
 }
 
-#[test]
-fn removing_a_cabinet_closes_its_gap_and_resizing_one_shifts_the_rest_of_its_run() {
-    let mut s = job_session();
-    let [first, removed, third] = [(); 3].map(|_| base_cabinet(&mut s));
-    let [resized, next] = [(); 2].map(|_| wall_cabinet(&mut s));
-    s.execute("entity.delete", json!({"id": removed})).unwrap();
-    s.execute(
-        "cabinet.set",
-        json!({"id": resized, "key": "size.width", "value": inches(36.0)}),
-    )
-    .unwrap();
+fn cabinet_corners(s: &Session) -> Vec<(EntityId, [i64; 3])> {
     let cabinets = Cabinet::all(s.document()).unwrap();
-    let lefts: Vec<_> = layout(&cabinets, &BTreeMap::new())
+    layout(&cabinets, &BTreeMap::new())
         .iter()
-        .map(|c| (c.id, Value::Length(c.bounds.min[0])))
-        .collect();
+        .map(|c| (c.id, c.bounds.min.map(Length::nm)))
+        .collect()
+}
+
+#[test]
+fn wall_quick_add_fits_above_a_low_base_skips_a_tall_cabinet_and_keeps_appending() {
+    let mut s = job_session();
+    let base = base_cabinet(&mut s);
+    let tall = id_of(
+        &s.execute("cabinet.create", json!({"template": TALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let above_base = id_of(
+        &s.execute("cabinet.create", json!({"template": NARROW_WALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let past_tall = wall_cabinet(&mut s);
     assert_eq!(
-        lefts,
+        cabinet_corners(&s),
         [
-            (first, inches(0.0)),
-            (third, inches(24.0)),
-            (resized, inches(0.0)),
-            (next, inches(36.0)),
+            (base, [0, 0, 0]),
+            (tall, [609_600_000, 0, 0]),
+            (above_base, [0, 1_371_600_000, 0]),
+            (past_tall, [1_219_200_000, 1_371_600_000, 0]),
         ]
     );
+
+    s.execute("entity.delete", json!({"id": above_base}))
+        .unwrap();
+    let appended = wall_cabinet(&mut s);
+    assert_eq!(
+        cabinet_corners(&s),
+        [
+            (base, [0, 0, 0]),
+            (tall, [609_600_000, 0, 0]),
+            (past_tall, [1_219_200_000, 1_371_600_000, 0]),
+            (appended, [1_981_200_000, 1_371_600_000, 0]),
+        ]
+    );
+}
+
+#[test]
+fn blocked_tall_quick_add_does_not_fill_an_earlier_gap_or_touch_the_kitchen() {
+    let mut s = job_session();
+    let [first, gap, last] = [(); 3].map(|_| base_cabinet(&mut s));
+    let [left_wall, middle_wall, blocker] = [(); 3].map(|_| wall_cabinet(&mut s));
+    for id in [gap, left_wall, middle_wall] {
+        s.execute("entity.delete", json!({"id": id})).unwrap();
+    }
+    let before = s.document().clone();
+    let (revision, journal_len) = (s.revision(), s.journal.len());
+    assert_eq!(
+        s.execute("cabinet.create", json!({"template": TALL_TEMPLATE})),
+        Err(CommandError::BadParams {
+            id: "cabinet.create".into(),
+            msg: "the cabinet would overlap Wall, 2 doors".into(),
+        })
+    );
+    assert_eq!(s.document(), &before);
+    assert_eq!((s.revision(), s.journal.len()), (revision, journal_len));
+    assert_eq!(s.undo_label(), Some("Delete cabinet"));
+
+    let [next, further, beyond] = [(); 3].map(|_| base_cabinet(&mut s));
+    assert_eq!(
+        cabinet_corners(&s),
+        [
+            (first, [0, 0, 0]),
+            (last, [1_219_200_000, 0, 0]),
+            (blocker, [1_524_000_000, 1_371_600_000, 0]),
+            (next, [1_828_800_000, 0, 0]),
+            (further, [2_438_400_000, 0, 0]),
+            (beyond, [3_048_000_000, 0, 0]),
+        ]
+    );
+    assert_eq!(Room::find(s.document()), Room::find(&before));
+}
+
+#[test]
+fn a_bulk_off_floor_edit_checks_for_collisions_between_the_edited_cabinets() {
+    let mut s = job_session();
+    let base = base_cabinet(&mut s);
+    let wall = wall_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": wall, "key": "position.y", "value": inches(100.0)}),
+    )
+    .unwrap();
+    let before = s.document().clone();
+    let revision = s.revision();
+    assert_eq!(
+        s.execute(
+            "cabinet.set_many",
+            json!({"ids": [base, wall], "key": "position.y", "value": inches(50.0)})
+        ),
+        Err(CommandError::BadParams {
+            id: "cabinet.set_many".into(),
+            msg: "the cabinet would overlap Wall, 2 doors".into(),
+        })
+    );
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.revision(), revision);
+}
+
+#[test]
+fn quick_add_cannot_commit_a_box_whose_end_overflows_room_coordinates() {
+    let mut s = job_session();
+    let base = base_cabinet(&mut s);
+    s.apply_remote(&[Op::Set {
+        id: base,
+        key: "position.x".into(),
+        old: Some(inches(0.0)),
+        new: Some(Value::Length(Length::from_nm(i64::MAX - 609_600_000))),
+    }])
+    .unwrap();
+    let before = s.document().clone();
+    assert_eq!(
+        s.execute("cabinet.create", json!({"template": BASE_TEMPLATE})),
+        Err(CommandError::BadParams {
+            id: "cabinet.create".into(),
+            msg: "the cabinet box exceeds the range of room coordinates".into(),
+        })
+    );
+    assert_eq!(s.document(), &before);
+}
+
+#[test]
+fn a_size_edit_that_fits_keeps_its_neighbours_and_one_nanometre_of_overlap_is_refused() {
+    let mut s = job_session();
+    let base = base_cabinet(&mut s);
+    let tall = id_of(
+        &s.execute("cabinet.create", json!({"template": TALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let wall = id_of(
+        &s.execute("cabinet.create", json!({"template": NARROW_WALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let corners = cabinet_corners(&s);
+    let original = Cabinet::all(s.document()).unwrap();
+    s.execute(
+        "cabinet.set",
+        json!({"id": base, "key": "size.height", "value": inches(54.0)}),
+    )
+    .unwrap();
+    assert_eq!(cabinet_corners(&s), corners);
+    let edited = Cabinet::all(s.document()).unwrap();
+    assert_eq!(edited[&base].spec.size.height.nm(), 1_371_600_000);
+    assert_eq!(edited[&tall], original[&tall]);
+    assert_eq!(edited[&wall], original[&wall]);
+
+    let before = s.document().clone();
+    let (revision, journal_len) = (s.revision(), s.journal.len());
+    for (key, nanometres, blocker) in [
+        ("size.height", 1_371_600_001_i64, "Wall, 1 door"),
+        ("size.width", 609_600_001, "Tall pantry"),
+    ] {
+        assert_eq!(
+            s.execute(
+                "cabinet.set",
+                json!({"id": base, "key": key, "value": {"length": nanometres}})
+            ),
+            Err(CommandError::BadParams {
+                id: "cabinet.set".into(),
+                msg: format!("the cabinet would overlap {blocker}"),
+            })
+        );
+        assert_eq!(s.document(), &before);
+    }
+    assert_eq!((s.revision(), s.journal.len()), (revision, journal_len));
+    assert_eq!(s.undo_label(), Some("Set size.height"));
+}
+
+#[test]
+fn a_depth_edit_checks_the_back_of_the_next_cabinet_in_room_space() {
+    let mut s = job_session();
+    let [near, far] = [(); 2].map(|_| base_cabinet(&mut s));
+    s.apply_remote(&[
+        Op::Set {
+            id: far,
+            key: "position.x".into(),
+            old: Some(inches(24.0)),
+            new: Some(inches(0.0)),
+        },
+        Op::Set {
+            id: far,
+            key: "position.z".into(),
+            old: Some(inches(0.0)),
+            new: Some(inches(24.0)),
+        },
+    ])
+    .unwrap();
+    for depth in [inches(23.0), inches(24.0)] {
+        s.execute(
+            "cabinet.set",
+            json!({"id": near, "key": "size.depth", "value": depth}),
+        )
+        .unwrap();
+    }
+    let before = s.document().clone();
+    assert_eq!(
+        s.execute(
+            "cabinet.set",
+            json!({"id": near, "key": "size.depth", "value": {"length": 609_600_001}})
+        ),
+        Err(CommandError::BadParams {
+            id: "cabinet.set".into(),
+            msg: "the cabinet would overlap Base, 1 door".into(),
+        })
+    );
+    assert_eq!(s.document(), &before);
 }
 
 #[test]
@@ -664,14 +857,14 @@ fn cabinet_set_takes_checked_lengths_and_free_text_choices() {
 }
 
 #[test]
-fn cabinet_set_takes_zero_toe_and_elevation_and_up_to_20_shelves() {
+fn cabinet_set_takes_zero_toe_and_off_floor_and_up_to_20_shelves() {
     let mut s = job_session();
     let cab = base_cabinet(&mut s);
     let edits = [
         ("toe.height", inches(0.0)),
         ("toe.setback", inches(0.0)),
-        ("elevation", inches(54.0)),
-        ("elevation", inches(0.0)),
+        ("position.y", inches(54.0)),
+        ("position.y", inches(0.0)),
         ("top", text("full top")),
         ("shelves", Value::Int(0)),
         ("shelves", Value::Int(20)),
@@ -696,7 +889,9 @@ fn cabinet_set_rejects_values_that_break_the_cabinet() {
         json!({"id": cab, "key": "size.width", "value": {"length": 0}}),
         json!({"id": cab, "key": "size.depth", "value": {"length": 0}}),
         json!({"id": cab, "key": "size.width", "value": {"length": -25_400_000}}),
-        json!({"id": cab, "key": "elevation", "value": {"length": -1}}),
+        json!({"id": cab, "key": "position.y", "value": {"length": -1}}),
+        json!({"id": cab, "key": "position.x", "value": {"length": 1}}),
+        json!({"id": cab, "key": "position.z", "value": {"length": 1}}),
         json!({"id": cab, "key": "toe.height", "value": {"length": 5_000_000_001_i64}}),
         json!({"id": cab, "key": "toe.setback", "value": {"int": 3}}),
         json!({"id": cab, "key": "top", "value": {"int": 1}}),
@@ -1388,6 +1583,48 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
     }
 }
 
+#[test]
+fn changing_only_room_positions_leaves_numbers_parts_hardware_and_cut_list_unchanged() {
+    let mut s = job_session();
+    let door = base_cabinet(&mut s);
+    let drawers = id_of(
+        &s.execute("cabinet.create", json!({"template": DRAWER_TEMPLATE}))
+            .unwrap(),
+    );
+    let parts_and_lists = |s: &mut Session| {
+        [
+            cabinet_parts(s, door),
+            cabinet_parts(s, drawers),
+            report_panels(s, &[door, drawers]),
+            s.execute("report.hardware", json!({"ids": [door, drawers]}))
+                .unwrap(),
+        ]
+    };
+    let before = parts_and_lists(&mut s);
+    assert_eq!(
+        cabinet_corners(&s),
+        [(door, [0, 0, 0]), (drawers, [609_600_000, 0, 0])]
+    );
+
+    let mut job = Job::read(s.document()).unwrap();
+    job.cabinets.get_mut(&door).unwrap().spec.position.x = Length::from_nm(1_524_000_000);
+    job.cabinets.get_mut(&drawers).unwrap().spec.position = CabinetPosition {
+        x: Length::ZERO,
+        y: Length::from_nm(1_587_500),
+        z: Length::from_nm(396_875),
+    };
+    let mut reopened = Session::open(job.document().unwrap(), counting_ids());
+    // Spatial order and one run changed, but the IDs still put the door cabinet first.
+    assert_eq!(parts_and_lists(&mut reopened), before);
+    assert_eq!(
+        cabinet_corners(&reopened),
+        [
+            (door, [1_524_000_000, 0, 0]),
+            (drawers, [0, 1_587_500, 396_875]),
+        ]
+    );
+}
+
 fn nm(inches: f64) -> i64 {
     Length::from_inches_f64(inches).unwrap().nm()
 }
@@ -1532,9 +1769,9 @@ fn oversized_doors_and_a_partly_fitting_stack_warn_without_rejecting_edits() {
 
 #[test]
 fn every_type_name_builds_the_same_parts() {
-    let mut s = job_session();
-    let listed = s.execute("cabinet.templates", json!({})).unwrap();
+    let listed = session().execute("cabinet.templates", json!({})).unwrap();
     for t in listed["templates"].as_array().unwrap() {
+        let mut s = job_session();
         let cab = id_of(
             &s.execute("cabinet.create", json!({"template": t["id"]}))
                 .unwrap(),
