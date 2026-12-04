@@ -1,9 +1,10 @@
-//! Generic entity editing for kinds without typed commands. Kinds with typed commands (jobs, cabinets, openings) are refused here, so their checks always hold, and so is the room that comes with each job.
+//! Generic entity editing for kinds without typed commands. Typed kinds own their checks,
+//! and room features are not edited by generic commands.
 
 use std::collections::BTreeMap;
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
-use kaleidoscope_model::{CABINET, JOB, OPENING, ROOM};
+use kaleidoscope_model::{CABINET, JOB, OPENING, RESERVATION, ROOM};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -68,6 +69,7 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
 }
 
 const ROOM_COMES_WITH_THE_JOB: &str = "a job's room comes and goes with the job";
+const RESERVATION_IS_FIXED: &str = "a room's reservations cannot be edited";
 
 fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
     let msg = match kind {
@@ -75,6 +77,7 @@ fn untyped(id: &str, kind: &str) -> Result<(), CommandError> {
         OPENING => "openings are added and edited with the opening.* commands",
         JOB => "a job comes with its document and is edited with job.set",
         ROOM => ROOM_COMES_WITH_THE_JOB,
+        RESERVATION => RESERVATION_IS_FIXED,
         _ => return Ok(()),
     };
     Err(CommandError::bad_params(id, msg))
@@ -122,6 +125,7 @@ fn delete(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let refused = match root.kind.as_str() {
         JOB => Some("a job is deleted from the job list, not as an edit"),
         ROOM => Some(ROOM_COMES_WITH_THE_JOB),
+        RESERVATION => Some(RESERVATION_IS_FIXED),
         _ => None,
     };
     if let Some(msg) = refused {

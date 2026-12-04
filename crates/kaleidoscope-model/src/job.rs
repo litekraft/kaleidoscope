@@ -21,7 +21,7 @@ pub struct Job {
 }
 
 impl Job {
-    /// A document holding the job's entity, its room under it, its cabinets in the room and each opening under its cabinet.
+    /// A document holding the job, its room with reservations and cabinets, and each cabinet's openings.
     pub fn document(&self) -> Result<Document, DocError> {
         let mut doc = Document::new();
         doc.apply(&Op::Insert {
@@ -32,6 +32,12 @@ impl Job {
             id: self.room.id,
             entity: self.room.entity(self.id),
         })?;
+        for (&id, reservation) in &self.room.reservations {
+            doc.apply(&Op::Insert {
+                id,
+                entity: reservation.entity(self.room.id),
+            })?;
+        }
         for (&id, cabinet) in &self.cabinets {
             doc.apply(&Op::Insert {
                 id,

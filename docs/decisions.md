@@ -396,3 +396,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The base run is at Y = 0 and the wall run is above it. Quick add starts at the rightmost end of its run (or X = 0 for an empty run); a new wall cabinet can pass a tall one. A new cabinet or an edit must fit without moving neighbours. Boxes may touch, but their interiors may not overlap.
   - Cabinet numbering follows creation order, and cuts and hardware depend on construction rather than position.
   - This pre-alpha format change does not backfill positions. Its migration refuses databases with old cabinet specs without changing them; keep a copy and start with a fresh database. The schema version marks the spec change, not a per-row version.
+
+## 2026-12-04: The Kitchen checks the exact destination of a move
+- **Context:** Exact entry and the future Move handle need the same fit decision for one cabinet's new X (see #174 and #176).
+- **Decision:** X = 0 remains the left wall end. A nullable `room.wall_length` is the measured right end in nanometres; when it is absent the drawn right end does not limit placement. Each reservation is a separate `reservation` row owned by its room, with its own ID, run and start and end X in nanometres. Preview and commit both check the proposed box, not the path. A commit checks the current room and writes only the cabinet's X as one operation.
+- **Consequences:** A blocked destination names a cabinet, reservation or wall end. A box can fit flush with an end or reservation. Quick add still tries its existing append position; it does not fill gaps when that position is blocked. No editor for the wall measurement or reservations is needed to load them from a fixture.

@@ -21,6 +21,9 @@ Anything the shop designs as one unit and builds from parts: base, wall and tall
 **Run**:
 A row of cabinets side by side along a wall. A kitchen usually has a base run on the floor and a wall run above it. Shops also say a bank or a line of cabinets.
 
+**Reservation**:
+A named span of one run kept clear at a fixed place along the wall. An incidental gap between cabinets is not a reservation.
+
 **Carcass**:
 The structural box of a cabinet: sides, top, bottom and back. The same carcass can be fitted with different openings and inserts. Shops also say case or box.
 

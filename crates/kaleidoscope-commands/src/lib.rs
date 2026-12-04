@@ -18,6 +18,7 @@ use kaleidoscope_doc::{DocError, Document, EntityId, Op};
 use kaleidoscope_library::LibraryError;
 use serde_json::Value as Json;
 
+pub use cabinet::PlacementBlocker;
 pub use registry::{CommandSpec, commands, find};
 
 /// Oldest undo steps are dropped beyond this.
@@ -28,6 +29,7 @@ pub enum CommandError {
     UnknownCommand(String),
     Disabled { id: String, reason: String },
     BadParams { id: String, msg: String },
+    PlacementBlocked(PlacementBlocker),
     Doc(DocError),
     Library(LibraryError),
 }
@@ -40,6 +42,7 @@ impl fmt::Display for CommandError {
             CommandError::BadParams { id, msg } => {
                 write!(f, "invalid parameters for `{id}`: {msg}")
             }
+            CommandError::PlacementBlocked(blocker) => write!(f, "{blocker}"),
             CommandError::Doc(e) => write!(f, "{e}"),
             CommandError::Library(e) => write!(f, "{e}"),
         }

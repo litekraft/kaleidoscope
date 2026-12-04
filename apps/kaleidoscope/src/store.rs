@@ -14,14 +14,16 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
+use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{
-    Cabinet, Job, JobFields, KITCHEN, Opening, OpeningSpec, Position, Room, Spec, Status,
+    Cabinet, Job, JobFields, KITCHEN, Opening, OpeningSpec, Position, Reservation, Room, Run, Spec,
+    Status,
 };
 use uuid::Uuid;
 
 use self::columns::{DbJson, DbPosition, DbStatus, DbUuid};
-use self::schema::{cabinet, job, opening, room};
+use self::schema::{cabinet, job, opening, reservation, room};
 
 const FILE: &str = "kaleidoscope.db";
 
@@ -125,6 +127,7 @@ struct RoomRow {
     #[diesel(deserialize_as = DbUuid)]
     id: Uuid,
     name: String,
+    wall_length: Option<i64>,
 }
 
 #[derive(Insertable)]
@@ -135,6 +138,17 @@ struct NewRoom<'a> {
     #[diesel(serialize_as = DbUuid)]
     job_id: Uuid,
     name: &'a str,
+}
+
+#[derive(Queryable, Selectable)]
+#[diesel(table_name = reservation, check_for_backend(Sqlite))]
+struct ReservationRow {
+    #[diesel(deserialize_as = DbUuid)]
+    id: Uuid,
+    name: String,
+    run: String,
+    start_x: i64,
+    end_x: i64,
 }
 
 /// How many cabinets of one type one job has. A spec without a readable type counts under the empty type.
@@ -344,7 +358,33 @@ impl Store {
         Ok(Room {
             id: EntityId::from_uuid(row.id),
             name: row.name,
+            wall_length: row.wall_length.map(Length::from_nm),
+            reservations: self.reservations(row.id)?,
         })
+    }
+
+    fn reservations(
+        &mut self,
+        room_id: Uuid,
+    ) -> Result<BTreeMap<EntityId, Reservation>, StoreError> {
+        reservation::table
+            .filter(reservation::room_id.eq(DbUuid::from(room_id)))
+            .select(ReservationRow::as_select())
+            .load(&mut self.conn)?
+            .into_iter()
+            .map(|row| {
+                let run = Run::from_key(&row.run).ok_or_else(|| {
+                    unreadable(format!("reservation {} has an unknown run", row.id))
+                })?;
+                let reserved = Reservation {
+                    name: row.name,
+                    run,
+                    start_x: Length::from_nm(row.start_x),
+                    end_x: Length::from_nm(row.end_x),
+                };
+                Ok((EntityId::from_uuid(row.id), reserved))
+            })
+            .collect()
     }
 
     /// A job's cabinets, keyed by their entity IDs. A cabinet that `cabinet.set` would refuse, such as one edited outside the app, is an error.
@@ -481,32 +521,34 @@ fn refuse_unknown_migrations(conn: &mut SqliteConnection) -> Result<(), StoreErr
     Ok(())
 }
 
+/// A database file of its own, deleted when the test ends.
+#[cfg(test)]
+pub(crate) struct TempDb(pub(crate) PathBuf);
+
+#[cfg(test)]
+impl TempDb {
+    pub(crate) fn new() -> Self {
+        TempDb(std::env::temp_dir().join(format!("kaleidoscope-test-{}.db", Uuid::now_v7())))
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use diesel::connection::SimpleConnection;
     use diesel::sql_types::{BigInt, Text};
 
     use super::*;
-    use kaleidoscope_commands::Session;
-    use kaleidoscope_core::Length;
+    use kaleidoscope_commands::{CommandError, PlacementBlocker, Session};
     use kaleidoscope_library::cabinet_templates;
     use kaleidoscope_model::{CabinetPosition, Opening, OpeningSpec, Position, Size, Toe};
     use serde_json::json;
-
-    /// A database file of its own, deleted when the test ends.
-    struct TempDb(PathBuf);
-
-    impl TempDb {
-        fn new() -> Self {
-            TempDb(std::env::temp_dir().join(format!("kaleidoscope-test-{}.db", Uuid::now_v7())))
-        }
-    }
-
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
 
     fn in_memory() -> Store {
         Store::connect(":memory:").unwrap()
@@ -812,7 +854,12 @@ mod tests {
 
         assert_eq!(room_names(&mut store, smith), ["Kitchen"]);
         assert_eq!(room_names(&mut store, park), ["Kitchen"]);
-        let kitchen = store.room(smith).unwrap().id;
+        // Read the ID at this migration's schema version, before placement constraints.
+        let kitchen = room::table
+            .filter(room::job_id.eq(DbUuid::from(smith)))
+            .select(room::id)
+            .first::<String>(&mut store.conn)
+            .unwrap();
         let stored: Vec<(String, String, String, String)> = cabinet::table
             .order(cabinet::id)
             .select((
@@ -827,7 +874,7 @@ mod tests {
             stored,
             [10, 11].map(|n| (
                 Uuid::from_u128(n).to_string(),
-                kitchen.to_string(),
+                kitchen.clone(),
                 Uuid::from_u128(9).to_string(),
                 legacy_spec.to_owned(),
             ))
@@ -1344,6 +1391,158 @@ mod tests {
                 summary(closet, "Park closet", Status::Quoting, 3_000, &[]),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_measured_right_wall_end_limits_moves_and_appends() {
+        let db = TempDb::new();
+        let mut store = Store::open(&db.0).unwrap();
+        let kitchen = Uuid::from_u128(1);
+        let base = EntityId::from_u128(10);
+        let template = cabinet_templates()
+            .unwrap()
+            .iter()
+            .find(|t| t.name == "Base, 1 door")
+            .unwrap();
+        store
+            .create_job(kitchen, "Kitchen with a wall end", 0)
+            .unwrap();
+        let job = with_cabinets(
+            &mut store,
+            kitchen,
+            BTreeMap::from([(base, Cabinet::from_template(template))]),
+        );
+        store.save_job(&job, 0).unwrap();
+        let open_session = |store: &mut Store| {
+            let mut ids = (20..).map(EntityId::from_u128);
+            let doc = store.job(kitchen).unwrap().document().unwrap();
+            Session::open(doc, Box::new(move || ids.next().unwrap()))
+        };
+        let preview = |s: &mut Session, x: i64| {
+            s.execute("cabinet.preview_move", json!({"id": base, "x": x}))
+                .unwrap()
+        };
+        let mut unmeasured = open_session(&mut store);
+        assert_eq!(
+            preview(&mut unmeasured, 12_000_000_000),
+            json!({"blocker": null}),
+            "the drawn wall does not limit an unmeasured Kitchen"
+        );
+        assert_eq!(
+            preview(&mut unmeasured, -1),
+            json!({"blocker": {"kind": "left_wall_end"}})
+        );
+
+        const WALL_END: i64 = 2_438_400_000; // 96"
+        const FLUSH: i64 = 1_828_800_000; // 72", leaving room for a 24" cabinet
+        diesel::sql_query("UPDATE room SET wall_length = ? WHERE id = ?")
+            .bind::<BigInt, _>(WALL_END)
+            .bind::<Text, _>(job.room.id.to_string())
+            .execute(&mut store.conn)
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(&db.0).unwrap();
+        let mut measured = open_session(&mut store);
+        assert_eq!(preview(&mut measured, FLUSH), json!({"blocker": null}));
+        assert_eq!(
+            preview(&mut measured, FLUSH + 1),
+            json!({"blocker": {"kind": "right_wall_end", "x": WALL_END}})
+        );
+        assert_eq!(
+            measured.execute("cabinet.move", json!({"id": base, "x": FLUSH + 1})),
+            Err(CommandError::PlacementBlocked(
+                PlacementBlocker::RightWallEnd {
+                    x: Length::from_nm(WALL_END),
+                }
+            ))
+        );
+        assert_eq!(measured.revision(), 0);
+        assert!(!measured.can_undo());
+        assert!(measured.journal.is_empty());
+        measured
+            .execute("cabinet.move", json!({"id": base, "x": FLUSH}))
+            .unwrap();
+        let before = measured.document().clone();
+        let revision = measured.revision();
+        let journal = measured.journal.clone();
+        assert_eq!(
+            measured.execute("cabinet.create", json!({"template": template.id})),
+            Err(CommandError::BadParams {
+                id: "cabinet.create".into(),
+                msg: "the cabinet would extend past the right wall end".into(),
+            }),
+            "the append must reject even though the earlier gap fits the new cabinet"
+        );
+        assert_eq!(measured.document(), &before);
+        assert_eq!(measured.revision(), revision);
+        assert_eq!(measured.journal, journal);
+    }
+
+    #[test]
+    fn a_stored_reservation_blocks_its_run_but_not_the_run_above_it() {
+        let mut store = in_memory();
+        let kitchen = Uuid::from_u128(1);
+        let [base, wall, reserved] = [10, 11, 12].map(EntityId::from_u128);
+        store
+            .create_job(kitchen, "Kitchen with a range clearance", 0)
+            .unwrap();
+        let cabinets = BTreeMap::from([(base, "Base, 1 door"), (wall, "Wall, 1 door")])
+            .into_iter()
+            .map(|(id, name)| {
+                let template = cabinet_templates()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t.name == name)
+                    .unwrap();
+                (id, Cabinet::from_template(template))
+            })
+            .collect();
+        let job = with_cabinets(&mut store, kitchen, cabinets);
+        store.save_job(&job, 0).unwrap();
+        // A fixed 48"–60" span of the base run, not a gap inferred from the cabinets.
+        diesel::sql_query(
+            "INSERT INTO reservation (id, room_id, name, run, start_x, end_x)
+             VALUES (?, ?, 'Range clearance', 'base', 1219200000, 1524000000)",
+        )
+        .bind::<Text, _>(reserved.to_string())
+        .bind::<Text, _>(job.room.id.to_string())
+        .execute(&mut store.conn)
+        .unwrap();
+
+        let job = store.job(kitchen).unwrap();
+        let before = job.document().unwrap();
+        let mut s = Session::open(before.clone(), Box::new(|| EntityId::from_u128(20)));
+        let preview = |s: &mut Session, id: EntityId, x: i64| {
+            s.execute("cabinet.preview_move", json!({"id": id, "x": x}))
+                .unwrap()
+        };
+        assert_eq!(
+            preview(&mut s, base, 1_219_200_000),
+            json!({"blocker": {"kind": "reservation", "id": reserved, "name": "Range clearance"}})
+        );
+        assert_eq!(
+            preview(&mut s, wall, 1_219_200_000),
+            json!({"blocker": null})
+        );
+        for flush in [609_600_000, 1_524_000_000] {
+            assert_eq!(preview(&mut s, base, flush), json!({"blocker": null}));
+        }
+        assert_eq!(
+            s.execute("cabinet.move", json!({"id": base, "x": 1_219_200_000_i64})),
+            Err(CommandError::PlacementBlocked(
+                PlacementBlocker::Reservation {
+                    id: reserved,
+                    name: "Range clearance".into(),
+                }
+            ))
+        );
+        assert!(matches!(
+            s.execute("entity.delete", json!({"id": reserved})),
+            Err(CommandError::BadParams { .. })
+        ));
+        assert_eq!(s.document(), &before);
+        assert!(!s.can_undo());
+        assert!(s.journal.is_empty());
     }
 
     /// This JSON is part of the versioned native format (see `docs/decisions.md`, a cabinet's parameters are a JSON spec).

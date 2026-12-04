@@ -1041,6 +1041,7 @@ mod tests {
     use kaleidoscope_model::Cabinet;
 
     use super::*;
+    use crate::store::TempDb;
 
     /// Runs `command` as the UI does, then reads back the cabinets the store holds.
     fn run(
@@ -1100,6 +1101,125 @@ mod tests {
             Some(reopened.saved.room.id),
             "the cabinet reopens in the job's Kitchen"
         );
+    }
+
+    #[test]
+    fn an_exact_move_only_saves_x_and_undoes_once_without_changing_manufacturing() {
+        let db = TempDb::new();
+        let mut store = Store::open(&db.0).unwrap();
+        let kitchen = Uuid::from_u128(1);
+        store
+            .create_job(kitchen, "Kitchen with a tall pantry", 1_000)
+            .unwrap();
+        let mut ids = (10..).map(EntityId::from_u128);
+        let mut fixture = Session::open(
+            store.job(kitchen).unwrap().document().unwrap(),
+            Box::new(move || ids.next().unwrap()),
+        );
+        let catalog = cabinet_templates().unwrap();
+        let [base, tall, moving, neighbour] = [
+            "Base, 1 door",
+            "Tall pantry",
+            "Wall, 1 door",
+            "Wall, 2 doors",
+        ]
+        .map(|name| {
+            let template = catalog.iter().find(|t| t.name == name).unwrap();
+            let result = fixture
+                .execute("cabinet.create", json!({"template": template.id}))
+                .unwrap();
+            serde_json::from_value::<EntityId>(result["id"].clone()).unwrap()
+        });
+        let mut before = Job::read(fixture.document()).unwrap();
+        // A nonzero Z makes resetting the back coordinate to the wall origin observable.
+        before.cabinets.get_mut(&moving).unwrap().spec.position.z = Length::from_nm(396_875);
+        store.save_job(&before, 2_000).unwrap();
+        let summaries = store.jobs().unwrap();
+        let mut opened = OpenJob::open(&mut store, kitchen).unwrap();
+
+        const DESTINATION: i64 = 2_744_787_500; // 108 1/16"
+        let destination = json!({"id": moving, "x": DESTINATION});
+        let blocked = json!({"id": moving, "x": 609_600_000});
+        for (proposal, blocker) in [
+            (json!({"id": moving, "x": 152_400_000}), Json::Null), // Fits above the base.
+            (
+                blocked.clone(),
+                json!({"kind": "cabinet", "id": tall, "name": "Tall pantry"}),
+            ),
+            (destination.clone(), Json::Null), // On the other side of the tall pantry.
+        ] {
+            assert_eq!(
+                opened
+                    .session
+                    .execute("cabinet.preview_move", proposal)
+                    .unwrap(),
+                json!({"blocker": blocker})
+            );
+        }
+        opened.run(&mut store, "cabinet.move", blocked);
+        assert_eq!(
+            opened.error.as_deref(),
+            Some("the cabinet would overlap Tall pantry")
+        );
+        assert_eq!(opened.job(), before);
+        assert_eq!(store.job(kitchen).unwrap(), before);
+        assert_eq!(store.jobs().unwrap(), summaries, "no job timestamp write");
+        assert_eq!(opened.session.revision(), 0);
+        assert!(!opened.session.can_undo());
+        assert!(opened.session.journal.is_empty());
+
+        let manufacturing = |session: &mut Session| {
+            let job = Job::read(session.document()).unwrap();
+            let numbered: Vec<_> = layout(&job.cabinets, &job.openings)
+                .iter()
+                .map(|p| (p.id, p.number))
+                .collect();
+            let parts = session
+                .execute("cabinet.parts", json!({"id": moving}))
+                .unwrap();
+            let scope = json!({"ids": [base, tall, moving, neighbour]});
+            let panels = session.execute("report.panels", scope.clone()).unwrap();
+            let hardware = session.execute("report.hardware", scope).unwrap();
+            (numbered, parts, panels, hardware)
+        };
+        let original_output = manufacturing(&mut opened.session);
+        assert_eq!(
+            original_output.0,
+            [(base, 1), (tall, 2), (moving, 3), (neighbour, 4)]
+        );
+        for lines in [
+            &original_output.1["parts"],
+            &original_output.2["lines"],
+            &original_output.3["lines"],
+        ] {
+            assert!(!lines.as_array().unwrap().is_empty());
+        }
+
+        let mut moved = before.clone();
+        moved.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(DESTINATION);
+        opened.run(&mut store, "cabinet.move", destination);
+        assert_eq!(opened.error, None);
+        assert_eq!(store.job(kitchen).unwrap(), moved);
+        assert_eq!(manufacturing(&mut opened.session), original_output);
+        assert_eq!(opened.session.revision(), 1);
+        assert_eq!(
+            run(&mut opened, &mut store, "edit.undo", Json::Null),
+            before.cabinets
+        );
+        assert!(!opened.session.can_undo(), "one move, one undo step");
+        assert_eq!(
+            run(&mut opened, &mut store, "edit.redo", Json::Null),
+            moved.cabinets
+        );
+
+        drop(opened);
+        drop(store);
+        let mut store = Store::open(&db.0).unwrap();
+        let mut reopened = OpenJob::open(&mut store, kitchen).unwrap();
+        assert_eq!(reopened.job(), moved);
+        assert_eq!(manufacturing(&mut reopened.session), original_output);
+        assert!(!reopened.session.can_undo());
+        assert!(!reopened.session.can_redo());
     }
 
     /// The app embeds a Library that loads, so a broken one reaches the tiles only here.

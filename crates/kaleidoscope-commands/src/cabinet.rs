@@ -1,5 +1,7 @@
 //! Cabinets and the Library templates they start from.
 
+mod placement;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
@@ -13,6 +15,9 @@ use serde_json::{Value as Json, json};
 
 use crate::registry::{CommandSpec, always, params};
 use crate::{CommandError, Session};
+
+pub use self::placement::PlacementBlocker;
+use self::placement::require_fit;
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -53,6 +58,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid], "key": string, "value": value} (one undo step; keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set_many,
+        journal: true,
+    },
+    CommandSpec {
+        id: "cabinet.preview_move",
+        label: "Preview Cabinet Move",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": uuid, "x": integer} (nanometres from the left wall end)"#,
+        enabled: always,
+        run: placement::preview_move,
+        journal: false,
+    },
+    CommandSpec {
+        id: "cabinet.move",
+        label: "Move Cabinet",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": uuid, "x": integer} (nanometres from the left wall end)"#,
+        enabled: always,
+        run: placement::move_cabinet,
         journal: true,
     },
     CommandSpec {
@@ -111,6 +136,10 @@ fn has_room(s: &Session) -> Result<(), String> {
 
 const NO_ROOM: &str = "this job has no room for cabinets";
 
+fn read_room(s: &Session, command: &str) -> Result<Room, CommandError> {
+    Room::find(s.document()).ok_or_else(|| CommandError::bad_params(command, NO_ROOM))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateParams {
@@ -128,12 +157,11 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
                 format!("no cabinet template {} in the Library", p.template),
             )
         })?;
-    let room = Room::find(s.document())
-        .ok_or_else(|| CommandError::bad_params("cabinet.create", NO_ROOM))?;
+    let room = read_room(s, "cabinet.create")?;
     let mut cabinet = Cabinet::from_template(template);
     let cabinets = read_cabinets(s, "cabinet.create")?;
     append(&mut cabinet, &cabinets);
-    require_fit("cabinet.create", &cabinet, cabinets.values())?;
+    require_fit("cabinet.create", &room, &cabinet, cabinets.iter())?;
     let id = s.new_id();
     let mut ops = vec![Op::Insert {
         id,
@@ -189,24 +217,6 @@ fn append(cabinet: &mut Cabinet, existing: &BTreeMap<EntityId, Cabinet>) {
             }
         }
     }
-}
-
-fn require_fit<'a>(
-    command: &str,
-    cabinet: &Cabinet,
-    mut others: impl Iterator<Item = &'a Cabinet>,
-) -> Result<(), CommandError> {
-    cabinet
-        .check()
-        .map_err(|msg| CommandError::bad_params(command, msg))?;
-    let bounds = cabinet.spec.bounds();
-    if let Some(blocker) = others.find(|other| bounds.overlaps(other.spec.bounds())) {
-        return Err(CommandError::bad_params(
-            command,
-            format!("the cabinet would overlap {}", blocker.spec.name),
-        ));
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -267,13 +277,12 @@ fn set_on(
         let mut proposed = s.document().clone();
         proposed.apply_all(&ops)?;
         let cabinets = Cabinet::all(&proposed).map_err(|id| unreadable(command, id))?;
+        let room = read_room(s, command)?;
         for op in &ops {
             if let Op::Set { id, .. } = op {
                 let cabinet = cabinets.get(id).ok_or_else(|| unreadable(command, *id))?;
-                let others = cabinets
-                    .iter()
-                    .filter_map(|(other_id, c)| (other_id != id).then_some(c));
-                require_fit(command, cabinet, others)?;
+                let others = cabinets.iter().filter(|(other_id, _)| *other_id != id);
+                require_fit(command, &room, cabinet, others)?;
             }
         }
     }

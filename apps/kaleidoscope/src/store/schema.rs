@@ -30,15 +30,28 @@ diesel::table! {
 }
 
 diesel::table! {
+    reservation (id) {
+        id -> Text,
+        room_id -> Text,
+        name -> Text,
+        run -> Text,
+        start_x -> BigInt,
+        end_x -> BigInt,
+    }
+}
+
+diesel::table! {
     room (id) {
         id -> Text,
         job_id -> Text,
         name -> Text,
+        wall_length -> Nullable<BigInt>,
     }
 }
 
 diesel::joinable!(cabinet -> job (job_id));
 diesel::joinable!(opening -> cabinet (cabinet_id));
+diesel::joinable!(reservation -> room (room_id));
 diesel::joinable!(room -> job (job_id));
 
-diesel::allow_tables_to_appear_in_same_query!(cabinet, job, opening, room,);
+diesel::allow_tables_to_appear_in_same_query!(cabinet, job, opening, reservation, room,);

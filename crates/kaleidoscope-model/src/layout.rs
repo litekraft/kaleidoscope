@@ -17,6 +17,18 @@ pub enum Run {
 impl Run {
     pub const ALL: [Run; 2] = [Run::Base, Run::Wall];
 
+    /// Stable key for a reservation's run in the document and store.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Run::Base => "base",
+            Run::Wall => "wall",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|run| run.key() == key)
+    }
+
     pub const fn label(self) -> &'static str {
         match self {
             Run::Base => "Base run",

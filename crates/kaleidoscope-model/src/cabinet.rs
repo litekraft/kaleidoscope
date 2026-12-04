@@ -122,7 +122,7 @@ const TOE_HEIGHT: &str = "toe.height";
 const TOE_SETBACK: &str = "toe.setback";
 const TOP: &str = "top";
 const SHELVES: &str = "shelves";
-const POSITION_X: &str = "position.x";
+pub const POSITION_X: &str = "position.x";
 pub const POSITION_Y: &str = "position.y";
 const POSITION_Z: &str = "position.z";
 

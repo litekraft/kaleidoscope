@@ -10,3 +10,21 @@
 +        updated_at -> BigInt,
      }
  }
+@@ -35,7 +35,7 @@
+         room_id -> Text,
+         name -> Text,
+         run -> Text,
+-        start_x -> Integer,
+-        end_x -> Integer,
++        start_x -> BigInt,
++        end_x -> BigInt,
+     }
+ }
+@@ -44,6 +44,6 @@
+         id -> Text,
+         job_id -> Text,
+         name -> Text,
+-        wall_length -> Nullable<Integer>,
++        wall_length -> Nullable<BigInt>,
+     }
+ }
