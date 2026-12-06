@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use diesel::connection::SimpleConnection;
 use diesel::{Connection, SqliteConnection};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Color32, Key, Modifiers, pos2, vec2};
+use eframe::egui::{Color32, Key, Modifiers, Rect, pos2, vec2};
 use eframe::egui_wgpu::{self, RenderState};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
@@ -912,7 +912,7 @@ fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
         .unwrap_or_default()
 }
 
-const LEFT_EDGE: &str = "Left edge from wall";
+const LEFT_EDGE: &str = "From left wall end (in)";
 const PLACEMENT_KITCHEN: &str = "Placement Kitchen";
 const MOVING_CABINET: &str = "3 Wall, 1 door";
 
@@ -980,15 +980,57 @@ fn exact_entry_previews_then_places_only_the_selected_cabinet_in_one_undo_step()
     click(&mut app, PLACEMENT_KITCHEN);
     select(&mut app, MOVING_CABINET);
     assert_eq!(text_value(&app, LEFT_EDGE), "108 1/16″");
+}
 
+#[test]
+fn a_loaded_off_grid_position_can_move_to_the_rounded_value() {
+    let (db, mut before, moving) = placement_kitchen();
+    let id = before.id.uuid();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
     type_text_field(&mut app, LEFT_EDGE, "108 1/64″");
     app.run();
     click(&mut app, "Place");
-    let mut off_grid = after.clone();
-    off_grid.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(2_743_596_875);
-    assert_eq!(store.job(id).unwrap(), off_grid);
-    press(&mut app, Modifiers::COMMAND, Key::Z);
+    let exact = Length::from_nm(2_743_596_875);
+    before.cabinets.get_mut(&moving).unwrap().spec.position.x = exact;
+    assert_eq!(store.job(id).unwrap(), before);
+    let summaries = store.jobs().unwrap();
+
+    click(&mut app, "‹ Jobs");
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    let loaded_text = text_value(&app, LEFT_EDGE);
+    type_text_field(&mut app, LEFT_EDGE, "108.015625″");
+    app.run();
+    assert!(
+        !shows(&app, "Proposed position"),
+        "same coordinate, different text"
+    );
+
+    type_text_field(&mut app, LEFT_EDGE, "108″");
+    app.run();
+    assert!(
+        shows(&app, "Proposed position"),
+        "108″ is a different destination"
+    );
+    app.get_by_role_and_label(Role::Label, "108″");
+    assert_eq!(store.job(id).unwrap(), before);
+    assert_eq!(store.jobs().unwrap(), summaries);
+    assert_eq!(loaded_text, "108 1/64″");
+    assert_eq!(Length::parse_coordinate(&loaded_text), Ok(exact));
+
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    let mut after = before.clone();
+    after.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(2_743_200_000);
     assert_eq!(store.job(id).unwrap(), after);
+    assert_eq!(text_value(&app, LEFT_EDGE), "108″");
+    assert!(!shows(&app, "Proposed position"));
+
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(store.job(id).unwrap(), before);
+    assert_eq!(text_value(&app, LEFT_EDGE), loaded_text);
 }
 
 #[test]
@@ -1024,6 +1066,51 @@ fn whole_and_fractional_previews_keep_the_readout_and_controls_anchored() {
     assert_eq!(digit_origin(&app, "108 1/16″"), whole_origin);
 }
 
+#[test]
+fn exact_placement_shows_the_inch_unit_and_marks_the_left_wall_end() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    assert!(!shows(&app, "0″"));
+
+    focus_text_field(&mut app, LEFT_EDGE);
+    let origin = app.get_by_role_and_label(Role::Label, "0″").rect();
+    let viewport = app.get_by_label("3D view").rect();
+    let location = (origin.center() - viewport.min) / viewport.size();
+    // The home view puts X=0 inside the slab, to the right of its decorative edge.
+    assert!(
+        (0.36..=0.39).contains(&location.x),
+        "origin at {location:?}"
+    );
+    assert!(viewport.contains_rect(origin));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, "0″"));
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+}
+
+#[test]
+fn a_framed_cabinet_gets_an_offscreen_preview_cue_until_reset_view() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    press(&mut app, Modifiers::NONE, Key::F);
+    type_text_field(&mut app, LEFT_EDGE, "108 1/16″");
+    app.run();
+    assert!(shows(&app, "Proposed position"));
+    let cue = "Preview offscreen. Use Reset view.";
+    assert!(shows(&app, cue));
+
+    click(&mut app, "Reset view");
+    assert!(!shows(&app, cue));
+    assert!(shows(&app, "Proposed position"));
+    assert_eq!(text_value(&app, LEFT_EDGE), "108 1/16″");
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(text_value(&app, LEFT_EDGE), "0″");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+}
+
 const BLOCKER_INK: Color32 = Color32::MAGENTA;
 
 fn placement_app(db: &TempDb) -> (Harness<'static, Kaleidoscope>, bool) {
@@ -1045,22 +1132,41 @@ fn placement_app(db: &TempDb) -> (Harness<'static, Kaleidoscope>, bool) {
     (app, renders)
 }
 
-/// Look inside the rendered Kitchen, below the proposed position and its status text.
-fn kitchen_has_blocker_ink(app: &mut Harness<'_, Kaleidoscope>) -> bool {
+/// Bounds of the alert geometry in normalized viewport coordinates, excluding the readout.
+fn kitchen_blocker_ink(app: &mut Harness<'_, Kaleidoscope>) -> Option<Rect> {
     let viewport = app.get_by_label("3D view").rect();
     let scale = app.ctx.pixels_per_point();
-    app.render()
-        .unwrap()
-        .enumerate_pixels()
-        .any(|(x, y, pixel)| {
-            let point = pos2(x as f32, y as f32) / scale;
-            let [r, g, b, _] = pixel.0;
-            viewport.contains(point)
-                && point.y > viewport.top() + viewport.height() / 4.0
-                && r > 160
-                && b > 160
-                && g < 80
-        })
+    let mut ink = Rect::NOTHING;
+    for (x, y, pixel) in app.render().unwrap().enumerate_pixels() {
+        let point = pos2(x as f32, y as f32) / scale;
+        let [r, g, b, _] = pixel.0;
+        if viewport.contains(point)
+            && point.y > viewport.top() + 0.2 * viewport.height()
+            && r > 160
+            && b > 160
+            && g < 80
+        {
+            let normalized = (point - viewport.min) / viewport.size();
+            ink.extend_with(normalized.to_pos2());
+        }
+    }
+    (!ink.is_negative()).then_some(ink)
+}
+
+fn assert_kitchen_highlight(
+    app: &mut Harness<'_, Kaleidoscope>,
+    blocker: &str,
+    [left, top, right, bottom]: [f32; 4],
+) {
+    let expected = Rect::from_min_max(pos2(left, top), pos2(right, bottom));
+    let ink = kitchen_blocker_ink(app).unwrap_or_else(|| panic!("no highlight for {blocker}"));
+    // Allow rasterization differences without accepting a different fixture object or wall end.
+    let tolerance = 0.025;
+    assert!(
+        expected.expand(tolerance).contains_rect(ink)
+            && ink.expand(tolerance).contains_rect(expected),
+        "{blocker}: expected highlight at {expected:?}, found {ink:?}"
+    );
 }
 
 #[test]
@@ -1070,7 +1176,7 @@ fn a_blocked_destination_names_and_highlights_the_cabinet_and_writes_nothing() {
     let summaries = store.jobs().unwrap();
     let (mut app, renders) = placement_app(&db);
     if renders {
-        assert!(!kitchen_has_blocker_ink(&mut app));
+        assert_eq!(kitchen_blocker_ink(&mut app), None);
     }
 
     type_text_field(&mut app, LEFT_EDGE, "42");
@@ -1078,7 +1184,7 @@ fn a_blocked_destination_names_and_highlights_the_cabinet_and_writes_nothing() {
     app.get_by_role_and_label(Role::Label, "42″");
     assert!(shows(&app, "Blocked by: Tall pantry"));
     if renders {
-        assert!(kitchen_has_blocker_ink(&mut app));
+        assert_kitchen_highlight(&mut app, "Tall pantry", [0.41, 0.25, 0.55, 0.80]);
     }
     click(&mut app, "Place");
     assert!(shows(&app, "Blocked by: Tall pantry"));
@@ -1107,21 +1213,26 @@ fn a_reservation_and_both_wall_ends_are_named_and_highlighted() {
         ))
         .unwrap();
     let (mut app, renders) = placement_app(&db);
-    for (input, readout, blocker) in [
-        ("78", "78″", "Hood clearance"),
-        ("126 1/16", "126 1/16″", "Right wall end"),
-        ("-1/16", "-1/16″", "Left wall end"),
+    for (input, readout, blocker, region) in [
+        ("78", "78″", "Hood clearance", [0.64, 0.28, 0.72, 0.48]),
+        (
+            "126 1/16",
+            "126 1/16″",
+            "Right wall end",
+            [0.74, 0.20, 0.83, 0.94],
+        ),
+        ("-1/16", "-1/16″", "Left wall end", [0.27, 0.20, 0.38, 0.80]),
     ] {
         type_text_field(&mut app, LEFT_EDGE, input);
         app.run();
         app.get_by_role_and_label(Role::Label, readout);
         assert!(shows(&app, &format!("Blocked by: {blocker}")));
         if renders {
-            assert!(kitchen_has_blocker_ink(&mut app), "{blocker}");
+            assert_kitchen_highlight(&mut app, blocker, region);
         }
         press(&mut app, Modifiers::NONE, Key::Escape);
         if renders {
-            assert!(!kitchen_has_blocker_ink(&mut app), "cancelled {blocker}");
+            assert_eq!(kitchen_blocker_ink(&mut app), None, "cancelled {blocker}");
         }
     }
 }

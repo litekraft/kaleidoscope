@@ -28,6 +28,14 @@ pub(super) struct Selection {
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
     pub(super) preview: Option<Placement>,
+    pub(super) placement_origin: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ViewOutcome {
+    /// A primary click picks a cabinet or clears selection if it hits empty space.
+    pub(super) picked: Option<Option<EntityId>>,
+    pub(super) preview_offscreen: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -113,7 +121,7 @@ fn furnish_at(
         Theme::Light => [0.57, 0.58, 0.60, 1.0],
         Theme::Dark => [0.47, 0.48, 0.50, 1.0],
     };
-    let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
+    let accent = rgba(accent);
     let mut parts = Vec::new();
     let mut see_through_parts = Vec::new();
     let mut far = Vec3::ZERO;
@@ -444,6 +452,10 @@ fn shade([r, g, b, a]: [f32; 4]) -> [f32; 4] {
     [r * EDGE_SHADE, g * EDGE_SHADE, b * EDGE_SHADE, a]
 }
 
+fn rgba(color: Color32) -> [f32; 4] {
+    color.to_array().map(|channel| f32::from(channel) / 255.0)
+}
+
 /// Lengths reach the GPU as single-precision inches; at kitchen scale that is far finer than a pixel.
 fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
@@ -468,20 +480,19 @@ struct Animation {
 
 impl View3d {
     /// Fills the space left in `ui`, or shows why it can't.
-    /// Returns a pick only on a primary click; an empty pick clears selection.
-    pub fn ui(
+    pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
         selection: &Selection,
-    ) -> Option<Option<EntityId>> {
+    ) -> ViewOutcome {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
-        let mut picked = None;
+        let mut outcome = ViewOutcome::default();
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
@@ -551,6 +562,21 @@ impl View3d {
             if let Some(preview) = &selection.preview {
                 preview.furnish(&mut room, &mut parts, accent, alert);
             }
+            let origin_is_blocker = matches!(
+                selection
+                    .preview
+                    .as_ref()
+                    .and_then(|preview| preview.blocker),
+                Some(PlacementMark::WallEnd(Length::ZERO))
+            );
+            let origin_ink = if origin_is_blocker {
+                alert
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            if selection.placement_origin && !origin_is_blocker {
+                placement::mark_origin(&room, &mut parts, origin_ink);
+            }
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
@@ -569,7 +595,7 @@ impl View3d {
             if response.clicked_by(PointerButton::Primary)
                 && let Some(point) = response.interact_pointer_pos()
             {
-                picked = Some(pick_cabinet(
+                outcome.picked = Some(pick_cabinet(
                     point,
                     rect,
                     projection.matrix,
@@ -580,7 +606,7 @@ impl View3d {
             let frame_key = !ui.ctx().egui_wants_keyboard_input()
                 && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::F));
             if double_clicked || frame_key {
-                let hit = picked.flatten();
+                let hit = outcome.picked.flatten();
                 let points: Vec<_> = self
                     .displayed
                     .iter()
@@ -603,6 +629,13 @@ impl View3d {
                 }
             }
             let view_proj = projection.matrix;
+            outcome.preview_offscreen = selection
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.offscreen(view_proj));
+            if selection.placement_origin {
+                placement::origin_label(ui, rect, view_proj, &room, origin_ink);
+            }
             if self.error.is_none() {
                 let hovered = response
                     .hover_pos()
@@ -679,7 +712,7 @@ impl View3d {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             });
         }
-        picked
+        outcome
     }
 }
 
@@ -1558,8 +1591,9 @@ mod tests {
         let cabinets = kitchen([base()]);
         let mut app = Harness::builder().build_ui_state(
             move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
-                if let Some(clicked) =
-                    view.ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default())
+                if let Some(clicked) = view
+                    .ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default())
+                    .picked
                 {
                     *pick = Some(clicked);
                 }

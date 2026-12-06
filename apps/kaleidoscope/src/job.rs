@@ -173,10 +173,20 @@ impl OpenJob {
                 }
             });
         let selection = self.tree.selection();
-        let preview = self
+        let placement_draft = self
             .placement
             .as_ref()
-            .and_then(|draft| draft.preview(selection));
+            .filter(|draft| draft.belongs_to(selection));
+        let preview = placement_draft.and_then(PlacementDraft::preview);
+        let (scene_preview, blocker_name) = preview
+            .and_then(|preview| {
+                let Some(Node::Cabinet(id)) = selection else {
+                    return None;
+                };
+                let bounds = job.cabinets.get(&id)?.spec.bounds();
+                Some(preview.in_view(bounds, &job.room))
+            })
+            .unzip();
         let view_selection = ViewSelection {
             cabinets: current_placed
                 .iter()
@@ -190,23 +200,18 @@ impl OpenJob {
                 Some(Node::Part(id, name)) => Some(SelectionFocus::Part(id, name)),
                 _ => None,
             },
-            preview: preview.and_then(|preview| {
-                let Some(Node::Cabinet(id)) = selection else {
-                    return None;
-                };
-                let bounds = job.cabinets.get(&id)?.spec.bounds();
-                Some(preview.in_view(bounds, &job.room))
-            }),
+            preview: scene_preview,
+            placement_origin: placement_draft.is_some(),
         };
         shell::canvas(ui, |ui| {
-            let picked = self.view.ui(
+            let view = self.view.ui(
                 ui,
                 render_state,
                 &job.cabinets,
                 &job.openings,
                 &view_selection,
             );
-            if let Some(picked) = picked {
+            if let Some(picked) = view.picked {
                 match picked.and_then(|id| current_placed.iter().find(|c| c.id == id)) {
                     Some(cabinet) => self.tree.reveal_cabinet(cabinet),
                     None => self.tree.select_nothing(),
@@ -214,7 +219,7 @@ impl OpenJob {
                 ui.ctx().request_repaint();
             }
             if let Some(preview) = preview {
-                placement::readout(ui, preview);
+                placement::readout(ui, preview, blocker_name.flatten(), view.preview_offscreen);
             } else if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
