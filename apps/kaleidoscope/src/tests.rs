@@ -2,19 +2,26 @@
 
 use std::path::PathBuf;
 
+use diesel::connection::SimpleConnection;
+use diesel::{Connection, SqliteConnection};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use kaleidoscope_library::cabinet_templates;
 
+use crate::store::{Store, TempDb};
 use crate::{Kaleidoscope, LOGO_PNG};
 
 fn app() -> Harness<'static, Kaleidoscope> {
+    app_on(PathBuf::from(":memory:"))
+}
+
+fn app_on(db: PathBuf) -> Harness<'static, Kaleidoscope> {
     let logo = eframe::icon_data::from_png_bytes(LOGO_PNG).unwrap();
     let mut app = Harness::builder()
         .with_size(vec2(1280.0, 800.0))
-        .build_eframe(|cc| Kaleidoscope::new(cc, &logo, Some(PathBuf::from(":memory:"))));
+        .build_eframe(|cc| Kaleidoscope::new(cc, &logo, Some(db)));
     app.run();
     app
 }
@@ -85,6 +92,68 @@ fn a_new_job_is_named_by_typing_and_listed_with_its_status() {
     let tile = app.get_by_role_and_label(Role::Button, "Smith kitchen");
     assert!(tile.query_by_label("Design").is_some());
     assert!(!shows(&app, "Untitled job"));
+}
+
+#[test]
+fn a_failed_save_stays_visible_until_retried_or_explicitly_discarded() {
+    let db = TempDb::new();
+    let mut app = app_on(db.0.clone());
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "‹ Jobs");
+
+    let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
+    connection
+        .batch_execute("UPDATE room SET wall_length = 609600000")
+        .unwrap();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let id = summaries[0].id;
+    let saved = store.job(id).unwrap();
+    click(&mut app, "Untitled job");
+
+    let restore_writes = db.refuse_job_saves();
+    commit_text_field(&mut app, "Name", "Kitchen to retry");
+    assert!(shows(&app, "Changes not saved"));
+    click(&mut app, "Retry save");
+    assert!(shows(&app, "Changes not saved"));
+    restore_writes();
+    click(&mut app, "Base, 1 door");
+    assert!(shows(
+        &app,
+        "the cabinet would extend past the right wall end"
+    ));
+    assert!(shows(&app, "Changes not saved"));
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "Changes not saved"));
+    click(&mut app, "‹ Jobs");
+    assert!(shows(&app, "Leave without saving?"));
+    click(&mut app, "Keep editing");
+    assert!(!shows(&app, "Leave without saving?"));
+    assert!(shows(&app, "Changes not saved"));
+    assert_eq!(store.job(id).unwrap(), saved);
+    assert_eq!(store.jobs().unwrap(), summaries);
+
+    click(&mut app, "Retry save");
+    assert!(!shows(&app, "Changes not saved"));
+    let retried = store.job(id).unwrap();
+    let retried_summary = store.jobs().unwrap();
+    assert_eq!(retried.fields.name, "Kitchen to retry");
+    assert_eq!(retried.cabinets, saved.cabinets);
+
+    select(&mut app, "Kitchen"); // Return to the job fields.
+    let restore_writes = db.refuse_job_saves();
+    type_text_field(&mut app, "Name", "Kitchen to discard");
+    app.run();
+    click(&mut app, "‹ Jobs"); // Leaving also commits the focused field.
+    assert!(shows(&app, "Leave without saving?"));
+    restore_writes();
+    click(&mut app, "Discard changes");
+    click(&mut app, "Kitchen to retry");
+    assert!(!shows(&app, "Changes not saved"));
+    assert_eq!(text_value(&app, "Name"), "Kitchen to retry");
+    assert_eq!(store.job(id).unwrap(), retried);
+    assert_eq!(store.jobs().unwrap(), retried_summary);
 }
 
 /// The object tree as it reads, each node indented two spaces for each level below Kitchen.

@@ -63,7 +63,10 @@ pub struct OpenJob {
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
     drafts: Drafts,
-    error: Option<String>,
+    command_error: Option<String>,
+    /// The current document could not be persisted. Command feedback must not clear this.
+    save_error: Option<String>,
+    confirm_discard: bool,
     tree: Tree,
     inspector_selection: Option<Node>,
     view: View3d,
@@ -81,7 +84,9 @@ impl OpenJob {
             rename: false,
             saved,
             drafts: Drafts::default(),
-            error: None,
+            command_error: None,
+            save_error: None,
+            confirm_discard: false,
             tree: Tree::default(),
             inspector_selection: None,
             view: View3d::default(),
@@ -109,18 +114,17 @@ impl OpenJob {
         render_state: Option<&RenderState>,
     ) -> bool {
         // Undo and redo land before anything draws, so this frame shows their result.
-        self.shortcuts(ui, store);
-        let mut open = true;
+        if !self.confirm_discard {
+            self.shortcuts(ui, store);
+        }
+        let mut leave_requested = false;
         let job = self.job();
         let placed = layout(&job.cabinets, &job.openings);
         shell::side_panel(ui, "job_fields", |ui| {
             ui.horizontal(|ui| {
-                if ui
+                leave_requested = ui
                     .add(Button::new("‹ Jobs").frame_when_inactive(false))
-                    .clicked()
-                {
-                    open = false;
-                }
+                    .clicked();
                 if self.tree.selection().is_some() && ui.button("+ Add a cabinet").clicked() {
                     self.tree.select_nothing();
                 }
@@ -135,7 +139,11 @@ impl OpenJob {
                         self.tree.ui(ui, &job.room.name, &placed);
                     });
                 });
-            let selection = if open { self.tree.selection() } else { None };
+            let selection = if leave_requested {
+                None
+            } else {
+                self.tree.selection()
+            };
             self.finish_departing_drafts(store, selection);
             egui::CentralPanel::default()
                 .frame(Frame::new())
@@ -153,6 +161,7 @@ impl OpenJob {
                     scroll.show(ui, |ui| self.inspector(ui, store, &job, &placed));
                 });
         });
+        self.save_warning(ui, store);
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
         let current_placed = layout(&job.cabinets, &job.openings);
@@ -202,7 +211,64 @@ impl OpenJob {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
         });
-        open
+        // Leaving can commit a focused field above, so check for save failure after the inspector runs.
+        self.remain_open(ui, leave_requested)
+    }
+
+    fn save_warning(&mut self, ui: &mut Ui, store: &mut Store) {
+        let Some(error) = &self.save_error else {
+            return;
+        };
+        let frame = Frame::side_top_panel(ui.style())
+            .inner_margin(egui::Margin::symmetric(SPACE_3 as i8, SPACE_2 as i8));
+        let retry = egui::Panel::top("job_save_warning")
+            .frame(frame)
+            .show(ui, |ui| {
+                let retry = ui
+                    .horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            egui::RichText::new("Changes not saved").strong(),
+                        );
+                        ui.button("Retry save").clicked()
+                    })
+                    .inner;
+                ui.label(error);
+                retry
+            })
+            .inner;
+        if retry {
+            self.save(store);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn remain_open(&mut self, ui: &Ui, leave_requested: bool) -> bool {
+        if leave_requested {
+            if self.save_error.is_none() {
+                return false;
+            }
+            self.confirm_discard = true;
+        }
+        if !self.confirm_discard {
+            return true;
+        }
+        let dialog =
+            egui::Modal::new(ui.make_persistent_id("discard_unsaved_job")).show(ui.ctx(), |ui| {
+                ui.heading("Leave without saving?");
+                ui.label("Unsaved changes will be lost. The last saved job will be kept.");
+                ui.horizontal(|ui| {
+                    let keep = ui.add(theme::primary(ui, "Keep editing")).clicked();
+                    let discard = ui.button("Discard changes").clicked();
+                    (keep, discard)
+                })
+                .inner
+            });
+        let (keep, discard) = dialog.inner;
+        if keep || dialog.should_close() {
+            self.confirm_discard = false;
+        }
+        !discard
     }
 
     /// The inspector under the tree, showing whatever its one selected node holds.
@@ -303,12 +369,12 @@ impl OpenJob {
         self.name(ui, store);
         ui.add_space(SPACE_2);
         self.status(ui, store);
-        ui.add_space(SPACE_3);
-        self.add_cabinet(ui, store);
-        if let Some(error) = &self.error {
+        if let Some(error) = &self.command_error {
             ui.add_space(SPACE_2);
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        ui.add_space(SPACE_3);
+        self.add_cabinet(ui, store);
     }
 
     fn name(&mut self, ui: &mut Ui, store: &mut Store) {
@@ -384,7 +450,7 @@ impl OpenJob {
                         } else if let Some(length) = parsed {
                             self.run(store, "cabinet.set", json!({ "id": id, "key": key, "value": { "length": length.nm() } }));
                         }
-                        if let Some(error) = &self.error {
+                        if let Some(error) = &self.command_error {
                             field.error = Some(error.clone());
                         } else {
                             field.reset(parsed);
@@ -433,6 +499,7 @@ impl OpenJob {
         ui.weak("Add a cabinet");
         if let Some(template) = template_tiles(ui, cabinet_templates()) {
             self.run(store, "cabinet.create", json!({ "template": template }));
+            ui.ctx().request_repaint();
         }
     }
 
@@ -669,7 +736,7 @@ impl OpenJob {
                                     command,
                                     json!({"ids": ids, "key": key, "value": {"length": value.nm()}}),
                                 );
-                                field.error.clone_from(&self.error);
+                                field.error.clone_from(&self.command_error);
                             } else {
                                 field.reset(Some(value));
                             }
@@ -888,31 +955,36 @@ impl OpenJob {
     fn run(&mut self, store: &mut Store, command: &str, params: Json) {
         if let Err(error) = self.session.execute(command, params) {
             self.name = self.job().fields.name;
-            self.error = Some(match error {
+            self.command_error = Some(match error {
                 CommandError::BadParams { msg, .. } => msg,
                 _ => error.to_string(),
             });
             return;
         }
-        self.error = None;
-        if kaleidoscope_commands::find(command).is_none_or(|spec| spec.is_query()) {
-            return;
+        self.command_error = None;
+        if kaleidoscope_commands::find(command).is_some_and(|spec| !spec.is_query()) {
+            self.save(store);
         }
-        match Job::read(self.session.document()) {
-            Ok(job) => {
-                self.name = job.fields.name.clone();
-                if job != self.saved {
-                    match store.save_job(&job, now_ms()) {
-                        Ok(()) => self.saved = job,
-                        Err(e) => self.error = Some(e.to_string()),
-                    }
-                }
+    }
+
+    fn save(&mut self, store: &mut Store) {
+        let job = match Job::read(self.session.document()) {
+            Ok(job) => job,
+            Err(error) => {
+                self.name.clone_from(&self.saved.fields.name);
+                self.save_error = Some(error.to_string());
+                return;
             }
-            Err(e) => {
-                self.name = self.saved.fields.name.clone();
-                self.error = Some(format!("{e}, so the job is not saved"));
+        };
+        self.name.clone_from(&job.fields.name);
+        if job != self.saved {
+            if let Err(error) = store.save_job(&job, now_ms()) {
+                self.save_error = Some(error.to_string());
+                return;
             }
+            self.saved = job;
         }
+        self.save_error = None;
     }
 }
 
@@ -1039,8 +1111,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use diesel::connection::SimpleConnection;
-    use diesel::{Connection, SqliteConnection};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
     use kaleidoscope_doc::{Op, Value};
@@ -1057,24 +1127,9 @@ mod tests {
         params: Json,
     ) -> BTreeMap<EntityId, Cabinet> {
         job.run(store, command, params);
-        assert_eq!(job.error, None, "{command}");
+        assert_eq!(job.command_error, None, "{command}");
+        assert_eq!(job.save_error, None, "{command}");
         store.job(job.saved.id.uuid()).unwrap().cabinets
-    }
-
-    /// Refuse saves on the fixture until the returned function restores writes.
-    fn refuse_job_saves(db: &TempDb) -> impl FnOnce() {
-        let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
-        connection
-            .batch_execute(
-                "CREATE TRIGGER refuse_job_save BEFORE UPDATE ON job
-                   BEGIN SELECT RAISE(ABORT, 'fixture refuses writes'); END;",
-            )
-            .unwrap();
-        move || {
-            connection
-                .batch_execute("DROP TRIGGER refuse_job_save")
-                .unwrap();
-        }
     }
 
     #[test]
@@ -1180,7 +1235,7 @@ mod tests {
         }
         opened.run(&mut store, "cabinet.move", blocked);
         assert_eq!(
-            opened.error.as_deref(),
+            opened.command_error.as_deref(),
             Some("the cabinet would overlap Tall pantry")
         );
         assert_eq!(opened.job(), before);
@@ -1219,29 +1274,30 @@ mod tests {
 
         let mut moved = before.clone();
         moved.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(DESTINATION);
-        let restore_writes = refuse_job_saves(&db);
+        let restore_writes = db.refuse_job_saves();
         opened.run(&mut store, "cabinet.move", destination.clone());
-        assert!(
-            opened
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("fixture refuses writes")
+        let save_error = opened.save_error.clone();
+        assert_eq!(
+            save_error.as_deref(),
+            Some("job database error: fixture refuses writes")
         );
+        assert_eq!(opened.command_error, None);
         assert_eq!(opened.job(), moved);
         assert_eq!(store.job(kitchen).unwrap(), before);
         assert_eq!(opened.session.revision(), 1);
         restore_writes();
 
         opened.run(&mut store, "cabinet.preview_move", destination.clone());
-        assert_eq!(opened.error, None);
+        assert_eq!(opened.command_error, None);
+        assert_eq!(opened.save_error, save_error);
         assert_eq!(
             store.job(kitchen).unwrap(),
             before,
             "a clear preview must not retry the save"
         );
         opened.run(&mut store, "cabinet.move", destination);
-        assert_eq!(opened.error, None);
+        assert_eq!(opened.command_error, None);
+        assert_eq!(opened.save_error, None);
         assert_eq!(
             store.job(kitchen).unwrap(),
             moved,
@@ -1288,16 +1344,15 @@ mod tests {
         let summaries = store.jobs().unwrap();
         let mut opened = OpenJob::open(&mut store, kitchen).unwrap();
 
-        let restore_writes = refuse_job_saves(&db);
+        let restore_writes = db.refuse_job_saves();
         let rename = json!({"name": "Pending kitchen"});
         opened.run(&mut store, "job.set", rename.clone());
-        assert!(
-            opened
-                .error
-                .as_deref()
-                .unwrap()
-                .contains("fixture refuses writes")
+        let save_error = opened.save_error.clone();
+        assert_eq!(
+            save_error.as_deref(),
+            Some("job database error: fixture refuses writes")
         );
+        assert_eq!(opened.command_error, None);
         let mut pending = saved.clone();
         pending.fields.name = "Pending kitchen".into();
         assert_eq!(opened.job(), pending);
@@ -1308,11 +1363,8 @@ mod tests {
         let blocker = Some("the cabinet would overlap Tall pantry");
 
         opened.run(&mut store, "cabinet.move", proposal.clone());
-        assert_eq!(
-            opened.error.as_deref(),
-            blocker,
-            "keep the blocker if writes are still refused"
-        );
+        assert_eq!(opened.command_error.as_deref(), blocker);
+        assert_eq!(opened.save_error, save_error);
         restore_writes();
 
         opened.run(&mut store, "cabinet.move", proposal.clone());
@@ -1321,9 +1373,11 @@ mod tests {
             saved,
             "a reject must not retry the pending save"
         );
-        assert_eq!(opened.error.as_deref(), blocker);
+        assert_eq!(opened.command_error.as_deref(), blocker);
+        assert_eq!(opened.save_error, save_error);
         opened.run(&mut store, "cabinet.preview_move", proposal);
-        assert_eq!(opened.error, None);
+        assert_eq!(opened.command_error, None);
+        assert_eq!(opened.save_error, save_error);
         assert_eq!(
             store.job(kitchen).unwrap(),
             saved,
@@ -1336,7 +1390,8 @@ mod tests {
         assert_eq!(opened.session.undo_label(), Some("Rename job"));
 
         opened.run(&mut store, "job.set", rename);
-        assert_eq!(opened.error, None);
+        assert_eq!(opened.command_error, None);
+        assert_eq!(opened.save_error, None);
         assert_eq!(
             store.job(kitchen).unwrap(),
             pending,
@@ -1386,12 +1441,8 @@ mod tests {
 
         job.run(&mut store, "job.set", json!({ "name": "Smith kitchen" }));
 
-        assert_eq!(
-            job.error,
-            Some(format!(
-                "cabinet {id} cannot be read, so the job is not saved"
-            ))
-        );
+        assert_eq!(job.command_error, None);
+        assert_eq!(job.save_error, Some(format!("cabinet {id} cannot be read")));
         assert_eq!(store.job(saved.id.uuid()).unwrap(), saved);
     }
 }

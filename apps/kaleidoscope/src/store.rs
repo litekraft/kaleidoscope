@@ -531,6 +531,24 @@ impl TempDb {
     pub(crate) fn new() -> Self {
         TempDb(std::env::temp_dir().join(format!("kaleidoscope-test-{}.db", Uuid::now_v7())))
     }
+
+    /// Refuse saves on the fixture until the returned function restores writes.
+    pub(crate) fn refuse_job_saves(&self) -> impl FnOnce() {
+        use diesel::connection::SimpleConnection;
+
+        let mut connection = SqliteConnection::establish(self.0.to_str().unwrap()).unwrap();
+        connection
+            .batch_execute(
+                "CREATE TRIGGER refuse_job_save BEFORE UPDATE ON job
+                   BEGIN SELECT RAISE(ABORT, 'fixture refuses writes'); END;",
+            )
+            .unwrap();
+        move || {
+            connection
+                .batch_execute("DROP TRIGGER refuse_job_save")
+                .unwrap();
+        }
+    }
 }
 
 #[cfg(test)]
