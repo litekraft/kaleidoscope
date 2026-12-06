@@ -128,6 +128,68 @@ fn a_new_job_is_named_by_typing_and_listed_with_its_status() {
     assert!(!shows(&app, "Untitled job"));
 }
 
+#[test]
+fn a_failed_save_stays_visible_until_retried_or_explicitly_discarded() {
+    let db = TempDb::new();
+    let mut app = app_at(db.0.clone());
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "‹ Jobs");
+
+    let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
+    connection
+        .batch_execute("UPDATE room SET wall_length = 609600000")
+        .unwrap();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let id = summaries[0].id;
+    let saved = store.job(id).unwrap();
+    click(&mut app, "Untitled job");
+
+    let restore_writes = db.refuse_job_saves();
+    commit_text_field(&mut app, "Name", "Kitchen to retry");
+    assert!(shows(&app, "Changes not saved"));
+    click(&mut app, "Retry save");
+    assert!(shows(&app, "Changes not saved"));
+    restore_writes();
+    click(&mut app, "Base, 1 door");
+    assert!(shows(
+        &app,
+        "the cabinet would extend past the right wall end"
+    ));
+    assert!(shows(&app, "Changes not saved"));
+    select(&mut app, "Kitchen");
+    assert!(shows(&app, "Changes not saved"));
+    click(&mut app, "‹ Jobs");
+    assert!(shows(&app, "Leave without saving?"));
+    click(&mut app, "Keep editing");
+    assert!(!shows(&app, "Leave without saving?"));
+    assert!(shows(&app, "Changes not saved"));
+    assert_eq!(store.job(id).unwrap(), saved);
+    assert_eq!(store.jobs().unwrap(), summaries);
+
+    click(&mut app, "Retry save");
+    assert!(!shows(&app, "Changes not saved"));
+    let retried = store.job(id).unwrap();
+    let retried_summary = store.jobs().unwrap();
+    assert_eq!(retried.fields.name, "Kitchen to retry");
+    assert_eq!(retried.cabinets, saved.cabinets);
+
+    select(&mut app, "Kitchen"); // Return to the job fields.
+    let restore_writes = db.refuse_job_saves();
+    type_text_field(&mut app, "Name", "Kitchen to discard");
+    app.run();
+    click(&mut app, "‹ Jobs"); // Leaving also commits the focused field.
+    assert!(shows(&app, "Leave without saving?"));
+    restore_writes();
+    click(&mut app, "Discard changes");
+    click(&mut app, "Kitchen to retry");
+    assert!(!shows(&app, "Changes not saved"));
+    assert_eq!(text_value(&app, "Name"), "Kitchen to retry");
+    assert_eq!(store.job(id).unwrap(), retried);
+    assert_eq!(store.jobs().unwrap(), retried_summary);
+}
+
 /// The object tree as it reads, each node indented two spaces for each level below Kitchen.
 fn tree(app: &Harness<'_, Kaleidoscope>) -> Vec<String> {
     app.query_all_by_role(Role::TreeItem)
@@ -992,6 +1054,7 @@ fn a_loaded_off_grid_position_can_move_to_the_rounded_value() {
     select(&mut app, MOVING_CABINET);
     type_text_field(&mut app, LEFT_EDGE, "108 1/64″");
     app.run();
+    app.get_by_role_and_label(Role::Label, "108 1/64″");
     click(&mut app, "Place");
     let exact = Length::from_nm(2_743_596_875);
     before.cabinets.get_mut(&moving).unwrap().spec.position.x = exact;
@@ -1031,6 +1094,46 @@ fn a_loaded_off_grid_position_can_move_to_the_rounded_value() {
     press(&mut app, Modifiers::COMMAND, Key::Z);
     assert_eq!(store.job(id).unwrap(), before);
     assert_eq!(text_value(&app, LEFT_EDGE), loaded_text);
+}
+
+#[test]
+fn exact_placement_can_retry_a_failed_save_without_another_undo_step() {
+    let (db, before, moving) = placement_kitchen();
+    let id = before.id.uuid();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+
+    let restore_writes = db.refuse_job_saves();
+    type_text_field(&mut app, LEFT_EDGE, "108 1/64″");
+    app.run();
+    click(&mut app, "Place");
+    assert!(shows(&app, "Changes not saved"));
+    assert_eq!(store.job(id).unwrap(), before);
+    restore_writes();
+
+    type_text_field(&mut app, LEFT_EDGE, "-1″");
+    app.run();
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(shows(&app, "Blocked by: Left wall end"));
+    assert!(shows(&app, "Changes not saved"));
+    assert_eq!(store.job(id).unwrap(), before);
+    assert_eq!(store.jobs().unwrap(), summaries);
+
+    click(&mut app, "Retry save");
+    assert!(!shows(&app, "Changes not saved"));
+    let mut after = before.clone();
+    after.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(2_743_596_875);
+    assert_eq!(store.job(id).unwrap(), after);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        store.job(id).unwrap(),
+        before,
+        "one undo restores the original position"
+    );
 }
 
 #[test]

@@ -224,14 +224,14 @@ pub(super) fn readout(ui: &mut Ui, preview: &Preview, blocker_name: Option<&str>
                 ui.strong("Proposed position");
                 let font = TextStyle::Monospace.resolve(ui.style());
                 let ink = ui.visuals().text_color();
-                // Fit the full signed inch range of a Length, with room for a mixed fraction.
+                // Fit either exact format, including the sign and any fractional digits.
                 let (size, sign) = ui.fonts_mut(|fonts| {
                     let size = fonts
-                        .layout_no_wrap("-000000000000 00/00″".into(), font.clone(), ink)
+                        .layout_no_wrap("-0000000000000.000000 mm".into(), font.clone(), ink)
                         .size();
                     (size, fonts.glyph_width(&font, '-'))
                 });
-                let value = preview.x.to_string().replace('"', "″");
+                let value = preview.x.to_coordinate_string().replace('"', "″");
                 let mut text = LayoutJob::default();
                 text.append(
                     &value,
