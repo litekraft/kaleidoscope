@@ -12,31 +12,44 @@ const MAX_ECHOED_WORD: usize = 12;
 impl Length {
     /// Reads a typed length exactly: `34 1/2`, `4'6"`, `20mm + 20`, `36"/5`. An expression that starts with an operator applies to `current`: `+1/16"`, `/3`. `Err` is a short hint for the field. Zero reads as zero, since whether a field allows it is the caller's choice.
     pub fn parse(text: &str, current: Length) -> Result<Length, String> {
-        let tokens = lex(text)?;
-        let current = match tokens.first().map(|t| t.kind) {
-            None => return Err("Type a length".into()),
-            Some(Kind::Op(_) | Kind::Slash) => Some(Value::Length(Ratio::int(current.0.into()))),
-            Some(_) => None,
-        };
-        let mut parser = Parser {
-            tokens: &tokens,
-            pos: 0,
-            units: Vec::new(),
-        };
-        let (lengths, counts) = parser.sum(current)?;
-        if parser.peek_kind().is_some() {
-            return Err("Missing an operator".into());
-        }
-        let unit = match parser.units.as_slice() {
-            [only] => *only,
-            _ => Unit::Inch,
-        };
-        let nm = lengths.add(counts.mul(unit.nm_per_unit())?)?.round()?;
-        if nm < 0 {
+        let length = parse(text, Some(current))?;
+        if length < Length::ZERO {
             return Err("Lengths can't be negative".into());
         }
-        Ok(Length(nm))
+        Ok(length)
     }
+
+    /// Reads an absolute coordinate in the same units and expressions as a length.
+    /// A leading sign is relative to the origin, and a negative result is allowed.
+    pub fn parse_coordinate(text: &str) -> Result<Length, String> {
+        parse(text, None)
+    }
+}
+
+fn parse(text: &str, current: Option<Length>) -> Result<Length, String> {
+    let tokens = lex(text)?;
+    let left = match tokens.first().map(|t| t.kind) {
+        None => return Err("Type a length".into()),
+        Some(Kind::Op(Op::Add | Op::Sub)) => Some(current.unwrap_or(Length::ZERO)),
+        Some(Kind::Op(_) | Kind::Slash) => current,
+        Some(_) => None,
+    }
+    .map(|length| Value::Length(Ratio::int(length.nm().into())));
+    let mut parser = Parser {
+        tokens: &tokens,
+        pos: 0,
+        units: Vec::new(),
+    };
+    let (lengths, counts) = parser.sum(left)?;
+    if parser.peek_kind().is_some() {
+        return Err("Missing an operator".into());
+    }
+    let unit = match parser.units.as_slice() {
+        [only] => *only,
+        _ => Unit::Inch,
+    };
+    let nm = lengths.add(counts.mul(unit.nm_per_unit())?)?.round()?;
+    Ok(Length::from_nm(nm))
 }
 
 /// A bare number is a count; a number with a unit is a length in nanometres.

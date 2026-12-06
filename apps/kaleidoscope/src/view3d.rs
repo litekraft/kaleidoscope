@@ -1,6 +1,7 @@
 //! The job's 3D view: every part of every cabinet as a box, on a floor and against a wall, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
 mod camera;
+mod placement;
 mod render;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +19,7 @@ use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, PartName, Placed, Run, layout};
 use kaleidoscope_report::pull_spacing;
 
+pub(super) use self::placement::{Placement, PlacementMark};
 use self::{camera::ViewportCamera, render::Outline};
 use crate::theme::SPACE_4;
 
@@ -25,6 +27,15 @@ use crate::theme::SPACE_4;
 pub(super) struct Selection {
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
+    pub(super) preview: Option<Placement>,
+    pub(super) placement_origin: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ViewOutcome {
+    /// A primary click picks a cabinet or clears selection if it hits empty space.
+    pub(super) picked: Option<Option<EntityId>>,
+    pub(super) preview_offscreen: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +121,7 @@ fn furnish_at(
         Theme::Light => [0.57, 0.58, 0.60, 1.0],
         Theme::Dark => [0.47, 0.48, 0.50, 1.0],
     };
-    let accent = accent.to_array().map(|channel| f32::from(channel) / 255.0);
+    let accent = rgba(accent);
     let mut parts = Vec::new();
     let mut see_through_parts = Vec::new();
     let mut far = Vec3::ZERO;
@@ -441,6 +452,10 @@ fn shade([r, g, b, a]: [f32; 4]) -> [f32; 4] {
     [r * EDGE_SHADE, g * EDGE_SHADE, b * EDGE_SHADE, a]
 }
 
+fn rgba(color: Color32) -> [f32; 4] {
+    color.to_array().map(|channel| f32::from(channel) / 255.0)
+}
+
 /// Lengths reach the GPU as single-precision inches; at kitchen scale that is far finer than a pixel.
 fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
@@ -465,20 +480,19 @@ struct Animation {
 
 impl View3d {
     /// Fills the space left in `ui`, or shows why it can't.
-    /// Returns a pick only on a primary click; an empty pick clears selection.
-    pub fn ui(
+    pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
         render_state: Option<&RenderState>,
         cabinets: &BTreeMap<EntityId, Cabinet>,
         openings: &BTreeMap<EntityId, Opening>,
         selection: &Selection,
-    ) -> Option<Option<EntityId>> {
+    ) -> ViewOutcome {
         // On whole pixels, so each pixel of the texture lands on one pixel of the screen.
         let rect = ui
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
-        let mut picked = None;
+        let mut outcome = ViewOutcome::default();
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
@@ -541,13 +555,28 @@ impl View3d {
             if !self.animations.is_empty() {
                 ui.ctx().request_repaint();
             }
-            let (room, shadows, parts) = furnish_at(
-                &mut placed,
-                ui.ctx().theme(),
-                &starts,
-                selection,
-                ui.visuals().selection.stroke.color,
+            let accent = ui.visuals().selection.stroke.color;
+            let alert = ui.visuals().error_fg_color;
+            let (mut room, shadows, mut parts) =
+                furnish_at(&mut placed, ui.ctx().theme(), &starts, selection, accent);
+            if let Some(preview) = &selection.preview {
+                preview.furnish(&mut room, &mut parts, accent, alert);
+            }
+            let origin_is_blocker = matches!(
+                selection
+                    .preview
+                    .as_ref()
+                    .and_then(|preview| preview.blocker),
+                Some(PlacementMark::WallEnd(Length::ZERO))
             );
+            let origin_ink = if origin_is_blocker {
+                alert
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            if selection.placement_origin && !origin_is_blocker {
+                placement::mark_origin(&room, &mut parts, origin_ink);
+            }
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
@@ -566,7 +595,7 @@ impl View3d {
             if response.clicked_by(PointerButton::Primary)
                 && let Some(point) = response.interact_pointer_pos()
             {
-                picked = Some(pick_cabinet(
+                outcome.picked = Some(pick_cabinet(
                     point,
                     rect,
                     projection.matrix,
@@ -577,7 +606,7 @@ impl View3d {
             let frame_key = !ui.ctx().egui_wants_keyboard_input()
                 && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::F));
             if double_clicked || frame_key {
-                let hit = picked.flatten();
+                let hit = outcome.picked.flatten();
                 let points: Vec<_> = self
                     .displayed
                     .iter()
@@ -600,6 +629,13 @@ impl View3d {
                 }
             }
             let view_proj = projection.matrix;
+            outcome.preview_offscreen = selection
+                .preview
+                .as_ref()
+                .is_some_and(|preview| preview.offscreen(view_proj));
+            if selection.placement_origin {
+                placement::origin_label(ui, rect, view_proj, &room, origin_ink);
+            }
             if self.error.is_none() {
                 let hovered = response
                     .hover_pos()
@@ -621,15 +657,28 @@ impl View3d {
                     room,
                     shadows,
                     parts,
-                    outline: hovered.and_then(|(_, bounds)| {
-                        Outline::new(
-                            bounds,
-                            projection.eye,
-                            view_proj,
-                            ui.visuals().selection.stroke.color,
-                            ui.pixels_per_point(),
-                        )
-                    }),
+                    outline: selection
+                        .preview
+                        .as_ref()
+                        .map(|preview| {
+                            if let Some(PlacementMark::Cabinet(id)) = preview.blocker
+                                && let Some(bounds) = self.displayed.get(&id)
+                            {
+                                (bounds, alert)
+                            } else {
+                                (&preview.bounds, accent)
+                            }
+                        })
+                        .or_else(|| hovered.map(|(_, bounds)| (bounds, accent)))
+                        .and_then(|(bounds, colour)| {
+                            Outline::new(
+                                bounds,
+                                projection.eye,
+                                view_proj,
+                                colour,
+                                ui.pixels_per_point(),
+                            )
+                        }),
                 };
                 let pixels = (rect.size() * ui.pixels_per_point())
                     .round()
@@ -663,7 +712,7 @@ impl View3d {
                 ui.colored_label(ui.visuals().error_fg_color, message);
             });
         }
-        picked
+        outcome
     }
 }
 
@@ -773,7 +822,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use eframe::egui::{Modifiers, PointerButton, Pos2, TouchPhase, pos2, vec2};
-    use eframe::egui_wgpu;
     use egui_kittest::{Harness, kittest::Queryable as _};
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
@@ -1012,7 +1060,7 @@ mod tests {
             &BTreeMap::new(),
             &Selection {
                 cabinets: BTreeSet::from([id]),
-                focus: None,
+                ..Selection::default()
             },
             accent,
         );
@@ -1053,6 +1101,7 @@ mod tests {
             &Selection {
                 cabinets: BTreeSet::from([id]),
                 focus: Some(SelectionFocus::Opening(id, opening_id)),
+                ..Selection::default()
             },
             accent,
         );
@@ -1097,6 +1146,7 @@ mod tests {
             &Selection {
                 cabinets: BTreeSet::from([id]),
                 focus: Some(SelectionFocus::Part(id, PartName::Shelf)),
+                ..Selection::default()
             },
             accent,
         );
@@ -1133,7 +1183,7 @@ mod tests {
             &BTreeMap::new(),
             &Selection {
                 cabinets: BTreeSet::from([id]),
-                focus: None,
+                ..Selection::default()
             },
             Color32::from_rgb(190, 183, 226),
         );
@@ -1541,8 +1591,9 @@ mod tests {
         let cabinets = kitchen([base()]);
         let mut app = Harness::builder().build_ui_state(
             move |ui, (view, pick): &mut (View3d, Option<Option<EntityId>>)| {
-                if let Some(clicked) =
-                    view.ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default())
+                if let Some(clicked) = view
+                    .ui(ui, None, &cabinets, &BTreeMap::new(), &Selection::default())
+                    .picked
                 {
                     *pick = Some(clicked);
                 }
@@ -1601,7 +1652,7 @@ mod tests {
                     &BTreeMap::new(),
                     &Selection {
                         cabinets: selected.clone(),
-                        focus: None,
+                        ..Selection::default()
                     },
                 );
             },
@@ -1688,25 +1739,8 @@ mod tests {
 
     #[test]
     fn hovering_the_rendered_cabinet_shows_its_outline_and_size_until_obstructed() {
-        let setup = egui_kittest::wgpu::default_wgpu_setup();
-        let instance = pollster::block_on(setup.new_instance());
-        let render_state = match pollster::block_on(RenderState::create(
-            &egui_wgpu::WgpuConfiguration {
-                wgpu_setup: setup,
-                ..Default::default()
-            },
-            &instance,
-            None,
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        )) {
-            Ok(state) => state,
-            Err(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError(message))
-                if message == "No adapter found" =>
-            {
-                eprintln!("Skipping rendered hover test: no wgpu adapter");
-                return;
-            }
-            Err(error) => panic!("Could not initialize the hover test renderer: {error}"),
+        let Some(render_state) = crate::tests::test_render_state() else {
+            return;
         };
         let renderer =
             egui_kittest::wgpu::WgpuTestRenderer::from_render_state(render_state.clone());

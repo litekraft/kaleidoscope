@@ -9,7 +9,7 @@ use eframe::wgpu::{self, util::DeviceExt as _};
 use glam::{Mat4, Vec3};
 use kaleidoscope_model::Bounds;
 
-use super::{Instance, Scene, inches, unit_corner};
+use super::{Instance, Scene, inches, rgba, unit_corner};
 
 /// The view's texture is in the one format egui shows from wgpu. It holds colours as the shader writes them, and the multisample resolve leaves edge pixels with premultiplied alpha, as egui blends them.
 const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -201,7 +201,7 @@ impl Outline {
                 min: min.into(),
                 size: size.into(),
                 face: [0.0; 4],
-                edge: colour.to_array().map(|channel| f32::from(channel) / 255.0),
+                edge: rgba(colour),
             },
             vertices,
         })

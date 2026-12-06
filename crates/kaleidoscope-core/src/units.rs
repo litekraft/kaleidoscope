@@ -14,6 +14,7 @@ const NM_PER_MM: i64 = 1_000_000;
 /// 1 inch = 25.4 mm exactly.
 const NM_PER_INCH: i64 = 25_400_000;
 const NM_PER_32ND: u64 = NM_PER_INCH as u64 / 32;
+const NM_PER_64TH: u64 = NM_PER_INCH as u64 / 64;
 
 /// Serialized as a plain integer number of nanometres.
 #[derive(
@@ -95,6 +96,22 @@ impl Length {
         )
     }
 
+    /// Editable text for [`Length::parse_coordinate`]: exact inch fractions down to 1/64",
+    /// or decimal millimetres if the coordinate is off that grid.
+    pub fn to_coordinate_string(self) -> String {
+        let nm = self.0.unsigned_abs();
+        if nm.is_multiple_of(NM_PER_64TH) {
+            InchFraction {
+                ticks: nm / NM_PER_64TH,
+                per_inch: 64,
+                negative: self.0 < 0,
+            }
+            .to_string()
+        } else {
+            format!("{} mm", self.decimal(NM_PER_MM))
+        }
+    }
+
     fn decimal(self, nm_per_unit: i64) -> String {
         let per_unit = u128::from(nm_per_unit.unsigned_abs());
         let millionths = (u128::from(self.0.unsigned_abs()) * 1_000_000 + per_unit / 2) / per_unit;
@@ -151,13 +168,30 @@ impl fmt::Display for Length {
             Ordering::Equal => floor + floor % 2,
             Ordering::Less => floor,
         };
-        let (whole, mut numerator) = (thirty_seconds / 32, thirty_seconds % 32);
-        let mut denominator = 32;
-        while numerator > 0 && numerator % 2 == 0 {
+        InchFraction {
+            ticks: thirty_seconds,
+            per_inch: 32,
+            negative: self.0 < 0,
+        }
+        .fmt(f)
+    }
+}
+
+struct InchFraction {
+    ticks: u64,
+    per_inch: u64,
+    negative: bool,
+}
+
+impl fmt::Display for InchFraction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut denominator = self.per_inch;
+        let (whole, mut numerator) = (self.ticks / denominator, self.ticks % denominator);
+        while numerator > 0 && numerator.is_multiple_of(2) {
             numerator /= 2;
             denominator /= 2;
         }
-        let sign = if self.0 < 0 && thirty_seconds > 0 {
+        let sign = if self.negative && self.ticks > 0 {
             "-"
         } else {
             ""
