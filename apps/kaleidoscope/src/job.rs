@@ -13,11 +13,11 @@ use eframe::egui::{
     Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
-use kaleidoscope_commands::Session;
+use kaleidoscope_commands::{CommandError, Session};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, LibraryError, cabinet_templates};
-use kaleidoscope_model::{Band, Job, Placed, PropertyKind, Status, layout, property};
+use kaleidoscope_model::{Band, Job, POSITION_Y, Placed, PropertyKind, Status, layout, property};
 use serde_json::{Value as Json, json};
 use uuid::Uuid;
 
@@ -377,14 +377,17 @@ impl OpenJob {
                     })
                 };
                 match parsed {
+                    Ok(parsed) if parsed == stored => field.reset(stored),
                     Ok(parsed) => {
-                        field.reset(parsed);
-                        if parsed != stored {
-                            if is_opening {
-                                self.run(store, "opening.set", json!({ "id": id, "height": parsed }));
-                            } else if let Some(length) = parsed {
-                                self.run(store, "cabinet.set", json!({ "id": id, "key": key, "value": { "length": length.nm() } }));
-                            }
+                        if is_opening {
+                            self.run(store, "opening.set", json!({ "id": id, "height": parsed }));
+                        } else if let Some(length) = parsed {
+                            self.run(store, "cabinet.set", json!({ "id": id, "key": key, "value": { "length": length.nm() } }));
+                        }
+                        if let Some(error) = &self.error {
+                            field.error = Some(error.clone());
+                        } else {
+                            field.reset(parsed);
                         }
                     }
                     Err(hint) => field.error = Some(hint),
@@ -666,6 +669,7 @@ impl OpenJob {
                                     command,
                                     json!({"ids": ids, "key": key, "value": {"length": value.nm()}}),
                                 );
+                                field.error.clone_from(&self.error);
                             } else {
                                 field.reset(Some(value));
                             }
@@ -733,7 +737,7 @@ impl OpenJob {
 
     fn bulk_floor_values(&mut self, ui: &mut Ui, store: &mut Store, cabinets: &[&Placed<'_>]) {
         if !cabinets.iter().any(|c| {
-            c.cabinet.spec.toe.height > Length::ZERO || c.cabinet.spec.elevation > Length::ZERO
+            c.cabinet.spec.toe.height > Length::ZERO || c.cabinet.spec.position.y > Length::ZERO
         }) {
             return;
         }
@@ -759,11 +763,11 @@ impl OpenJob {
                     .collect::<Vec<_>>(),
             ),
             (
-                "elevation",
+                POSITION_Y,
                 "Off floor",
                 cabinets
                     .iter()
-                    .filter(|c| c.cabinet.spec.elevation > Length::ZERO)
+                    .filter(|c| c.cabinet.spec.position.y > Length::ZERO)
                     .copied()
                     .collect::<Vec<_>>(),
             ),
@@ -776,7 +780,7 @@ impl OpenJob {
                 .map(|c| match key {
                     "toe.height" => c.cabinet.spec.toe.height,
                     "toe.setback" => c.cabinet.spec.toe.setback,
-                    _ => c.cabinet.spec.elevation,
+                    _ => c.cabinet.spec.position.y,
                 })
                 .collect();
             self.bulk_length_row(
@@ -788,7 +792,7 @@ impl OpenJob {
                     draft_key: match key {
                         "toe.height" => "bulk.toe.height",
                         "toe.setback" => "bulk.toe.setback",
-                        _ => "bulk.elevation",
+                        _ => "bulk.position.y",
                     },
                     command: "cabinet.set_many",
                     ids: eligible.iter().map(|c| c.id).collect(),
@@ -829,9 +833,9 @@ impl OpenJob {
             ("size.depth", "Depth", spec.size.depth),
             ("toe.height", "Toe height", spec.toe.height),
             ("toe.setback", "Toe setback", spec.toe.setback),
-            ("elevation", "Off floor", spec.elevation),
+            (POSITION_Y, "Off floor", spec.position.y),
         ];
-        let hide_toe = spec.elevation > Length::ZERO
+        let hide_toe = spec.position.y > Length::ZERO
             && spec.toe.height == Length::ZERO
             && spec.toe.setback == Length::ZERO;
         for (key, label, value) in rows {
@@ -886,7 +890,10 @@ impl OpenJob {
             .session
             .execute(command, params)
             .err()
-            .map(|e| e.to_string());
+            .map(|e| match e {
+                CommandError::BadParams { msg, .. } => msg,
+                _ => e.to_string(),
+            });
         match Job::read(self.session.document()) {
             Ok(job) => {
                 self.name = job.fields.name.clone();
