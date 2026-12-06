@@ -1,6 +1,7 @@
 //! The job's 3D view: every part of every cabinet as a box, on a floor and against a wall, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
 mod camera;
+mod placement;
 mod render;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +19,7 @@ use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, PartName, Placed, Run, layout};
 use kaleidoscope_report::pull_spacing;
 
+pub(super) use self::placement::{Placement, PlacementMark};
 use self::{camera::ViewportCamera, render::Outline};
 use crate::theme::SPACE_4;
 
@@ -25,6 +27,7 @@ use crate::theme::SPACE_4;
 pub(super) struct Selection {
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
+    pub(super) preview: Option<Placement>,
 }
 
 #[derive(Clone, Copy)]
@@ -541,13 +544,13 @@ impl View3d {
             if !self.animations.is_empty() {
                 ui.ctx().request_repaint();
             }
-            let (room, shadows, parts) = furnish_at(
-                &mut placed,
-                ui.ctx().theme(),
-                &starts,
-                selection,
-                ui.visuals().selection.stroke.color,
-            );
+            let accent = ui.visuals().selection.stroke.color;
+            let alert = ui.visuals().error_fg_color;
+            let (mut room, shadows, mut parts) =
+                furnish_at(&mut placed, ui.ctx().theme(), &starts, selection, accent);
+            if let Some(preview) = &selection.preview {
+                preview.furnish(&mut room, &mut parts, accent, alert);
+            }
             let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
@@ -621,15 +624,28 @@ impl View3d {
                     room,
                     shadows,
                     parts,
-                    outline: hovered.and_then(|(_, bounds)| {
-                        Outline::new(
-                            bounds,
-                            projection.eye,
-                            view_proj,
-                            ui.visuals().selection.stroke.color,
-                            ui.pixels_per_point(),
-                        )
-                    }),
+                    outline: selection
+                        .preview
+                        .as_ref()
+                        .map(|preview| {
+                            if let Some(PlacementMark::Cabinet(id)) = preview.blocker
+                                && let Some(bounds) = self.displayed.get(&id)
+                            {
+                                (bounds, alert)
+                            } else {
+                                (&preview.bounds, accent)
+                            }
+                        })
+                        .or_else(|| hovered.map(|(_, bounds)| (bounds, accent)))
+                        .and_then(|(bounds, colour)| {
+                            Outline::new(
+                                bounds,
+                                projection.eye,
+                                view_proj,
+                                colour,
+                                ui.pixels_per_point(),
+                            )
+                        }),
                 };
                 let pixels = (rect.size() * ui.pixels_per_point())
                     .round()
@@ -773,7 +789,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     use eframe::egui::{Modifiers, PointerButton, Pos2, TouchPhase, pos2, vec2};
-    use eframe::egui_wgpu;
     use egui_kittest::{Harness, kittest::Queryable as _};
     use kaleidoscope_doc::EntityId;
     use kaleidoscope_library::cabinet_templates;
@@ -1012,7 +1027,7 @@ mod tests {
             &BTreeMap::new(),
             &Selection {
                 cabinets: BTreeSet::from([id]),
-                focus: None,
+                ..Selection::default()
             },
             accent,
         );
@@ -1053,6 +1068,7 @@ mod tests {
             &Selection {
                 cabinets: BTreeSet::from([id]),
                 focus: Some(SelectionFocus::Opening(id, opening_id)),
+                ..Selection::default()
             },
             accent,
         );
@@ -1097,6 +1113,7 @@ mod tests {
             &Selection {
                 cabinets: BTreeSet::from([id]),
                 focus: Some(SelectionFocus::Part(id, PartName::Shelf)),
+                ..Selection::default()
             },
             accent,
         );
@@ -1133,7 +1150,7 @@ mod tests {
             &BTreeMap::new(),
             &Selection {
                 cabinets: BTreeSet::from([id]),
-                focus: None,
+                ..Selection::default()
             },
             Color32::from_rgb(190, 183, 226),
         );
@@ -1601,7 +1618,7 @@ mod tests {
                     &BTreeMap::new(),
                     &Selection {
                         cabinets: selected.clone(),
-                        focus: None,
+                        ..Selection::default()
                     },
                 );
             },
@@ -1688,25 +1705,8 @@ mod tests {
 
     #[test]
     fn hovering_the_rendered_cabinet_shows_its_outline_and_size_until_obstructed() {
-        let setup = egui_kittest::wgpu::default_wgpu_setup();
-        let instance = pollster::block_on(setup.new_instance());
-        let render_state = match pollster::block_on(RenderState::create(
-            &egui_wgpu::WgpuConfiguration {
-                wgpu_setup: setup,
-                ..Default::default()
-            },
-            &instance,
-            None,
-            egui_wgpu::RendererOptions::PREDICTABLE,
-        )) {
-            Ok(state) => state,
-            Err(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError(message))
-                if message == "No adapter found" =>
-            {
-                eprintln!("Skipping rendered hover test: no wgpu adapter");
-                return;
-            }
-            Err(error) => panic!("Could not initialize the hover test renderer: {error}"),
+        let Some(render_state) = crate::tests::test_render_state() else {
+            return;
         };
         let renderer =
             egui_kittest::wgpu::WgpuTestRenderer::from_render_state(render_state.clone());

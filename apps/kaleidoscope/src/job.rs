@@ -4,6 +4,7 @@ mod drafts;
 mod hardware;
 mod openings;
 mod panels;
+mod placement;
 mod tree;
 
 use eframe::egui::text::LayoutJob;
@@ -31,6 +32,7 @@ use self::{
     drafts::{Drafts, PropertyDraft},
     hardware::hardware_items,
     panels::Panels,
+    placement::PlacementDraft,
     tree::{Node, Tree},
 };
 
@@ -63,6 +65,7 @@ pub struct OpenJob {
     /// Focuses the name field with its text selected on the next frame, so a new job is named by typing.
     rename: bool,
     drafts: Drafts,
+    placement: Option<PlacementDraft>,
     error: Option<String>,
     tree: Tree,
     inspector_selection: Option<Node>,
@@ -81,6 +84,7 @@ impl OpenJob {
             rename: false,
             saved,
             drafts: Drafts::default(),
+            placement: None,
             error: None,
             tree: Tree::default(),
             inspector_selection: None,
@@ -169,6 +173,10 @@ impl OpenJob {
                 }
             });
         let selection = self.tree.selection();
+        let preview = self
+            .placement
+            .as_ref()
+            .and_then(|draft| draft.preview(selection));
         let view_selection = ViewSelection {
             cabinets: current_placed
                 .iter()
@@ -182,6 +190,13 @@ impl OpenJob {
                 Some(Node::Part(id, name)) => Some(SelectionFocus::Part(id, name)),
                 _ => None,
             },
+            preview: preview.and_then(|preview| {
+                let Some(Node::Cabinet(id)) = selection else {
+                    return None;
+                };
+                let bounds = job.cabinets.get(&id)?.spec.bounds();
+                Some(preview.in_view(bounds, &job.room))
+            }),
         };
         shell::canvas(ui, |ui| {
             let picked = self.view.ui(
@@ -198,10 +213,20 @@ impl OpenJob {
                 }
                 ui.ctx().request_repaint();
             }
-            if job.cabinets.is_empty() {
+            if let Some(preview) = preview {
+                placement::readout(ui, preview);
+            } else if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
         });
+        if !open
+            || self
+                .placement
+                .as_ref()
+                .is_some_and(|draft| !draft.belongs_to(self.tree.selection()))
+        {
+            self.cancel_placement(ui);
+        }
         open
     }
 
@@ -826,6 +851,8 @@ impl OpenJob {
             self.choice_row(ui, store, id, "type", label, &spec.cabinet_type);
         });
         ui.add_space(SPACE_2);
+        self.placement_row(ui, store, id, spec.position.x);
+        ui.add_space(SPACE_2);
         inspector::dimension_heading(ui, "Dimensions");
         let rows = [
             ("size.width", "Width", spec.size.width),
@@ -857,6 +884,15 @@ impl OpenJob {
 
     /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
+        if self.placement.is_some()
+            && !Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.cancel_placement(ui);
+            self.drafts.cancel_length();
+            self.drafts.cancel_property();
+            return;
+        }
         if ui.memory(|m| m.focused().is_some()) {
             return;
         }
@@ -884,19 +920,28 @@ impl OpenJob {
         Job::read(self.session.document()).unwrap_or_else(|_| self.saved.clone())
     }
 
-    /// Runs a command and saves after successful edits, including retries of a failed save.
     fn run(&mut self, store: &mut Store, command: &str, params: Json) {
-        if let Err(error) = self.session.execute(command, params) {
+        if let Err(error) = self.execute_and_save(store, command, params) {
             self.name = self.job().fields.name;
             self.error = Some(match error {
                 CommandError::BadParams { msg, .. } => msg,
                 _ => error.to_string(),
             });
-            return;
         }
+    }
+
+    /// Saves after successful edits, including retries of a failed save. Field editors can handle
+    /// command errors locally; storage errors still belong to the open job.
+    fn execute_and_save(
+        &mut self,
+        store: &mut Store,
+        command: &str,
+        params: Json,
+    ) -> Result<(), CommandError> {
+        self.session.execute(command, params)?;
         self.error = None;
         if kaleidoscope_commands::find(command).is_none_or(|spec| spec.is_query()) {
-            return;
+            return Ok(());
         }
         match Job::read(self.session.document()) {
             Ok(job) => {
@@ -913,6 +958,7 @@ impl OpenJob {
                 self.error = Some(format!("{e}, so the job is not saved"));
             }
         }
+        Ok(())
     }
 }
 

@@ -2,21 +2,62 @@
 
 use std::path::PathBuf;
 
+use diesel::connection::SimpleConnection;
+use diesel::{Connection, SqliteConnection};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers, vec2};
-use egui_kittest::Harness;
+use eframe::egui::{Color32, Key, Modifiers, pos2, vec2};
+use eframe::egui_wgpu::{self, RenderState};
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, HarnessBuilder};
+use kaleidoscope_commands::Session;
+use kaleidoscope_core::Length;
+use kaleidoscope_doc::EntityId;
 use kaleidoscope_library::cabinet_templates;
+use kaleidoscope_model::Job;
+use serde_json::json;
+use uuid::Uuid;
 
+use crate::store::{Store, TempDb};
 use crate::{Kaleidoscope, LOGO_PNG};
 
 fn app() -> Harness<'static, Kaleidoscope> {
+    app_at(PathBuf::from(":memory:"))
+}
+
+fn app_at(db: PathBuf) -> Harness<'static, Kaleidoscope> {
+    build_app(Harness::builder(), db)
+}
+
+fn build_app(builder: HarnessBuilder<Kaleidoscope>, db: PathBuf) -> Harness<'static, Kaleidoscope> {
     let logo = eframe::icon_data::from_png_bytes(LOGO_PNG).unwrap();
-    let mut app = Harness::builder()
+    let mut app = builder
         .with_size(vec2(1280.0, 800.0))
-        .build_eframe(|cc| Kaleidoscope::new(cc, &logo, Some(PathBuf::from(":memory:"))));
+        .build_eframe(|cc| Kaleidoscope::new(cc, &logo, Some(db)));
     app.run();
     app
+}
+
+pub(crate) fn test_render_state() -> Option<RenderState> {
+    let setup = egui_kittest::wgpu::default_wgpu_setup();
+    let instance = pollster::block_on(setup.new_instance());
+    match pollster::block_on(RenderState::create(
+        &egui_wgpu::WgpuConfiguration {
+            wgpu_setup: setup,
+            ..Default::default()
+        },
+        &instance,
+        None,
+        egui_wgpu::RendererOptions::PREDICTABLE,
+    )) {
+        Ok(state) => Some(state),
+        Err(egui_wgpu::WgpuError::CustomNativeAdapterSelectionError(message))
+            if message == "No adapter found" =>
+        {
+            eprintln!("Skipping pixel checks: no wgpu adapter");
+            None
+        }
+        Err(error) => panic!("Could not initialize the test renderer: {error}"),
+    }
 }
 
 fn click(app: &mut Harness<'_, Kaleidoscope>, button: &str) {
@@ -844,6 +885,9 @@ fn pick_choice(app: &mut Harness<'_, Kaleidoscope>, label: &str, value: &str) {
 
 /// A text field, ready to be typed into: focused, then its text selected.
 fn focus_text_field(app: &mut Harness<'_, Kaleidoscope>, label: &str) {
+    app.get_by_role_and_label(Role::TextInput, label)
+        .scroll_to_me();
+    app.run();
     app.get_by_role_and_label(Role::TextInput, label).click();
     app.run();
     press(app, Modifiers::COMMAND, Key::A);
@@ -866,6 +910,265 @@ fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
     app.get_by_role_and_label(Role::TextInput, label)
         .value()
         .unwrap_or_default()
+}
+
+const LEFT_EDGE: &str = "Left edge from wall";
+const PLACEMENT_KITCHEN: &str = "Placement Kitchen";
+const MOVING_CABINET: &str = "3 Wall, 1 door";
+
+fn placement_kitchen() -> (TempDb, Job, EntityId) {
+    let db = TempDb::new();
+    let mut store = Store::open(&db.0).unwrap();
+    let id = Uuid::from_u128(1);
+    store.create_job(id, PLACEMENT_KITCHEN, 1_000).unwrap();
+    let mut ids = (10..).map(EntityId::from_u128);
+    let mut kitchen = Session::open(
+        store.job(id).unwrap().document().unwrap(),
+        Box::new(move || ids.next().unwrap()),
+    );
+    let catalog = cabinet_templates().unwrap();
+    let [_, _, moving] = ["Base, 1 door", "Tall pantry", "Wall, 1 door"].map(|name| {
+        let template = catalog.iter().find(|t| t.name == name).unwrap();
+        let added = kitchen
+            .execute("cabinet.create", json!({"template": template.id}))
+            .unwrap();
+        serde_json::from_value::<EntityId>(added["id"].clone()).unwrap()
+    });
+    let mut job = Job::read(kitchen.document()).unwrap();
+    // Make an accidental reset of Y or Z, or interpreting a signed X as a delta, observable.
+    let origin = &mut job.cabinets.get_mut(&moving).unwrap().spec.position;
+    origin.x = Length::from_nm(152_400_000);
+    origin.z = Length::from_nm(396_875);
+    store.save_job(&job, 2_000).unwrap();
+    (db, job, moving)
+}
+
+#[test]
+fn exact_entry_previews_then_places_only_the_selected_cabinet_in_one_undo_step() {
+    let (db, before, moving) = placement_kitchen();
+    let id = before.id.uuid();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+
+    type_text_field(&mut app, LEFT_EDGE, "108 1/16″");
+    app.run();
+    assert!(shows(&app, "Proposed position"));
+    app.get_by_role_and_label(Role::Label, "108 1/16″");
+    assert_eq!(store.job(id).unwrap(), before, "typing does not write");
+    assert_eq!(store.jobs().unwrap(), summaries);
+
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+    assert_eq!(text_value(&app, LEFT_EDGE), "108 1/16″");
+    let mut after = before.clone();
+    after.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(2_744_787_500);
+    assert_eq!(store.job(id).unwrap(), after);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(
+        store.job(id).unwrap(),
+        before,
+        "one undo restores the whole job"
+    );
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(store.job(id).unwrap(), after);
+
+    click(&mut app, "‹ Jobs");
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    assert_eq!(text_value(&app, LEFT_EDGE), "108 1/16″");
+
+    type_text_field(&mut app, LEFT_EDGE, "108 1/64″");
+    app.run();
+    click(&mut app, "Place");
+    let mut off_grid = after.clone();
+    off_grid.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(2_743_596_875);
+    assert_eq!(store.job(id).unwrap(), off_grid);
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(store.job(id).unwrap(), after);
+}
+
+#[test]
+fn whole_and_fractional_previews_keep_the_readout_and_controls_anchored() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+
+    let anchors = |app: &Harness<'_, Kaleidoscope>, number: &str| {
+        [
+            (Role::Label, "Proposed position"),
+            (Role::Label, number),
+            (Role::TextInput, LEFT_EDGE),
+            (Role::Button, "Place"),
+            (Role::Button, "Reset view"),
+        ]
+        .map(|(role, label)| app.get_by_role_and_label(role, label).rect())
+    };
+    type_text_field(&mut app, LEFT_EDGE, "108");
+    app.run();
+    let whole = anchors(&app, "108″");
+    let digit_origin = |app: &Harness<'_, Kaleidoscope>, number: &str| {
+        app.get_by_role_and_label(Role::Label, number)
+            .get_by_role(Role::TextRun)
+            .rect()
+            .min
+    };
+    let whole_origin = digit_origin(&app, "108″");
+    type_text_field(&mut app, LEFT_EDGE, "108 1/16″");
+    app.run();
+    assert_eq!(anchors(&app, "108 1/16″"), whole);
+    assert_eq!(digit_origin(&app, "108 1/16″"), whole_origin);
+}
+
+const BLOCKER_INK: Color32 = Color32::MAGENTA;
+
+fn placement_app(db: &TempDb) -> (Harness<'static, Kaleidoscope>, bool) {
+    let builder = Harness::builder().with_render_cursor(false);
+    let (builder, renders) = match test_render_state() {
+        Some(state) => (
+            builder.renderer(egui_kittest::wgpu::WgpuTestRenderer::from_render_state(
+                state,
+            )),
+            true,
+        ),
+        None => (builder, false),
+    };
+    let mut app = build_app(builder, db.0.clone());
+    app.ctx
+        .all_styles_mut(|style| style.visuals.error_fg_color = BLOCKER_INK);
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    (app, renders)
+}
+
+/// Look inside the rendered Kitchen, below the proposed position and its status text.
+fn kitchen_has_blocker_ink(app: &mut Harness<'_, Kaleidoscope>) -> bool {
+    let viewport = app.get_by_label("3D view").rect();
+    let scale = app.ctx.pixels_per_point();
+    app.render()
+        .unwrap()
+        .enumerate_pixels()
+        .any(|(x, y, pixel)| {
+            let point = pos2(x as f32, y as f32) / scale;
+            let [r, g, b, _] = pixel.0;
+            viewport.contains(point)
+                && point.y > viewport.top() + viewport.height() / 4.0
+                && r > 160
+                && b > 160
+                && g < 80
+        })
+}
+
+#[test]
+fn a_blocked_destination_names_and_highlights_the_cabinet_and_writes_nothing() {
+    let (db, job, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let (mut app, renders) = placement_app(&db);
+    if renders {
+        assert!(!kitchen_has_blocker_ink(&mut app));
+    }
+
+    type_text_field(&mut app, LEFT_EDGE, "42");
+    app.run();
+    app.get_by_role_and_label(Role::Label, "42″");
+    assert!(shows(&app, "Blocked by: Tall pantry"));
+    if renders {
+        assert!(kitchen_has_blocker_ink(&mut app));
+    }
+    click(&mut app, "Place");
+    assert!(shows(&app, "Blocked by: Tall pantry"));
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+    assert_eq!(store.job(job.id.uuid()).unwrap(), job);
+    assert_eq!(store.jobs().unwrap(), summaries);
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, "Blocked by: Tall pantry"));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(selected(&app).is_empty());
+    assert!(!shows(&app, "the cabinet would overlap Tall pantry"));
+}
+
+#[test]
+fn a_reservation_and_both_wall_ends_are_named_and_highlighted() {
+    let (db, job, _) = placement_kitchen();
+    let room = job.room.id.uuid();
+    let reservation = Uuid::from_u128(100);
+    SqliteConnection::establish(db.0.to_str().unwrap())
+        .unwrap()
+        .batch_execute(&format!(
+            "UPDATE room SET wall_length = 3657600000 WHERE id = '{room}';
+             INSERT INTO reservation (id, room_id, name, run, start_x, end_x)
+             VALUES ('{reservation}', '{room}', 'Hood clearance', 'wall', 1828800000, 2286000000);"
+        ))
+        .unwrap();
+    let (mut app, renders) = placement_app(&db);
+    for (input, readout, blocker) in [
+        ("78", "78″", "Hood clearance"),
+        ("126 1/16", "126 1/16″", "Right wall end"),
+        ("-1/16", "-1/16″", "Left wall end"),
+    ] {
+        type_text_field(&mut app, LEFT_EDGE, input);
+        app.run();
+        app.get_by_role_and_label(Role::Label, readout);
+        assert!(shows(&app, &format!("Blocked by: {blocker}")));
+        if renders {
+            assert!(kitchen_has_blocker_ink(&mut app), "{blocker}");
+        }
+        press(&mut app, Modifiers::NONE, Key::Escape);
+        if renders {
+            assert!(!kitchen_has_blocker_ink(&mut app), "cancelled {blocker}");
+        }
+    }
+}
+
+#[test]
+fn escape_cancels_a_preview_before_it_clears_the_cabinet_selection() {
+    let (db, job, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let summaries = store.jobs().unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    type_text_field(&mut app, LEFT_EDGE, "108 1/16″");
+    app.run();
+    assert!(shows(&app, "Proposed position"));
+    assert!(
+        app.get_by_role_and_label(Role::TextInput, LEFT_EDGE)
+            .is_focused()
+    );
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+    assert_eq!(text_value(&app, LEFT_EDGE), "6″");
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(store.job(job.id.uuid()).unwrap(), job);
+    assert_eq!(store.jobs().unwrap(), summaries);
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(selected(&app).is_empty());
+}
+
+#[test]
+fn a_placement_draft_does_not_commit_on_blur_or_survive_a_selection_change() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    type_text_field(&mut app, LEFT_EDGE, "108 1/16″");
+    app.run();
+    click(&mut app, "Reset view");
+    assert!(shows(&app, "Proposed position"));
+
+    select(&mut app, "Kitchen");
+    assert!(!shows(&app, "Proposed position"));
+    assert!(!shows(&app, LEFT_EDGE));
+    select(&mut app, "1 Base, 1 door");
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(text_value(&app, LEFT_EDGE), "0″");
 }
 
 #[test]
