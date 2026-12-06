@@ -7,6 +7,14 @@ pub type Run = fn(&mut Session, &Json) -> Result<Json, CommandError>;
 /// `Err` carries a human-readable reason, shown in disabled menu items and returned to agents.
 pub type Enabled = fn(&Session) -> Result<(), String>;
 
+pub(crate) enum CommandKind {
+    Query,
+    /// An edit recorded in the action journal.
+    Edit,
+    /// Undo or redo, which edits the document without recording a new action.
+    History,
+}
+
 /// Metadata and implementation for one command.
 pub struct CommandSpec {
     /// Stable id, e.g. `entity.create`. Never renamed once released.
@@ -20,8 +28,14 @@ pub struct CommandSpec {
     pub params: &'static str,
     pub enabled: Enabled,
     pub run: Run,
-    /// Record in the session journal. False for queries and undo/redo.
-    pub journal: bool,
+    pub(crate) kind: CommandKind,
+}
+
+impl CommandSpec {
+    /// A query only reads the document. An edit that has nothing to change is still an edit.
+    pub fn is_query(&self) -> bool {
+        matches!(self.kind, CommandKind::Query)
+    }
 }
 
 pub fn commands() -> impl Iterator<Item = &'static CommandSpec> {

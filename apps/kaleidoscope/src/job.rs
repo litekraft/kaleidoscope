@@ -884,9 +884,8 @@ impl OpenJob {
         Job::read(self.session.document()).unwrap_or_else(|_| self.saved.clone())
     }
 
-    /// Runs a command and saves only if that command changes the job.
-    pub(crate) fn run(&mut self, store: &mut Store, command: &str, params: Json) {
-        let revision = self.session.revision();
+    /// Runs a command and saves after successful edits, including retries of a failed save.
+    fn run(&mut self, store: &mut Store, command: &str, params: Json) {
         if let Err(error) = self.session.execute(command, params) {
             self.name = self.job().fields.name;
             self.error = Some(match error {
@@ -896,10 +895,13 @@ impl OpenJob {
             return;
         }
         self.error = None;
+        if kaleidoscope_commands::find(command).is_none_or(|spec| spec.is_query()) {
+            return;
+        }
         match Job::read(self.session.document()) {
             Ok(job) => {
                 self.name = job.fields.name.clone();
-                if self.session.revision() != revision && job != self.saved {
+                if job != self.saved {
                     match store.save_job(&job, now_ms()) {
                         Ok(()) => self.saved = job,
                         Err(e) => self.error = Some(e.to_string()),
@@ -1059,6 +1061,22 @@ mod tests {
         store.job(job.saved.id.uuid()).unwrap().cabinets
     }
 
+    /// Refuse saves on the fixture until the returned function restores writes.
+    fn refuse_job_saves(db: &TempDb) -> impl FnOnce() {
+        let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
+        connection
+            .batch_execute(
+                "CREATE TRIGGER refuse_job_save BEFORE UPDATE ON job
+                   BEGIN SELECT RAISE(ABORT, 'fixture refuses writes'); END;",
+            )
+            .unwrap();
+        move || {
+            connection
+                .batch_execute("DROP TRIGGER refuse_job_save")
+                .unwrap();
+        }
+    }
+
     #[test]
     fn every_cabinet_change_is_saved_and_the_job_reopens_with_it() {
         let mut store = Store::open(Path::new(":memory:")).unwrap();
@@ -1201,9 +1219,34 @@ mod tests {
 
         let mut moved = before.clone();
         moved.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(DESTINATION);
+        let restore_writes = refuse_job_saves(&db);
+        opened.run(&mut store, "cabinet.move", destination.clone());
+        assert!(
+            opened
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("fixture refuses writes")
+        );
+        assert_eq!(opened.job(), moved);
+        assert_eq!(store.job(kitchen).unwrap(), before);
+        assert_eq!(opened.session.revision(), 1);
+        restore_writes();
+
+        opened.run(&mut store, "cabinet.preview_move", destination.clone());
+        assert_eq!(opened.error, None);
+        assert_eq!(
+            store.job(kitchen).unwrap(),
+            before,
+            "a clear preview must not retry the save"
+        );
         opened.run(&mut store, "cabinet.move", destination);
         assert_eq!(opened.error, None);
-        assert_eq!(store.job(kitchen).unwrap(), moved);
+        assert_eq!(
+            store.job(kitchen).unwrap(),
+            moved,
+            "the same placement must retry the save"
+        );
         assert_eq!(manufacturing(&mut opened.session), original_output);
         assert_eq!(opened.session.revision(), 1);
         assert_eq!(
@@ -1245,14 +1288,9 @@ mod tests {
         let summaries = store.jobs().unwrap();
         let mut opened = OpenJob::open(&mut store, kitchen).unwrap();
 
-        let mut connection = SqliteConnection::establish(db.0.to_str().unwrap()).unwrap();
-        connection
-            .batch_execute(
-                "CREATE TRIGGER refuse_job_save BEFORE UPDATE ON job
-                   BEGIN SELECT RAISE(ABORT, 'fixture refuses writes'); END;",
-            )
-            .unwrap();
-        opened.run(&mut store, "job.set", json!({"name": "Pending kitchen"}));
+        let restore_writes = refuse_job_saves(&db);
+        let rename = json!({"name": "Pending kitchen"});
+        opened.run(&mut store, "job.set", rename.clone());
         assert!(
             opened
                 .error
@@ -1275,9 +1313,7 @@ mod tests {
             blocker,
             "keep the blocker if writes are still refused"
         );
-        connection
-            .batch_execute("DROP TRIGGER refuse_job_save")
-            .unwrap();
+        restore_writes();
 
         opened.run(&mut store, "cabinet.move", proposal.clone());
         assert_eq!(
@@ -1298,6 +1334,15 @@ mod tests {
         assert_eq!(opened.session.revision(), revision);
         assert_eq!(opened.session.journal, journal);
         assert_eq!(opened.session.undo_label(), Some("Rename job"));
+
+        opened.run(&mut store, "job.set", rename);
+        assert_eq!(opened.error, None);
+        assert_eq!(
+            store.job(kitchen).unwrap(),
+            pending,
+            "the same name must retry the save"
+        );
+        assert_eq!(opened.session.revision(), revision);
     }
 
     /// The app embeds a Library that loads, so a broken one reaches the tiles only here.

@@ -142,7 +142,7 @@ impl Session {
             reason,
         })?;
         let result = (spec.run)(self, &params)?;
-        if spec.journal {
+        if matches!(spec.kind, registry::CommandKind::Edit) {
             self.journal.push((id.to_string(), params));
         }
         Ok(result)

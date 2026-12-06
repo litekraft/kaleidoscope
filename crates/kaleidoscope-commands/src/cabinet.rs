@@ -13,7 +13,7 @@ use kaleidoscope_model::{
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use crate::registry::{CommandSpec, always, params};
+use crate::registry::{CommandKind, CommandSpec, always, params};
 use crate::{CommandError, Session};
 
 pub use self::placement::PlacementBlocker;
@@ -28,7 +28,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: "{}",
         enabled: always,
         run: list,
-        journal: false,
+        kind: CommandKind::Query,
     },
     CommandSpec {
         id: "cabinet.create",
@@ -38,7 +38,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"template": uuid} (from cabinet.templates)"#,
         enabled: has_room,
         run: create,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "cabinet.set",
@@ -48,7 +48,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "key": string, "value": value} (keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "cabinet.set_many",
@@ -58,7 +58,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid], "key": string, "value": value} (one undo step; keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set_many,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "cabinet.preview_move",
@@ -68,7 +68,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "x": integer} (nanometres from the left wall end)"#,
         enabled: always,
         run: placement::preview_move,
-        journal: false,
+        kind: CommandKind::Query,
     },
     CommandSpec {
         id: "cabinet.move",
@@ -78,7 +78,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "x": integer} (nanometres from the left wall end)"#,
         enabled: always,
         run: placement::move_cabinet,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "cabinet.parts",
@@ -88,7 +88,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid}"#,
         enabled: always,
         run: parts,
-        journal: false,
+        kind: CommandKind::Query,
     },
 ];
 
