@@ -4,7 +4,7 @@ use kaleidoscope_model::{JobFields, Status};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use crate::registry::{CommandSpec, params};
+use crate::registry::{CommandKind, CommandSpec, params};
 use crate::{CommandError, Session};
 
 pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
@@ -15,7 +15,7 @@ pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
     params: r#"{"name"?: string, "status"?: "quoting" | "approved" | "design" | "build" | "on_hold" | "completed"}"#,
     enabled: has_job,
     run: set,
-    journal: true,
+    kind: CommandKind::Edit,
 }];
 
 fn has_job(s: &Session) -> Result<(), String> {

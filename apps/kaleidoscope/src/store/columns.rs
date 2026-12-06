@@ -6,9 +6,10 @@ use diesel::backend::Backend;
 use diesel::deserialize::{self, FromSql, FromSqlRow};
 use diesel::expression::AsExpression;
 use diesel::serialize::{self, IsNull, Output, ToSql};
-use diesel::sql_types::Text;
+use diesel::sql_types::{BigInt, Text};
 use diesel::sqlite::Sqlite;
-use kaleidoscope_model::{OpeningSpec, Position, Spec, Status};
+use kaleidoscope_core::Length;
+use kaleidoscope_model::{OpeningSpec, Position, Run, Spec, Status};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -109,6 +110,44 @@ impl FromSql<Text, Sqlite> for DbPosition {
         Position::parse(&key)
             .map(DbPosition)
             .ok_or_else(|| format!("bad position `{key}`").into())
+    }
+}
+
+/// Stored in integer nanometres.
+#[derive(FromSqlRow)]
+#[diesel(sql_type = BigInt)]
+pub struct DbLength(Length);
+
+impl From<DbLength> for Length {
+    fn from(length: DbLength) -> Self {
+        length.0
+    }
+}
+
+impl FromSql<BigInt, Sqlite> for DbLength {
+    fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
+        let nm = <i64 as FromSql<BigInt, Sqlite>>::from_sql(value)?;
+        Ok(DbLength(Length::from_nm(nm)))
+    }
+}
+
+/// Stored as [`Run::key`].
+#[derive(FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub struct DbRun(Run);
+
+impl From<DbRun> for Run {
+    fn from(run: DbRun) -> Self {
+        run.0
+    }
+}
+
+impl FromSql<Text, Sqlite> for DbRun {
+    fn from_sql(value: <Sqlite as Backend>::RawValue<'_>) -> deserialize::Result<Self> {
+        let key = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        Run::from_key(&key)
+            .map(DbRun)
+            .ok_or_else(|| format!("unknown run `{key}`").into())
     }
 }
 

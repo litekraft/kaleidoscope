@@ -12,8 +12,8 @@ mod position;
 mod room;
 
 pub use cabinet::{
-    CABINET, Cabinet, CabinetPosition, MAX_LENGTH, POSITION_Y, PROPERTIES, Property, PropertyKind,
-    Size, Spec, Toe, property,
+    CABINET, Cabinet, CabinetPosition, MAX_LENGTH, POSITION_X, POSITION_Y, PROPERTIES, Property,
+    PropertyKind, Size, Spec, Toe, property,
 };
 pub use fronts::FrontBox;
 pub use job::{JOB, Job, JobFields, ReadError, Status};
@@ -21,4 +21,4 @@ pub use layout::{Bounds, Placed, Run, layout};
 pub use opening::{OPENING, Opening, OpeningSpec};
 pub use parts::{Band, Notch, Part, PartBox, PartName, Parts};
 pub use position::Position;
-pub use room::{KITCHEN, ROOM, Room};
+pub use room::{KITCHEN, RESERVATION, ROOM, Reservation, Room};

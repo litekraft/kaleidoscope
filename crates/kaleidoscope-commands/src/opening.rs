@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value as Json, json};
 
 use crate::cabinet::cabinet_entity;
-use crate::registry::{CommandSpec, always, params};
+use crate::registry::{CommandKind, CommandSpec, always, params};
 use crate::{CommandError, Session};
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -19,7 +19,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"cabinet": uuid, "kind": "drawer" | "doors" | string, "doors": 1 | 2, "height"?: nm} (adds it at the bottom; no height takes an equal share)"#,
         enabled: always,
         run: add,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "opening.set",
@@ -29,7 +29,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"id": uuid, "kind"?: "drawer" | "doors" | string, "doors"?: 1 | 2, "height"?: nm | null} (a null height takes an equal share)"#,
         enabled: always,
         run: set,
-        journal: true,
+        kind: CommandKind::Edit,
     },
     CommandSpec {
         id: "opening.set_top_drawer_height_many",
@@ -39,7 +39,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid], "height": nm} (one undo step; IDs must be fixed-height top drawer openings)"#,
         enabled: always,
         run: set_top_drawer_height_many,
-        journal: true,
+        kind: CommandKind::Edit,
     },
 ];
 

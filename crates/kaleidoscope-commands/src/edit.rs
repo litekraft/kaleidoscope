@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::registry::CommandSpec;
+use crate::registry::{CommandKind, CommandSpec};
 use crate::{CommandError, Session};
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -14,7 +14,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: "{}",
         enabled: can_undo,
         run: undo,
-        journal: false,
+        kind: CommandKind::History,
     },
     CommandSpec {
         id: "edit.redo",
@@ -24,7 +24,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: "{}",
         enabled: can_redo,
         run: redo,
-        journal: false,
+        kind: CommandKind::History,
     },
 ];
 

@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::registry::{CommandSpec, always};
+use crate::registry::{CommandKind, CommandSpec, always};
 use crate::{CommandError, Session, commands};
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -14,7 +14,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: "{}",
         enabled: always,
         run: list,
-        journal: false,
+        kind: CommandKind::Query,
     },
     CommandSpec {
         id: "document.inspect",
@@ -24,7 +24,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: "{}",
         enabled: always,
         run: inspect,
-        journal: false,
+        kind: CommandKind::Query,
     },
 ];
 

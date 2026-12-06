@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 use crate::cabinet::{cabinet_entity, read_cabinets};
-use crate::registry::{CommandSpec, always, params};
+use crate::registry::{CommandKind, CommandSpec, always, params};
 use crate::{CommandError, Session};
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -21,7 +21,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid]} (the cabinets to list)"#,
         enabled: always,
         run: panels,
-        journal: false,
+        kind: CommandKind::Query,
     },
     CommandSpec {
         id: "report.hardware",
@@ -31,7 +31,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid]}"#,
         enabled: always,
         run: hardware,
-        journal: false,
+        kind: CommandKind::Query,
     },
 ];
 

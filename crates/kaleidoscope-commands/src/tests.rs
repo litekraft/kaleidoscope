@@ -8,7 +8,7 @@ use kaleidoscope_model::{
 };
 use serde_json::{Value as Json, json};
 
-use crate::{CommandError, Session, commands};
+use crate::{CommandError, PlacementBlocker, Session, commands};
 
 /// An entity no session in these tests ever mints.
 const MISSING: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
@@ -659,6 +659,80 @@ fn wall_quick_add_fits_above_a_low_base_skips_a_tall_cabinet_and_keeps_appending
             (past_tall, [1_219_200_000, 1_371_600_000, 0]),
             (appended, [1_981_200_000, 1_371_600_000, 0]),
         ]
+    );
+}
+
+#[test]
+fn move_preview_checks_only_the_destination_without_editing() {
+    let mut s = job_session();
+    base_cabinet(&mut s);
+    let tall = id_of(
+        &s.execute("cabinet.create", json!({"template": TALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let wall = id_of(
+        &s.execute("cabinet.create", json!({"template": NARROW_WALL_TEMPLATE}))
+            .unwrap(),
+    );
+    let before = s.document().clone();
+    let revision = s.revision();
+    let journal = s.journal.clone();
+    let preview = |s: &mut Session, x: i64| {
+        s.execute("cabinet.preview_move", json!({"id": wall, "x": x}))
+            .unwrap()
+    };
+
+    // The wall cabinet fits over the low base and flush with the tall cabinet.
+    assert_eq!(preview(&mut s, 152_400_000), json!({"blocker": null}));
+    assert_eq!(
+        preview(&mut s, 152_400_001),
+        json!({"blocker": {"kind": "cabinet", "id": tall, "name": "Tall pantry"}})
+    );
+    // The tall cabinet is in the way only along the path, not at the destination.
+    assert_eq!(preview(&mut s, 2_744_787_500), json!({"blocker": null}));
+    for command in ["cabinet.preview_move", "cabinet.move"] {
+        assert!(matches!(
+            s.execute(command, json!({"id": wall, "x": 0.5})),
+            Err(CommandError::BadParams { .. })
+        ));
+    }
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.journal, journal);
+    assert_eq!(s.undo_label(), Some("Create Wall, 1 door"));
+}
+
+#[test]
+fn move_commit_rechecks_a_previously_clear_destination() {
+    let mut s = job_session();
+    let moving = base_cabinet(&mut s);
+    let blocker = base_cabinet(&mut s);
+    let x = 2_744_787_500_i64;
+    let proposal = json!({"id": moving, "x": x});
+    assert_eq!(
+        s.execute("cabinet.preview_move", proposal.clone()).unwrap(),
+        json!({"blocker": null})
+    );
+    s.execute("cabinet.move", json!({"id": blocker, "x": x}))
+        .unwrap();
+    let before = s.document().clone();
+    let revision = s.revision();
+    let journal = s.journal.clone();
+
+    assert_eq!(
+        s.execute("cabinet.move", proposal),
+        Err(CommandError::PlacementBlocked(PlacementBlocker::Cabinet {
+            id: blocker,
+            name: "Base, 1 door".into(),
+        }))
+    );
+    assert_eq!(s.document(), &before);
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.journal, journal);
+    s.execute("edit.undo", Json::Null).unwrap();
+    assert_eq!(
+        cabinet_corners(&s),
+        [(moving, [0, 0, 0]), (blocker, [609_600_000, 0, 0])]
     );
 }
 
