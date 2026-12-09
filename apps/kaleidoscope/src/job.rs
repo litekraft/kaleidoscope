@@ -26,13 +26,13 @@ use crate::jobs::now_ms;
 use crate::shell;
 use crate::store::Store;
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3, inspector};
-use crate::view3d::{Selection as ViewSelection, SelectionFocus, View3d};
+use crate::view3d::{MoveAction, Selection as ViewSelection, SelectionFocus, View3d};
 
 use self::{
     drafts::{Drafts, PropertyDraft},
     hardware::hardware_items,
     panels::Panels,
-    placement::PlacementDraft,
+    placement::{PlacementDraft, Preview, snap_drag_position},
     tree::{Node, Tree},
 };
 
@@ -66,6 +66,7 @@ pub struct OpenJob {
     rename: bool,
     drafts: Drafts,
     placement: Option<PlacementDraft>,
+    drag_preview: Option<(EntityId, Preview)>,
     command_error: Option<String>,
     /// The current document could not be persisted. Command feedback must not clear this.
     save_error: Option<String>,
@@ -88,6 +89,7 @@ impl OpenJob {
             saved,
             drafts: Drafts::default(),
             placement: None,
+            drag_preview: None,
             command_error: None,
             save_error: None,
             confirm_discard: false,
@@ -186,13 +188,20 @@ impl OpenJob {
             .placement
             .as_ref()
             .filter(|draft| draft.belongs_to(selection));
-        let preview = placement_draft.and_then(PlacementDraft::preview);
+        let move_cabinet = match selection {
+            Some(Node::Cabinet(id)) if !leave_requested && !self.confirm_discard => Some(id),
+            _ => None,
+        };
+        let drag_preview = self
+            .drag_preview
+            .as_ref()
+            .filter(|(id, _)| Some(*id) == move_cabinet);
+        let preview = drag_preview
+            .map(|(_, preview)| preview)
+            .or_else(|| placement_draft.and_then(PlacementDraft::preview));
         let (scene_preview, blocker_name) = preview
             .and_then(|preview| {
-                let Some(Node::Cabinet(id)) = selection else {
-                    return None;
-                };
-                let bounds = job.cabinets.get(&id)?.spec.bounds();
+                let bounds = job.cabinets.get(&move_cabinet?)?.spec.bounds();
                 Some(preview.in_view(bounds, &job.room))
             })
             .unzip();
@@ -210,8 +219,10 @@ impl OpenJob {
                 _ => None,
             },
             preview: scene_preview,
-            placement_origin: placement_draft.is_some(),
+            placement_origin: placement_draft.is_some() || drag_preview.is_some(),
+            move_cabinet,
         };
+        let mut movement = None;
         shell::canvas(ui, |ui| {
             let view = self.view.ui(
                 ui,
@@ -232,7 +243,51 @@ impl OpenJob {
             } else if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
+            movement = view.movement;
         });
+        match (move_cabinet, movement) {
+            (Some(id), Some(MoveAction::Preview(x))) => {
+                let x = snap_drag_position(x);
+                if self
+                    .drag_preview
+                    .as_ref()
+                    .is_none_or(|(previous_id, preview)| *previous_id != id || preview.x != x)
+                {
+                    self.cancel_placement(ui);
+                    match self.update_placement(store, id, x, false) {
+                        Ok(preview) => {
+                            self.drag_preview = preview.map(|p| (id, p));
+                            ui.ctx().request_repaint();
+                        }
+                        Err(error) => {
+                            if self.drag_preview.take().is_some()
+                                || self.command_error.as_ref() != Some(&error)
+                            {
+                                ui.ctx().request_repaint();
+                            }
+                            self.command_error = Some(error);
+                        }
+                    }
+                }
+            }
+            (Some(id), Some(MoveAction::Drop(x))) => {
+                self.cancel_placement(ui);
+                self.drag_preview = None;
+                let x = snap_drag_position(x);
+                if current_placed
+                    .iter()
+                    .any(|c| c.id == id && c.bounds.min[0] != x)
+                    && let Err(error) = self.update_placement(store, id, x, true)
+                {
+                    self.command_error = Some(error);
+                }
+                ui.ctx().request_repaint();
+            }
+            (_, Some(MoveAction::Cancel)) | (None, _) if self.drag_preview.take().is_some() => {
+                ui.ctx().request_repaint();
+            }
+            _ => {}
+        }
         if leave_requested
             || self
                 .placement
@@ -956,16 +1011,18 @@ impl OpenJob {
 
     /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
-        if self.placement.is_some()
+        if (self.placement.is_some() || self.view.is_moving())
             && !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.cancel_placement(ui);
+            self.view.cancel_move();
+            self.drag_preview = None;
             self.drafts.cancel_length();
             self.drafts.cancel_property();
             return;
         }
-        if ui.memory(|m| m.focused().is_some()) {
+        if self.view.is_moving() || ui.memory(|m| m.focused().is_some()) {
             return;
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) && self.drafts.cancel_length() {

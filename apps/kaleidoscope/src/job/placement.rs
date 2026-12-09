@@ -27,8 +27,23 @@ pub(super) struct PlacementDraft {
 }
 
 pub(super) struct Preview {
-    x: Length,
+    pub(super) x: Length,
     blocker: Option<PlacementBlocker>,
+}
+
+/// Drag destinations use a fixed quarter-inch grid from the wall origin.
+pub(super) fn snap_drag_position(x: Length) -> Length {
+    const QUARTER_INCH_NM: i64 = 6_350_000;
+    let remainder = x.nm() % QUARTER_INCH_NM;
+    let toward_zero = x.nm() - remainder;
+    let nearest = if remainder.abs() >= QUARTER_INCH_NM / 2 {
+        toward_zero
+            .checked_add(remainder.signum() * QUARTER_INCH_NM)
+            .unwrap_or(toward_zero)
+    } else {
+        toward_zero
+    };
+    Length::from_nm(nearest)
 }
 
 impl Preview {
@@ -165,7 +180,7 @@ impl OpenJob {
         inspector::rule(ui);
     }
 
-    fn update_placement(
+    pub(super) fn update_placement(
         &mut self,
         store: &mut Store,
         id: EntityId,

@@ -1,6 +1,7 @@
 //! The job's 3D view: every part of every cabinet as a box, on a floor and against a wall, drawn into the view's own texture, which egui shows as an image (see `docs/decisions.md`, how the MVP 3D view looks and moves).
 
 mod camera;
+mod move_handle;
 mod placement;
 mod render;
 
@@ -9,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{
-    Button, Color32, Frame, Key, PointerButton, Rect, Response, Role, Sense, Theme, Tooltip, Ui,
-    Vec2, WidgetInfo, pos2,
+    Button, Color32, Event, Frame, Key, PointerButton, Rect, Response, Role, Sense, Theme, Tooltip,
+    Ui, Vec2, WidgetInfo, pos2,
 };
 use eframe::egui_wgpu::RenderState;
 use glam::{Mat4, Vec3};
@@ -20,7 +21,11 @@ use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, PartName, Placed, R
 use kaleidoscope_report::pull_spacing;
 
 pub(super) use self::placement::{Placement, PlacementMark};
-use self::{camera::ViewportCamera, render::Outline};
+use self::{
+    camera::ViewportCamera,
+    move_handle::{MoveGesture, MoveHandle},
+    render::Outline,
+};
 use crate::theme::SPACE_4;
 
 #[derive(Default)]
@@ -29,6 +34,7 @@ pub(super) struct Selection {
     pub(super) focus: Option<SelectionFocus>,
     pub(super) preview: Option<Placement>,
     pub(super) placement_origin: bool,
+    pub(super) move_cabinet: Option<EntityId>,
 }
 
 #[derive(Default)]
@@ -36,6 +42,13 @@ pub(super) struct ViewOutcome {
     /// A primary click picks a cabinet or clears selection if it hits empty space.
     pub(super) picked: Option<Option<EntityId>>,
     pub(super) preview_offscreen: bool,
+    pub(super) movement: Option<MoveAction>,
+}
+
+pub(super) enum MoveAction {
+    Preview(Length),
+    Drop(Length),
+    Cancel,
 }
 
 #[derive(Clone, Copy)]
@@ -466,6 +479,7 @@ pub struct View3d {
     /// Why the view can't draw, once it fails. The view shows it in its place from then on.
     error: Option<String>,
     camera: ViewportCamera,
+    movement: Option<MoveGesture>,
     displayed: BTreeMap<EntityId, Bounds>,
     destinations: BTreeMap<EntityId, Bounds>,
     animations: BTreeMap<EntityId, Animation>,
@@ -479,6 +493,14 @@ struct Animation {
 }
 
 impl View3d {
+    pub(super) fn is_moving(&self) -> bool {
+        self.movement.is_some()
+    }
+
+    pub(super) fn cancel_move(&mut self) {
+        self.movement = None;
+    }
+
     /// Fills the space left in `ui`, or shows why it can't.
     pub(super) fn ui(
         &mut self,
@@ -493,6 +515,15 @@ impl View3d {
             .available_rect_before_wrap()
             .round_to_pixels(ui.pixels_per_point());
         let mut outcome = ViewOutcome::default();
+        if self.movement.as_ref().is_some_and(|gesture| {
+            Some(gesture.cabinet()) != selection.move_cabinet
+                || !ui.input(|input| input.focused)
+                || rect.width() < 1.0
+                || rect.height() < 1.0
+        }) {
+            self.cancel_move();
+            outcome.movement = Some(MoveAction::Cancel);
+        }
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
@@ -559,6 +590,8 @@ impl View3d {
             let alert = ui.visuals().error_fg_color;
             let (mut room, shadows, mut parts) =
                 furnish_at(&mut placed, ui.ctx().theme(), &starts, selection, accent);
+            // Keep the wall stationary while the drag ghost grows or shrinks the drawn slab.
+            let drag_corners = self.is_moving().then(|| geometry_corners(&room));
             if let Some(preview) = &selection.preview {
                 preview.furnish(&mut room, &mut parts, accent, alert);
             }
@@ -577,7 +610,7 @@ impl View3d {
             if selection.placement_origin && !origin_is_blocker {
                 placement::mark_origin(&room, &mut parts, origin_ink);
             }
-            let corners: Vec<Vec3> = room.iter().flat_map(Instance::corners).collect();
+            let corners = drag_corners.unwrap_or_else(|| geometry_corners(&room));
             let reset = (rect.width() >= 118.0 && rect.height() >= 44.0).then(|| {
                 let reset_rect = Rect::from_min_size(
                     pos2(rect.right() - 110.0, rect.top() + 8.0),
@@ -629,6 +662,60 @@ impl View3d {
                 }
             }
             let view_proj = projection.matrix;
+            let handle = if let Some(gesture) = &self.movement {
+                Some(gesture.handle().draw(ui))
+            } else {
+                selection.move_cabinet.and_then(|id| {
+                    let handle = MoveHandle::new(
+                        id,
+                        *self.displayed.get(&id)?,
+                        targets.get(&id)?.min[0],
+                        view_proj,
+                        rect,
+                    )?;
+                    if reset
+                        .as_ref()
+                        .is_some_and(|reset| handle.overlaps(reset.interact_rect))
+                    {
+                        return None;
+                    }
+                    let response = handle.draw(ui);
+                    self.movement = handle.start(ui, &response);
+                    Some(response)
+                })
+            };
+            if let (Some(gesture), Some(handle)) = (&self.movement, handle) {
+                if handle.drag_stopped_by(PointerButton::Primary) {
+                    let release = ui.input(|input| {
+                        input.events.iter().rev().find_map(|event| match event {
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed: false,
+                                ..
+                            } => Some(*pos),
+                            _ => None,
+                        })
+                    });
+                    outcome.movement = Some(
+                        release
+                            .and_then(|p| gesture.destination(p))
+                            .map_or(MoveAction::Cancel, MoveAction::Drop),
+                    );
+                    self.cancel_move();
+                } else if handle.dragged_by(PointerButton::Primary) {
+                    ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing);
+                    let pointer = ui.input(|input| input.pointer.latest_pos());
+                    outcome.movement = Some(
+                        pointer
+                            .and_then(|p| gesture.destination(p))
+                            .map_or(MoveAction::Cancel, MoveAction::Preview),
+                    );
+                } else {
+                    self.cancel_move();
+                    outcome.movement = Some(MoveAction::Cancel);
+                }
+            }
             outcome.preview_offscreen = selection
                 .preview
                 .as_ref()
@@ -714,6 +801,10 @@ impl View3d {
         }
         outcome
     }
+}
+
+fn geometry_corners(room: &[Instance; 2]) -> Vec<Vec3> {
+    room.iter().flat_map(Instance::corners).collect()
 }
 
 fn cabinet_tooltip(ui: &mut Ui, cabinet: &Cabinet) {
