@@ -302,7 +302,9 @@ fn parts(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let stack = Opening::stack(s.document(), p.id)
         .map_err(|id| crate::opening::unreadable("cabinet.parts", id))?;
     let stack: Vec<_> = stack.iter().map(|(_, opening)| opening).collect();
-    Ok(json!(cabinet.spec.parts_with_openings(&stack)))
+    let parts = cabinet.spec.parts_with_openings(&stack);
+    let warnings: Vec<_> = parts.diagnostics.iter().map(ToString::to_string).collect();
+    Ok(json!({"parts": parts.parts, "warnings": warnings}))
 }
 
 /// `Err` if `id` is missing, not a cabinet or holds a value that cannot be read.

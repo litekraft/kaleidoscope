@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 
-use crate::{Cabinet, CabinetPosition, FrontBox, Opening, PartBox, Parts, Size, Spec};
+use crate::{
+    Cabinet, CabinetPosition, Diagnostic, FrontBox, HardwareFit, Opening, Part, PartBox, Parts,
+    Size, Spec,
+};
 
 /// A row of cabinets side by side along the wall.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,29 +56,28 @@ pub struct Placed<'a> {
     pub opening_ids: Vec<EntityId>,
     /// Each door and drawer front on the face of its box, top to bottom.
     pub front_boxes: Vec<FrontBox>,
-    skipped_fronts: bool,
+    parts: Parts,
+    hardware: HardwareFit,
 }
 
 impl Placed<'_> {
-    /// Inside width, depth, floor and ceiling of the box. Heights are in room coordinates.
-    pub fn interior(&self) -> [Length; 4] {
-        use crate::parts::T;
-
-        let [width, height, depth] = self.bounds.size;
-        let y = self.bounds.min[1];
-        [
-            width - T - T,
-            depth - T,
-            y + self.cabinet.spec.toe.height + T,
-            y + height - T,
-        ]
+    /// The cabinet's cut parts, using the same geometry as the 3D view.
+    pub fn parts(&self) -> &[Part] {
+        &self.parts.parts
     }
 
-    /// The cabinet's cut parts and warnings, using the same fronts as the 3D view.
-    pub fn parts(&self) -> Parts {
-        self.cabinet
-            .spec
-            .parts_with_fronts(&self.front_boxes, self.skipped_fronts)
+    pub fn hardware(&self) -> &HardwareFit {
+        &self.hardware
+    }
+
+    /// Geometry and fit diagnostics for this cabinet, using the default Library hardware.
+    /// Library loading errors are reported separately by the hardware report.
+    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.parts
+            .diagnostics
+            .iter()
+            .chain(self.hardware.hinge_diagnostic.iter())
+            .chain(self.hardware.drawer_diagnostic.iter())
     }
 }
 
@@ -138,19 +140,33 @@ pub fn layout<'a>(
             let (opening_ids, stack): (Vec<_>, Vec<_>) =
                 stacks.get(&id).into_iter().flatten().copied().unzip();
             let (front_boxes, skipped_fronts) = cabinet.spec.fronts(bounds.min, &stack);
+            let mut built = cabinet.spec.build(bounds.min);
+            built.parts.add_fronts(&front_boxes, skipped_fronts);
+            let hardware =
+                HardwareFit::new(&front_boxes, interior(bounds, cabinet.spec.toe.height));
             Placed {
                 id,
                 cabinet,
                 number,
                 run: cabinet.spec.run(),
                 bounds,
-                part_boxes: cabinet.spec.boxes(bounds.min),
+                part_boxes: built.boxes,
                 opening_ids,
                 front_boxes,
-                skipped_fronts,
+                parts: built.parts,
+                hardware,
             }
         })
         .collect()
+}
+
+/// Inside width, depth, floor and ceiling, in room coordinates.
+fn interior(bounds: Bounds, toe_height: Length) -> [Length; 4] {
+    use crate::parts::T;
+
+    let [width, height, depth] = bounds.size;
+    let y = bounds.min[1];
+    [width - T - T, depth - T, y + toe_height + T, y + height - T]
 }
 
 /// Each cabinet's openings, top to bottom.
@@ -175,7 +191,7 @@ mod tests {
 
     use super::Run::{Base, Wall};
     use super::*;
-    use crate::{PartName, Toe};
+    use crate::{OpeningSpec, PartName, Position, Toe};
 
     fn inches(v: f64) -> Length {
         Length::from_inches_f64(v).unwrap()
@@ -285,6 +301,41 @@ mod tests {
                 piece(PartName::Top, [54.75, 83.25, 2.75], [83.25, 84.0, 14.0]),
                 piece(PartName::Back, [54.0, 54.0, 2.0], [84.0, 84.0, 2.75]),
             ]
+        );
+    }
+
+    #[test]
+    fn drawer_hardware_fit_is_distinct_from_the_opening_stack_fit() {
+        let id = EntityId::from_u128;
+        let mut shallow = cabinet("base", 24.0, 18.0, [0.0; 3]);
+        shallow.spec.size.depth = inches(10.0);
+        let narrow = cabinet("base", 1.75, 18.0, [24.0, 0.0, 0.0]);
+        let cabinets = created([shallow, narrow]);
+        let drawer = |cabinet, height| Opening {
+            cabinet,
+            position: Position::first(),
+            spec: OpeningSpec {
+                kind: "drawer".into(),
+                doors: 1,
+                height: Some(inches(height)),
+            },
+        };
+        let openings = BTreeMap::from([
+            (id(3), drawer(id(1), 6.0)),
+            (id(4), drawer(id(1), 30.0)),
+            (id(5), drawer(id(2), 6.0)),
+        ]);
+        let placed = layout(&cabinets, &openings);
+        assert_eq!(
+            placed[0].diagnostics().collect::<Vec<_>>(),
+            [
+                &Diagnostic::OpeningStackDoesNotFit,
+                &Diagnostic::NoDrawerSlideFits
+            ]
+        );
+        assert_eq!(
+            placed[1].diagnostics().collect::<Vec<_>>(),
+            [&Diagnostic::DrawerBoxDoesNotFit]
         );
     }
 
