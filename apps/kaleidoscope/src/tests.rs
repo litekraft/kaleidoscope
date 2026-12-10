@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use diesel::connection::SimpleConnection;
 use diesel::{Connection, SqliteConnection};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Color32, Key, Modifiers, Rect, pos2, vec2};
+use eframe::egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use eframe::egui_wgpu::{self, RenderState};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
@@ -1003,6 +1003,206 @@ fn placement_kitchen() -> (TempDb, Job, EntityId) {
     origin.z = Length::from_nm(396_875);
     store.save_job(&job, 2_000).unwrap();
     (db, job, moving)
+}
+
+fn move_handle(app: &Harness<'_, Kaleidoscope>) -> Pos2 {
+    app.get_by_role_and_label(Role::Button, "↔ Move")
+        .rect()
+        .center()
+}
+
+fn drag_pointer(app: &mut Harness<'_, Kaleidoscope>, pos: Pos2, pressed: Option<bool>) {
+    app.event(Event::PointerMoved(pos));
+    if let Some(pressed) = pressed {
+        app.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    app.run();
+}
+
+#[test]
+fn move_handle_crosses_a_blocker_and_commits_only_the_final_snapped_position() {
+    let (db, mut before, moving) = placement_kitchen();
+    let id = before.id.uuid();
+    let mut store = Store::open(&db.0).unwrap();
+    before.cabinets.get_mut(&moving).unwrap().spec.position.x = Length::from_nm(153_987_500);
+    store.save_job(&before, 3_000).unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    let start = move_handle(&app);
+    let blocked = start + vec2(135.0, 0.0);
+    let past = start + vec2(300.0, 0.0);
+
+    drag_pointer(&mut app, start, Some(true));
+    drag_pointer(&mut app, blocked, None);
+    assert!(shows(&app, "Blocked by: Tall pantry"));
+    assert_eq!(store.job(id).unwrap(), before, "preview does not write");
+    drag_pointer(&mut app, past, None);
+    assert!(!shows(&app, "Blocked by: Tall pantry"));
+    assert_eq!(store.job(id).unwrap(), before, "crossing does not write");
+    let readout = |app: &Harness<'_, Kaleidoscope>, text: &str| {
+        let number = app.get_by_role_and_label(Role::Label, text);
+        (
+            number.get_by_role(Role::TextRun).rect().min,
+            number.rect(),
+            app.get_by_label("Proposed position").rect(),
+        )
+    };
+    let whole = readout(&app, "77″");
+    drag_pointer(&mut app, past + vec2(3.0, 0.0), None);
+    assert_eq!(readout(&app, "77 1/2″"), whole);
+    drag_pointer(&mut app, past + vec2(1.0, 0.0), Some(false));
+    let actual = store.job(id).unwrap();
+    let new_x = actual.cabinets[&moving].spec.position.x;
+    assert_eq!(
+        new_x,
+        Length::from_nm(1_962_150_000),
+        "release snaps from the left wall end, even when the last preview was different"
+    );
+    let mut after = before.clone();
+    after.cabinets.get_mut(&moving).unwrap().spec.position.x = new_x;
+    assert_eq!(actual, after, "only X moves");
+    press(&mut app, Modifiers::COMMAND, Key::Z);
+    assert_eq!(store.job(id).unwrap(), before, "one undo restores the job");
+    press(&mut app, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    assert_eq!(store.job(id).unwrap(), after);
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+}
+
+#[test]
+fn blocked_and_cancelled_handle_drags_keep_the_camera_and_cabinet_in_place() {
+    let (db, before, _) = placement_kitchen();
+    let id = before.id.uuid();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    let start = move_handle(&app);
+    let blocked = start + vec2(135.0, 0.0);
+    drag_pointer(&mut app, start, Some(true));
+    drag_pointer(&mut app, blocked, None);
+    assert!(shows(&app, "Blocked by: Tall pantry"));
+    drag_pointer(&mut app, blocked, Some(false));
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(store.job(id).unwrap(), before);
+    assert_eq!(move_handle(&app), start, "the handle drag did not orbit");
+
+    let past = start + vec2(300.0, 0.0);
+    drag_pointer(&mut app, start, Some(true));
+    drag_pointer(&mut app, past, None);
+    assert!(shows(&app, "Proposed position"));
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, "Proposed position"));
+    drag_pointer(&mut app, past - vec2(16.0, 0.0), Some(false));
+    assert_eq!(store.job(id).unwrap(), before);
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+    assert_eq!(move_handle(&app), start);
+
+    let outside = app.get_by_label("3D view").rect().left_top() + vec2(100.0, 80.0);
+    drag_pointer(&mut app, outside, Some(true));
+    drag_pointer(&mut app, outside + vec2(50.0, 0.0), None);
+    drag_pointer(&mut app, outside + vec2(50.0, 0.0), Some(false));
+    assert!(!shows(&app, "Proposed position"));
+    assert_ne!(
+        move_handle(&app),
+        start,
+        "drag outside the handle still orbits"
+    );
+    assert_eq!(store.job(id).unwrap(), before);
+}
+
+#[test]
+fn move_handle_preserves_camera_gestures() {
+    let (db, before, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = build_app(Harness::builder().with_max_steps(12), db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+
+    let start = move_handle(&app);
+    drag_pointer(&mut app, start, None);
+    app.event(Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Line,
+        source: eframe::egui::MouseWheelSource::Wheel,
+        phase: eframe::egui::TouchPhase::Move,
+        delta: vec2(0.0, 1.0),
+        modifiers: Modifiers::NONE,
+    });
+    app.run();
+    assert_ne!(move_handle(&app), start, "wheel over the handle zooms");
+
+    let start = move_handle(&app);
+    drag_pointer(&mut app, start, None);
+    app.event(Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Point,
+        source: eframe::egui::MouseWheelSource::Trackpad,
+        phase: eframe::egui::TouchPhase::Move,
+        delta: vec2(50.0, 0.0),
+        modifiers: Modifiers::NONE,
+    });
+    app.run();
+    assert!(move_handle(&app).x > start.x, "trackpad scroll pans");
+
+    for (button, modifiers) in [
+        (PointerButton::Secondary, Modifiers::NONE),
+        (PointerButton::Middle, Modifiers::NONE),
+        (PointerButton::Primary, Modifiers::SHIFT),
+    ] {
+        click(&mut app, "Reset view");
+        let start = move_handle(&app);
+        let end = start + vec2(50.0, 0.0);
+        let button_event = |pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        app.event(Event::PointerMoved(start));
+        app.event_modifiers(button_event(start, true), modifiers);
+        app.run();
+        app.event_modifiers(Event::PointerMoved(end), modifiers);
+        app.run();
+        assert!(!shows(&app, "Proposed position"));
+        app.event_modifiers(button_event(end, false), modifiers);
+        app.run();
+        let moved = move_handle(&app) - start;
+        assert!(
+            moved.x > 0.0 && moved.y.abs() < 0.01,
+            "{button:?} with {modifiers:?} pans horizontally, got {moved:?}"
+        );
+    }
+    assert_eq!(store.job(before.id.uuid()).unwrap(), before);
+}
+
+#[test]
+fn move_handle_reports_a_blocker_at_release_not_the_last_preview() {
+    let (db, before, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    let start = move_handle(&app);
+    let past = start + vec2(300.0, 0.0);
+    let rejected = "Move blocked: the cabinet would overlap Tall pantry";
+
+    drag_pointer(&mut app, start, Some(true));
+    drag_pointer(&mut app, past, None);
+    assert!(shows(&app, "Proposed position"));
+    assert!(!shows(&app, "Blocked by: Tall pantry"));
+    drag_pointer(&mut app, start + vec2(135.0, 0.0), Some(false));
+    assert!(shows(&app, rejected));
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(store.job(before.id.uuid()).unwrap(), before);
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, rejected));
+    assert_eq!(selected(&app), [MOVING_CABINET]);
 }
 
 #[test]

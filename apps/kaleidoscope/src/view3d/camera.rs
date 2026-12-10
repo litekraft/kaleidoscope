@@ -229,7 +229,7 @@ impl ViewportCamera {
     pub(super) fn update(
         &mut self,
         ui: &Ui,
-        response: &Response,
+        response: Option<&Response>,
         rect: Rect,
         corners: &[Vec3],
         reset: bool,
@@ -241,7 +241,9 @@ impl ViewportCamera {
         }
         let before = self.pose;
         let framing = self.framing.as_ref().copied().unwrap_or(requested);
-        self.pose.input(ui, response, &framing, rect);
+        if let Some(response) = response {
+            self.pose.input(ui, response, &framing, rect);
+        }
         if self.pose != before {
             self.manual = true;
             self.transition = None;

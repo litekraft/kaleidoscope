@@ -27,8 +27,23 @@ pub(super) struct PlacementDraft {
 }
 
 pub(super) struct Preview {
-    x: Length,
-    blocker: Option<PlacementBlocker>,
+    pub(super) x: Length,
+    pub(super) blocker: Option<PlacementBlocker>,
+}
+
+/// Drag destinations use a fixed quarter-inch grid from the wall origin.
+pub(super) fn snap_drag_position(x: Length) -> Length {
+    const QUARTER_INCH_NM: i64 = 6_350_000;
+    let remainder = x.nm() % QUARTER_INCH_NM;
+    let toward_zero = x.nm() - remainder;
+    let nearest = if remainder.abs() >= QUARTER_INCH_NM / 2 {
+        toward_zero
+            .checked_add(remainder.signum() * QUARTER_INCH_NM)
+            .unwrap_or(toward_zero)
+    } else {
+        toward_zero
+    };
+    Length::from_nm(nearest)
 }
 
 impl Preview {
@@ -132,6 +147,9 @@ impl OpenJob {
                 (submit, destination, field.has_focus())
             })
             .inner;
+        if focused || submit {
+            self.rejected_drop = None;
+        }
         if draft.text != initial || (unsaved && submit) {
             let preview = destination.and_then(|x| {
                 if x != stored || (unsaved && submit) {
@@ -165,7 +183,7 @@ impl OpenJob {
         inspector::rule(ui);
     }
 
-    fn update_placement(
+    pub(super) fn update_placement(
         &mut self,
         store: &mut Store,
         id: EntityId,
@@ -216,44 +234,54 @@ impl PlacementDraft {
     }
 }
 
-pub(super) fn readout(ui: &mut Ui, preview: &Preview, blocker_name: Option<&str>, offscreen: bool) {
+fn readout_frame(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     let area = ui.max_rect().shrink(SPACE_2);
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-        Frame::popup(ui.style()).show(ui, |ui| {
-            let row = ui.horizontal(|ui| {
-                ui.strong("Proposed position");
-                let font = TextStyle::Monospace.resolve(ui.style());
-                let ink = ui.visuals().text_color();
-                // Fit either exact format, including the sign and any fractional digits.
-                let (size, sign) = ui.fonts_mut(|fonts| {
-                    let size = fonts
-                        .layout_no_wrap("-0000000000000.000000 mm".into(), font.clone(), ink)
-                        .size();
-                    (size, fonts.glyph_width(&font, '-'))
-                });
-                let value = preview.x.to_coordinate_string().replace('"', "″");
-                let mut text = LayoutJob::default();
-                text.append(
-                    &value,
-                    if value.starts_with('-') { 0.0 } else { sign },
-                    TextFormat::simple(font, ink),
-                );
-                ui.allocate_ui_with_layout(size, Layout::top_down_justified(Align::Min), |ui| {
-                    ui.add(Label::new(text).extend())
-                        .on_hover_text(preview.x.to_exact_string());
-                });
+        Frame::popup(ui.style()).show(ui, contents);
+    });
+}
+
+pub(super) fn drop_readout(ui: &mut Ui, message: &str) {
+    readout_frame(ui, |ui| {
+        ui.colored_label(ui.visuals().error_fg_color, message);
+    });
+}
+
+pub(super) fn readout(ui: &mut Ui, preview: &Preview, blocker_name: Option<&str>, offscreen: bool) {
+    readout_frame(ui, |ui| {
+        let row = ui.horizontal(|ui| {
+            ui.strong("Proposed position");
+            let font = TextStyle::Monospace.resolve(ui.style());
+            let ink = ui.visuals().text_color();
+            // Fit either exact format, including the sign and any fractional digits.
+            let (size, sign) = ui.fonts_mut(|fonts| {
+                let size = fonts
+                    .layout_no_wrap("-0000000000000.000000 mm".into(), font.clone(), ink)
+                    .size();
+                (size, fonts.glyph_width(&font, '-'))
             });
-            ui.set_max_width(row.response.rect.width());
-            if let Some(name) = blocker_name {
-                ui.colored_label(ui.visuals().error_fg_color, format!("Blocked by: {name}"));
-            }
-            if offscreen {
-                ui.weak(if blocker_name.is_some() {
-                    "Preview offscreen"
-                } else {
-                    "Preview offscreen. Use Reset view."
-                });
-            }
+            let value = preview.x.to_coordinate_string().replace('"', "″");
+            let mut text = LayoutJob::default();
+            text.append(
+                &value,
+                if value.starts_with('-') { 0.0 } else { sign },
+                TextFormat::simple(font, ink),
+            );
+            ui.allocate_ui_with_layout(size, Layout::top_down_justified(Align::Min), |ui| {
+                ui.add(Label::new(text).extend())
+                    .on_hover_text(preview.x.to_exact_string());
+            });
         });
+        ui.set_max_width(row.response.rect.width());
+        if let Some(name) = blocker_name {
+            ui.colored_label(ui.visuals().error_fg_color, format!("Blocked by: {name}"));
+        }
+        if offscreen {
+            ui.weak(if blocker_name.is_some() {
+                "Preview offscreen"
+            } else {
+                "Preview offscreen. Use Reset view."
+            });
+        }
     });
 }
