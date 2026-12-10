@@ -1180,6 +1180,32 @@ fn move_handle_preserves_camera_gestures() {
 }
 
 #[test]
+fn move_handle_reports_a_blocker_at_release_not_the_last_preview() {
+    let (db, before, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+    let start = move_handle(&app);
+    let past = start + vec2(300.0, 0.0);
+    let rejected = "Move blocked: the cabinet would overlap Tall pantry";
+
+    drag_pointer(&mut app, start, Some(true));
+    drag_pointer(&mut app, past, None);
+    assert!(shows(&app, "Proposed position"));
+    assert!(!shows(&app, "Blocked by: Tall pantry"));
+    drag_pointer(&mut app, start + vec2(135.0, 0.0), Some(false));
+    assert!(shows(&app, rejected));
+    assert!(!shows(&app, "Proposed position"));
+    assert_eq!(store.job(before.id.uuid()).unwrap(), before);
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+
+    press(&mut app, Modifiers::NONE, Key::Escape);
+    assert!(!shows(&app, rejected));
+    assert_eq!(selected(&app), [MOVING_CABINET]);
+}
+
+#[test]
 fn exact_entry_previews_then_places_only_the_selected_cabinet_in_one_undo_step() {
     let (db, before, moving) = placement_kitchen();
     let id = before.id.uuid();

@@ -67,6 +67,7 @@ pub struct OpenJob {
     drafts: Drafts,
     placement: Option<PlacementDraft>,
     drag_preview: Option<(EntityId, Preview)>,
+    rejected_drop: Option<(EntityId, String)>,
     command_error: Option<String>,
     /// The current document could not be persisted. Command feedback must not clear this.
     save_error: Option<String>,
@@ -90,6 +91,7 @@ impl OpenJob {
             drafts: Drafts::default(),
             placement: None,
             drag_preview: None,
+            rejected_drop: None,
             command_error: None,
             save_error: None,
             confirm_discard: false,
@@ -240,6 +242,12 @@ impl OpenJob {
             }
             if let Some(preview) = preview {
                 placement::readout(ui, preview, blocker_name.flatten(), view.preview_offscreen);
+            } else if let Some((_, message)) = self
+                .rejected_drop
+                .as_ref()
+                .filter(|(id, _)| Some(*id) == move_cabinet && self.tree.selection() == selection)
+            {
+                placement::drop_readout(ui, message);
             } else if job.cabinets.is_empty() {
                 shell::empty_state(ui, None, "Pick a template to add a cabinet");
             }
@@ -247,6 +255,7 @@ impl OpenJob {
         });
         match (move_cabinet, movement) {
             (Some(id), Some(MoveAction::Preview(x))) => {
+                self.rejected_drop = None;
                 let x = snap_drag_position(x);
                 if self
                     .drag_preview
@@ -273,13 +282,19 @@ impl OpenJob {
             (Some(id), Some(MoveAction::Drop(x))) => {
                 self.cancel_placement(ui);
                 self.drag_preview = None;
+                self.rejected_drop = None;
                 let x = snap_drag_position(x);
                 if current_placed
                     .iter()
                     .any(|c| c.id == id && c.bounds.min[0] != x)
-                    && let Err(error) = self.update_placement(store, id, x, true)
                 {
-                    self.command_error = Some(error);
+                    let message = match self.update_placement(store, id, x, true) {
+                        Ok(preview) => preview
+                            .and_then(|preview| preview.blocker)
+                            .map(|blocker| format!("Move blocked: {blocker}")),
+                        Err(error) => Some(format!("Could not move cabinet: {error}")),
+                    };
+                    self.rejected_drop = message.map(|message| (id, message));
                 }
                 ui.ctx().request_repaint();
             }
@@ -295,6 +310,14 @@ impl OpenJob {
                 .is_some_and(|draft| !draft.belongs_to(self.tree.selection()))
         {
             self.cancel_placement(ui);
+        }
+        if leave_requested
+            || self
+                .rejected_drop
+                .as_ref()
+                .is_some_and(|(id, _)| self.tree.selection() != Some(Node::Cabinet(*id)))
+        {
+            self.rejected_drop = None;
         }
         // Leaving can commit a focused field above, so check for save failure after the inspector runs.
         self.remain_open(ui, leave_requested)
@@ -1011,13 +1034,14 @@ impl OpenJob {
 
     /// A focused text field keeps Cmd+Z for its own text, and an open dropdown keeps Esc to close it.
     fn shortcuts(&mut self, ui: &mut Ui, store: &mut Store) {
-        if (self.placement.is_some() || self.view.is_moving())
+        if (self.placement.is_some() || self.view.is_moving() || self.rejected_drop.is_some())
             && !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.cancel_placement(ui);
             self.view.cancel_move();
             self.drag_preview = None;
+            self.rejected_drop = None;
             self.drafts.cancel_length();
             self.drafts.cancel_property();
             return;
