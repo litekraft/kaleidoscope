@@ -23,28 +23,22 @@ impl Panels {
             .iter()
             .filter(|cabinet| selection.is_none_or(|node| node.includes_cabinet(cabinet)))
             .collect();
-        let parts: Vec<_> = selected
-            .iter()
-            .map(|cabinet| (cabinet.number, cabinet.parts()))
-            .collect();
-        let lines = panel_lines(
-            parts
-                .iter()
-                .map(|(number, parts)| (*number, parts.parts.as_slice())),
-        );
+        let lines = panel_lines(selected.iter().map(|c| (c.number, c.parts())));
         let total: u32 = lines.iter().map(|line| line.qty).sum();
-        let (hardware, hardware_warnings, hardware_error) =
-            match hardware_report(selected.iter().copied()) {
-                Ok(report) => (report.lines, report.warnings, None),
-                Err(error) => (Vec::new(), Vec::new(), Some(error)),
-            };
+        let (hardware, hardware_error) = match hardware_report(selected.iter().copied()) {
+            Ok(report) => (report.lines, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         let hardware_total: u32 = hardware.iter().map(|line| line.qty).sum();
-        let warnings = parts
+        let diagnostics: Vec<_> = selected
             .iter()
-            .map(|(_, parts)| parts.warnings.len())
-            .sum::<usize>()
-            + hardware_warnings.len()
-            + usize::from(hardware_error.is_some());
+            .flat_map(|cabinet| {
+                cabinet
+                    .diagnostics()
+                    .map(|diagnostic| (cabinet.number, diagnostic))
+            })
+            .collect();
+        let warnings = diagnostics.len() + usize::from(hardware_error.is_some());
         let index = match selection {
             Some(Node::Cabinet(id) | Node::Box(id) | Node::Part(id, _)) => {
                 placed.iter().position(|c| c.id == id)
@@ -137,17 +131,10 @@ impl Panels {
                                         table_ui(ui, &hardware_table);
                                     });
                                 });
-                                let part_warnings = parts.iter().flat_map(|(number, parts)| {
-                                    parts.warnings.iter().map(move |warning| (number, warning))
-                                });
-                                for (number, warning) in part_warnings.chain(
-                                    hardware_warnings
-                                        .iter()
-                                        .map(|warning| (&warning.number, &warning.warning)),
-                                ) {
+                                for (number, diagnostic) in &diagnostics {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
-                                        format!("Cabinet {number}: {warning}"),
+                                        format!("Cabinet {number}: {diagnostic}"),
                                     );
                                 }
                                 if let Some(error) = &hardware_error {

@@ -54,7 +54,7 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let warnings: Vec<_> = report
         .warnings
         .iter()
-        .map(|warning| json!({"cabinet": warning.cabinet, "warning": warning.warning}))
+        .map(|warning| json!({"cabinet": warning.cabinet, "warning": warning.diagnostic.to_string()}))
         .collect();
     Ok(json!({"lines": report.lines, "warnings": warnings}))
 }
@@ -67,11 +67,12 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let cabinets = read_cabinets(s, "report.panels")?;
     let openings =
         Opening::all(s.document()).map_err(|id| crate::opening::unreadable("report.panels", id))?;
-    let parts: Vec<_> = layout(&cabinets, &openings)
-        .into_iter()
-        .filter(|c| p.ids.contains(&c.id))
-        .map(|c| (c.number, c.parts().parts))
-        .collect();
-    let lines = panel_lines(parts.iter().map(|(number, parts)| (*number, &parts[..])));
+    let placed = layout(&cabinets, &openings);
+    let lines = panel_lines(
+        placed
+            .iter()
+            .filter(|c| p.ids.contains(&c.id))
+            .map(|c| (c.number, c.parts())),
+    );
     Ok(json!({ "lines": lines }))
 }

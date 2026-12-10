@@ -1,0 +1,76 @@
+use std::fmt;
+
+use kaleidoscope_core::Length;
+
+use crate::PartName;
+use crate::cabinet::{SHELVES, TOP};
+
+/// A build or fit problem in one cabinet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnostic {
+    WideDoor,
+    OpeningStackDoesNotFit,
+    UnknownTop(String),
+    PartTooSmall {
+        part: PartName,
+        length: Length,
+        width: Length,
+    },
+    ShelfStackDoesNotFit,
+    DoorAboveHingeRange {
+        maximum: Length,
+        hinges: u8,
+    },
+    NoDrawerSlideFits,
+    DrawerBoxDoesNotFit,
+}
+
+/// The part or cabinet property affected by a diagnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticTarget {
+    Part(PartName),
+    Property(&'static str),
+}
+
+impl Diagnostic {
+    /// Cabinet-wide warnings have no individual target.
+    pub fn target(&self) -> Option<DiagnosticTarget> {
+        match self {
+            Self::UnknownTop(_) => Some(DiagnosticTarget::Property(TOP)),
+            Self::PartTooSmall { part, .. } => Some(DiagnosticTarget::Part(*part)),
+            Self::ShelfStackDoesNotFit => Some(DiagnosticTarget::Property(SHELVES)),
+            Self::WideDoor
+            | Self::OpeningStackDoesNotFit
+            | Self::DoorAboveHingeRange { .. }
+            | Self::NoDrawerSlideFits
+            | Self::DrawerBoxDoesNotFit => None,
+        }
+    }
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WideDoor => f.write_str("A door is wider than 24 inches"),
+            Self::OpeningStackDoesNotFit => {
+                f.write_str("The opening stack does not fit on the cabinet face")
+            }
+            Self::UnknownTop(top) => {
+                write!(f, "Top `{top}` is unknown, so no top or stretchers are listed")
+            }
+            Self::PartTooSmall { part, length, width } => {
+                write!(f, "{part} works out to {length} × {width}, too small to cut")
+            }
+            Self::ShelfStackDoesNotFit => {
+                f.write_str("The shelf stack does not fit inside the cabinet; shelves are omitted")
+            }
+            Self::DoorAboveHingeRange { maximum, hinges } => {
+                write!(f, "A door is over {maximum} tall; {hinges} hinges are listed per door")
+            }
+            Self::NoDrawerSlideFits => f.write_str(
+                "No Library slide fits this cabinet's drawers; slides, locking devices and boxes are omitted",
+            ),
+            Self::DrawerBoxDoesNotFit => f.write_str("A drawer box does not fit and is omitted"),
+        }
+    }
+}

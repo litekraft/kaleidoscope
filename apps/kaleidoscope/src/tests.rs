@@ -600,6 +600,44 @@ fn an_oversized_door_warns_in_the_tree_ribbon_and_panels_table() {
 }
 
 #[test]
+fn an_impossible_shelf_stack_warns_only_in_scope_and_clears_when_fixed() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Height", "18\"");
+    commit_text_field(&mut app, "Shelves", "20");
+
+    let warning = "Cabinet 1: The shelf stack does not fit inside the cabinet; shelves are omitted";
+    let ribbon = "Panels · 8 · 1 warning · 1 Base, 1 door";
+    assert_eq!(selected(&app), ["⚠ 1 Base, 1 door"]);
+    assert_eq!(panels_label(&app), ribbon);
+    assert!(shows(&app, "Hardware · 5"));
+    click(&mut app, ribbon);
+    assert!(shows(&app, warning));
+    assert!(!shows(&app, "5 mm shelf pin"));
+    click(&mut app, ribbon);
+
+    click(&mut app, "+ Add a cabinet");
+    click(&mut app, "Wall, 2 doors");
+    assert_eq!(panels_label(&app), "Panels · 17 · 1 warning · 2 cabinets");
+    select(&mut app, "Wall run");
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 cabinet");
+    click(&mut app, "Panels · 9 · 1 cabinet");
+    assert!(!shows(&app, warning));
+    click(&mut app, "Panels · 9 · 1 cabinet");
+
+    select(&mut app, "⚠ 1 Base, 1 door");
+    commit_text_field(&mut app, "Shelves", "1");
+    assert_eq!(selected(&app), ["1 Base, 1 door"]);
+    assert_eq!(panels_label(&app), "Panels · 9 · 1 Base, 1 door");
+    assert!(shows(&app, "Hardware · 9"));
+    click(&mut app, "Panels · 9 · 1 Base, 1 door");
+    assert!(!shows(&app, warning));
+    assert!(shows(&app, "5 mm shelf pin"));
+}
+
+#[test]
 fn the_hardware_total_and_table_follow_the_cabinet_selection() {
     let mut app = app();
     new_job(&mut app);

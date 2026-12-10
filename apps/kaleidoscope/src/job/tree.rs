@@ -115,7 +115,7 @@ impl Tree {
                 }),
             Node::Part(id, name) => placed
                 .iter()
-                .any(|c| c.id == id && c.parts().parts.iter().any(|part| part.name == name)),
+                .any(|c| c.id == id && c.parts().iter().any(|part| part.name == name)),
         });
         self.toggled.retain(|&node| match node {
             Node::Kitchen => !runs.is_empty(),
@@ -133,10 +133,7 @@ impl Tree {
             if self.row(ui, Node::Run(run), 1, run.label(), true) {
                 for cabinet in cabinets {
                     let label = format!("{} {}", cabinet.number, cabinet.cabinet.spec.name);
-                    let parts = cabinet.parts();
-                    let label = if parts.warnings.is_empty()
-                        && super::hardware_warnings(cabinet).next().is_none()
-                    {
+                    let label = if cabinet.diagnostics().next().is_none() {
                         label
                     } else {
                         format!("⚠ {label}")
@@ -159,8 +156,8 @@ impl Tree {
                                 );
                             }
                         }
-                        let mut box_parts = parts
-                            .parts
+                        let mut box_parts = cabinet
+                            .parts()
                             .iter()
                             .filter(|part| {
                                 !matches!(part.name, PartName::Door | PartName::DrawerFront)

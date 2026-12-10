@@ -453,7 +453,7 @@ impl OpenJob {
                 if let Some(part) = placed
                     .iter()
                     .find(|c| c.id == id)
-                    .and_then(|c| c.parts().parts.into_iter().find(|part| part.name == name))
+                    .and_then(|c| c.parts().iter().find(|part| part.name == name))
                 {
                     ui.heading(part.name.to_string());
                     ui.label(format!("Length: {}", part.length))
@@ -1219,23 +1219,6 @@ fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Respons
 
 fn inches(length: Length) -> f32 {
     length.as_inches_f64() as f32
-}
-
-fn hardware_warnings(cabinet: &Placed<'_>) -> impl Iterator<Item = String> {
-    let hinge = kaleidoscope_library::hinges()
-        .ok()
-        .and_then(|hinges| hinges.first());
-    let slide = kaleidoscope_library::slides()
-        .ok()
-        .and_then(|slides| slides.first());
-    hinge
-        .and_then(|hinge| kaleidoscope_report::hinge_warning(&cabinet.front_boxes, hinge))
-        .into_iter()
-        .chain(
-            slide
-                .and_then(|slide| kaleidoscope_report::drawer_warning(cabinet, slide))
-                .map(str::to_owned),
-        )
 }
 
 #[cfg(test)]

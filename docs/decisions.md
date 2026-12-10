@@ -239,6 +239,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Drawer boxes are bought in, never cut from plywood.
   - Formulas read each cabinet's own toe and top values and never its type, so a shop's own type name builds the same way.
   - A part that works out to zero or less stays off the list and the cabinet shows a warning. The edit still goes through.
+  - If the shelves' combined thickness exceeds the inside height, the cabinet warns and omits the whole shelf stack from the model and lists, including its pins. A stack that fits gets no minimum-clearance warning.
   - A 24" × 34 1/2" × 24" base with one door and one shelf has sides 23 1/4" × 34 1/2", bottom 22 1/2" × 23 1/4", two stretchers 22 1/2" × 4", back 24" × 30 1/2", toe kick 22 1/2" × 4", shelf 22 7/16" × 22 3/4" and door 23 7/8" × 30 3/8".
 - **Consequences:**
   - The notch is the one non-rectangular cut, and the 3D view draws a side as two boxes.

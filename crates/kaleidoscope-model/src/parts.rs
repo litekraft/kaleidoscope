@@ -5,8 +5,8 @@ use std::fmt;
 use kaleidoscope_core::Length;
 use serde::{Serialize, Serializer};
 
-use crate::Opening;
 use crate::cabinet::{FULL_TOP, STRETCHERS, Size, Spec, Toe};
+use crate::{Diagnostic, FrontBox, Opening};
 
 /// `n/d` inches, exact for every fraction down to 1/64".
 pub(crate) const fn inches(n: i64, d: i64) -> Length {
@@ -19,11 +19,35 @@ const STRETCHER_WIDTH: Length = inches(4, 1);
 const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);
 
-/// A cabinet's parts in the decision's order, and why any part stayed off the list.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// A cabinet's parts in the decision's order, and diagnostics from building them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Parts {
     pub parts: Vec<Part>,
-    pub warnings: Vec<String>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Parts {
+    pub(crate) fn add_fronts(&mut self, fronts: &[FrontBox], skipped: bool) {
+        for front in fronts {
+            let [width, height, _] = front.size;
+            let (part, length, width) = if front.drawer {
+                (PartName::DrawerFront, width, height)
+            } else {
+                (PartName::Door, height, width)
+            };
+            self.parts
+                .push(Part::new(part, 1, length, width, Band::All));
+        }
+        if fronts
+            .iter()
+            .any(|front| !front.drawer && front.size[0] > inches(24, 1))
+        {
+            self.diagnostics.push(Diagnostic::WideDoor);
+        }
+        if skipped {
+            self.diagnostics.push(Diagnostic::OpeningStackDoesNotFit);
+        }
+    }
 }
 
 /// One or more identical pieces of 3/4" plywood. `length` runs along the grain and `width` across it, so `length` can be the shorter side.
@@ -112,47 +136,13 @@ impl Spec {
     /// Cabinet parts including the fronts made by its ordered openings.
     pub fn parts_with_openings(&self, openings: &[&Opening]) -> Parts {
         let (fronts, skipped) = self.fronts([Length::ZERO; 3], openings);
-        self.parts_with_fronts(&fronts, skipped)
-    }
-
-    pub(crate) fn parts_with_fronts(&self, fronts: &[crate::FrontBox], skipped: bool) -> Parts {
         let mut parts = self.parts();
-        for front in fronts {
-            let (length, width) = if front.drawer {
-                (front.size[0], front.size[1])
-            } else {
-                (front.size[1], front.size[0])
-            };
-            let name = if front.drawer {
-                PartName::DrawerFront
-            } else {
-                PartName::Door
-            };
-            parts
-                .parts
-                .push(Part::new(name, 1, length, width, Band::All));
-        }
-        if fronts
-            .iter()
-            .any(|front| !front.drawer && front.size[0] > inches(24, 1))
-        {
-            parts.warnings.push("A door is wider than 24 inches".into());
-        }
-        if skipped {
-            parts
-                .warnings
-                .push("The opening stack does not fit on the cabinet face".into());
-        }
+        parts.add_fronts(&fronts, skipped);
         parts
     }
 
-    /// Where each listed part stands with the cabinet's least corner at `at`, in the list's order. Each piece of a part is its own box, and a notched side is two.
-    pub(crate) fn boxes(&self, at: [Length; 3]) -> Vec<PartBox> {
-        self.build(at).boxes
-    }
-
     /// The list, and its boxes with the cabinet's least corner at `at`, built together so they always agree.
-    fn build(&self, at: [Length; 3]) -> Built {
+    pub(crate) fn build(&self, at: [Length; 3]) -> Built {
         let Size {
             width: w,
             height: h,
@@ -216,9 +206,10 @@ impl Spec {
                 Part::new(PartName::Top, 1, wi, di, Band::Front),
                 [[between, at_top, in_front]],
             ),
-            other => built.parts.warnings.push(format!(
-                "Top `{other}` is unknown, so no top or stretchers are listed"
-            )),
+            other => built
+                .parts
+                .diagnostics
+                .push(Diagnostic::UnknownTop(other.into())),
         }
         built.add(
             Part::new(PartName::Back, 1, h - k, w, Band::None),
@@ -231,6 +222,15 @@ impl Spec {
             );
         }
         if self.shelves > 0 {
+            let low = k + T;
+            let clear = h - T - low - Length::from_nm(T.nm() * i64::from(self.shelves));
+            if clear < zero {
+                built
+                    .parts
+                    .diagnostics
+                    .push(Diagnostic::ShelfStackDoesNotFit);
+                return built;
+            }
             let side_gap = Length::from_nm(SHELF_SIDE_GAP.nm() / 2);
             let across = (T + side_gap, w - T - side_gap);
             let deep = (T, d - SHELF_FRONT_SETBACK);
@@ -242,17 +242,16 @@ impl Spec {
                     di - SHELF_FRONT_SETBACK,
                     Band::Front,
                 ),
-                self.shelf_heights(k + T, h - T)
+                self.shelf_heights(low, clear)
                     .map(|y| [across, (y, y + T), deep]),
             );
         }
         built
     }
 
-    /// The underside of each shelf, with equal gaps on the 1/32" grid from `low` up to `high`.
-    fn shelf_heights(&self, low: Length, high: Length) -> impl Iterator<Item = Length> {
+    /// The underside of each shelf, sharing the available clear space on the 1/32" grid.
+    fn shelf_heights(&self, low: Length, clear: Length) -> impl Iterator<Item = Length> {
         let n = usize::from(self.shelves);
-        let clear = high - low - Length::from_nm(T.nm() * i64::from(self.shelves));
         clear.split(n + 1).take(n).scan(low, |y, gap| {
             let underside = *y + gap;
             *y = underside + T;
@@ -262,9 +261,9 @@ impl Spec {
 }
 
 #[derive(Default)]
-struct Built {
-    parts: Parts,
-    boxes: Vec<PartBox>,
+pub(crate) struct Built {
+    pub(crate) parts: Parts,
+    pub(crate) boxes: Vec<PartBox>,
     /// Where the cabinet's least corner stands.
     at: [Length; 3],
 }
@@ -289,10 +288,11 @@ impl Built {
             );
             self.parts.parts.push(part);
         } else {
-            self.parts.warnings.push(format!(
-                "{} works out to {} × {}, too small to cut",
-                part.name, part.length, part.width
-            ));
+            self.parts.diagnostics.push(Diagnostic::PartTooSmall {
+                part: part.name,
+                length: part.length,
+                width: part.width,
+            });
         }
     }
 }
@@ -437,6 +437,31 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_shelf_stack_is_omitted_only_when_it_exceeds_the_available_height() {
+        let mut spec = base();
+        spec.shelves = 2;
+        spec.size.height = inches(7.0) - Length::from_nm(1);
+        let parts = spec.parts();
+        assert_eq!(parts.diagnostics, [Diagnostic::ShelfStackDoesNotFit]);
+        assert!(!parts.parts.iter().any(|p| p.name == PartName::Shelf));
+        assert_eq!(shelf_heights(&spec), []);
+
+        spec.size.height = inches(7.0);
+        let parts = spec.parts();
+        assert_eq!(parts.diagnostics, []);
+        assert_eq!(
+            parts
+                .parts
+                .iter()
+                .find(|p| p.name == PartName::Shelf)
+                .unwrap()
+                .count,
+            2
+        );
+        assert_eq!(shelf_heights(&spec), [4.75, 5.5]);
     }
 
     /// Each shelf's underside, in inches.
