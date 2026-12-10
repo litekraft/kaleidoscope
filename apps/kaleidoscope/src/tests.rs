@@ -1117,6 +1117,69 @@ fn blocked_and_cancelled_handle_drags_keep_the_camera_and_cabinet_in_place() {
 }
 
 #[test]
+fn move_handle_preserves_camera_gestures() {
+    let (db, before, _) = placement_kitchen();
+    let mut store = Store::open(&db.0).unwrap();
+    let mut app = build_app(Harness::builder().with_max_steps(12), db.0.clone());
+    click(&mut app, PLACEMENT_KITCHEN);
+    select(&mut app, MOVING_CABINET);
+
+    let start = move_handle(&app);
+    drag_pointer(&mut app, start, None);
+    app.event(Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Line,
+        source: eframe::egui::MouseWheelSource::Wheel,
+        phase: eframe::egui::TouchPhase::Move,
+        delta: vec2(0.0, 1.0),
+        modifiers: Modifiers::NONE,
+    });
+    app.run();
+    assert_ne!(move_handle(&app), start, "wheel over the handle zooms");
+
+    let start = move_handle(&app);
+    drag_pointer(&mut app, start, None);
+    app.event(Event::MouseWheel {
+        unit: eframe::egui::MouseWheelUnit::Point,
+        source: eframe::egui::MouseWheelSource::Trackpad,
+        phase: eframe::egui::TouchPhase::Move,
+        delta: vec2(50.0, 0.0),
+        modifiers: Modifiers::NONE,
+    });
+    app.run();
+    assert!(move_handle(&app).x > start.x, "trackpad scroll pans");
+
+    for (button, modifiers) in [
+        (PointerButton::Secondary, Modifiers::NONE),
+        (PointerButton::Middle, Modifiers::NONE),
+        (PointerButton::Primary, Modifiers::SHIFT),
+    ] {
+        click(&mut app, "Reset view");
+        let start = move_handle(&app);
+        let end = start + vec2(50.0, 0.0);
+        let button_event = |pos, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        app.event(Event::PointerMoved(start));
+        app.event_modifiers(button_event(start, true), modifiers);
+        app.run();
+        app.event_modifiers(Event::PointerMoved(end), modifiers);
+        app.run();
+        assert!(!shows(&app, "Proposed position"));
+        app.event_modifiers(button_event(end, false), modifiers);
+        app.run();
+        let moved = move_handle(&app) - start;
+        assert!(
+            moved.x > 0.0 && moved.y.abs() < 0.01,
+            "{button:?} with {modifiers:?} pans horizontally, got {moved:?}"
+        );
+    }
+    assert_eq!(store.job(before.id.uuid()).unwrap(), before);
+}
+
+#[test]
 fn exact_entry_previews_then_places_only_the_selected_cabinet_in_one_undo_step() {
     let (db, before, moving) = placement_kitchen();
     let id = before.id.uuid();

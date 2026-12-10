@@ -479,6 +479,7 @@ pub struct View3d {
     /// Why the view can't draw, once it fails. The view shows it in its place from then on.
     error: Option<String>,
     camera: ViewportCamera,
+    move_handle: Option<MoveHandle>,
     movement: Option<MoveGesture>,
     displayed: BTreeMap<EntityId, Bounds>,
     destinations: BTreeMap<EntityId, Bounds>,
@@ -516,7 +517,7 @@ impl View3d {
             .round_to_pixels(ui.pixels_per_point());
         let mut outcome = ViewOutcome::default();
         if self.movement.as_ref().is_some_and(|gesture| {
-            Some(gesture.cabinet()) != selection.move_cabinet
+            Some(gesture.handle().cabinet()) != selection.move_cabinet
                 || !ui.input(|input| input.focused)
                 || rect.width() < 1.0
                 || rect.height() < 1.0
@@ -524,11 +525,18 @@ impl View3d {
             self.cancel_move();
             outcome.movement = Some(MoveAction::Cancel);
         }
+        let previous_handle = self.move_handle.take();
         if rect.width() >= 1.0 && rect.height() >= 1.0 {
             let scene_shape = ui.painter().add(eframe::egui::Shape::Noop);
             // Interacted without moving the layout on, so an empty kitchen's prompt still fills the view.
             let response = ui.interact(rect, ui.scope_id().with("view3d"), Sense::click_and_drag());
             response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "3D view"));
+            // Classify the drag against the handle that was shown before this camera update.
+            if self.movement.is_none() {
+                self.movement = previous_handle
+                    .filter(|handle| Some(handle.cabinet()) == selection.move_cabinet)
+                    .and_then(|handle| handle.start(ui, &response));
+            }
             let now = ui.input(|input| input.time);
             let mut placed = layout(cabinets, openings);
             let targets: BTreeMap<_, _> = placed
@@ -620,7 +628,7 @@ impl View3d {
             });
             let mut projection = self.camera.update(
                 ui,
-                &response,
+                (!self.is_moving() && outcome.movement.is_none()).then_some(&response),
                 rect,
                 &corners,
                 reset.as_ref().is_some_and(|button| button.clicked()),
@@ -662,10 +670,10 @@ impl View3d {
                 }
             }
             let view_proj = projection.matrix;
-            let handle = if let Some(gesture) = &self.movement {
-                Some(gesture.handle().draw(ui))
+            if let Some(gesture) = &self.movement {
+                gesture.handle().draw(ui);
             } else {
-                selection.move_cabinet.and_then(|id| {
+                self.move_handle = selection.move_cabinet.and_then(|id| {
                     let handle = MoveHandle::new(
                         id,
                         *self.displayed.get(&id)?,
@@ -679,13 +687,12 @@ impl View3d {
                     {
                         return None;
                     }
-                    let response = handle.draw(ui);
-                    self.movement = handle.start(ui, &response);
-                    Some(response)
-                })
-            };
-            if let (Some(gesture), Some(handle)) = (&self.movement, handle) {
-                if handle.drag_stopped_by(PointerButton::Primary) {
+                    handle.draw(ui);
+                    Some(handle)
+                });
+            }
+            if let Some(gesture) = &self.movement {
+                if response.drag_stopped_by(PointerButton::Primary) {
                     let release = ui.input(|input| {
                         input.events.iter().rev().find_map(|event| match event {
                             Event::PointerButton {
@@ -703,7 +710,7 @@ impl View3d {
                             .map_or(MoveAction::Cancel, MoveAction::Drop),
                     );
                     self.cancel_move();
-                } else if handle.dragged_by(PointerButton::Primary) {
+                } else if response.dragged_by(PointerButton::Primary) {
                     ui.ctx().set_cursor_icon(eframe::egui::CursorIcon::Grabbing);
                     let pointer = ui.input(|input| input.pointer.latest_pos());
                     outcome.movement = Some(

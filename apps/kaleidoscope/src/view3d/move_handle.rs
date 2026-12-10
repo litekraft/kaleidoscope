@@ -1,5 +1,5 @@
 use eframe::egui::{
-    Button, CursorIcon, PointerButton, Pos2, Rect, Response, Sense, TextWrapMode, Ui, Vec2, vec2,
+    Button, CursorIcon, PointerButton, Pos2, Rect, Response, TextWrapMode, Ui, Vec2, vec2,
 };
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
@@ -54,16 +54,18 @@ impl MoveHandle {
         })
     }
 
-    pub(super) fn draw(&self, ui: &mut Ui) -> Response {
-        // Claim both click and drag so neither can fall through to the viewport.
+    pub(super) fn draw(&self, ui: &mut Ui) {
+        // Claim clicks; the viewport routes drags so camera gestures still work here.
         ui.place(
             self.rect,
-            Button::new("↔ Move")
-                .wrap_mode(TextWrapMode::Extend)
-                .sense(Sense::click_and_drag()),
+            Button::new("↔ Move").wrap_mode(TextWrapMode::Extend),
         )
         .on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text("Drag this cabinet along the wall")
+        .on_hover_text("Drag this cabinet along the wall");
+    }
+
+    pub(super) fn cabinet(&self) -> EntityId {
+        self.id
     }
 
     pub(super) fn overlaps(&self, rect: Rect) -> bool {
@@ -74,8 +76,12 @@ impl MoveHandle {
         if !response.drag_started_by(PointerButton::Primary) {
             return None;
         }
-        let press = ui.input(|input| input.pointer.press_origin())?;
-        Some(MoveGesture {
+        let press = ui.input(|input| {
+            (input.focused && input.modifiers.is_none())
+                .then(|| input.pointer.press_origin())
+                .flatten()
+        })?;
+        self.rect.contains(press).then_some(MoveGesture {
             handle: self,
             press,
         })
@@ -85,10 +91,6 @@ impl MoveHandle {
 impl MoveGesture {
     pub(super) fn handle(&self) -> &MoveHandle {
         &self.handle
-    }
-
-    pub(super) fn cabinet(&self) -> EntityId {
-        self.handle.id
     }
 
     pub(super) fn destination(&self, pointer: Pos2) -> Option<Length> {
