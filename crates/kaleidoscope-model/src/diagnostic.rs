@@ -43,6 +43,24 @@ pub enum DiagnosticTarget {
 }
 
 impl Diagnostic {
+    /// Stable reason code, independent of the display message and its dimensions.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::WideDoor => "wide_door",
+            Self::OpeningStackDoesNotFit => "opening_stack_does_not_fit",
+            Self::UnknownTop(_) => "unknown_top",
+            Self::PartTooSmall { .. } => "part_too_small",
+            Self::StretcherDepthConflict { .. } => "stretcher_depth_conflict",
+            Self::ToeReachesCabinetHeight => "toe_reaches_cabinet_height",
+            Self::ToeSetbackTooDeep { .. } => "toe_setback_too_deep",
+            Self::CarcassHeightConflict { .. } => "carcass_height_conflict",
+            Self::ShelfStackDoesNotFit => "shelf_stack_does_not_fit",
+            Self::DoorAboveHingeRange { .. } => "door_above_hinge_range",
+            Self::NoDrawerSlideFits => "no_drawer_slide_fits",
+            Self::DrawerBoxDoesNotFit => "drawer_box_does_not_fit",
+        }
+    }
+
     /// Cabinet-wide warnings have no individual target.
     pub fn target(&self) -> Option<DiagnosticTarget> {
         match self {
