@@ -157,7 +157,9 @@ impl Spec {
         let di = d - T;
         let between = (T, w - T);
         let in_front = (T, d);
+        let at_bottom = (k, k + T);
         let at_top = (h - T, h);
+        let inside_height = at_top.0 - at_bottom.1;
         let mut built = Built {
             at,
             ..Built::default()
@@ -183,9 +185,10 @@ impl Spec {
         );
         built.add(
             Part::new(PartName::Bottom, 1, wi, di, Band::Front),
-            [[between, (k, k + T), in_front]],
+            [[between, at_bottom, in_front]],
         );
-        match self.top.as_str() {
+        let top = self.top.as_str();
+        match top {
             STRETCHERS => {
                 let front = (d - STRETCHER_WIDTH, d);
                 let rear = (T, T + STRETCHER_WIDTH);
@@ -220,6 +223,14 @@ impl Spec {
                 .diagnostics
                 .push(Diagnostic::UnknownTop(other.into())),
         }
+        if inside_height < zero && wi > zero && di > zero && matches!(top, STRETCHERS | FULL_TOP) {
+            built
+                .parts
+                .diagnostics
+                .push(Diagnostic::CarcassHeightConflict {
+                    shortfall: -inside_height,
+                });
+        }
         built.add(
             Part::new(PartName::Back, 1, h - k, w, Band::None),
             [[(zero, w), (k, h), (zero, T)]],
@@ -246,8 +257,7 @@ impl Spec {
             );
         }
         if self.shelves > 0 {
-            let low = k + T;
-            let clear = h - T - low - Length::from_nm(T.nm() * i64::from(self.shelves));
+            let clear = inside_height - Length::from_nm(T.nm() * i64::from(self.shelves));
             if clear < zero {
                 built
                     .parts
@@ -266,7 +276,7 @@ impl Spec {
                     di - SHELF_FRONT_SETBACK,
                     Band::Front,
                 ),
-                self.shelf_heights(low, clear)
+                self.shelf_heights(at_bottom.1, clear)
                     .map(|y| [across, (y, y + T), deep]),
             );
         }
