@@ -3,7 +3,7 @@ use std::fmt;
 use kaleidoscope_core::Length;
 
 use crate::PartName;
-use crate::cabinet::{DEPTH, SHELVES, TOP};
+use crate::cabinet::{DEPTH, SHELVES, TOE_HEIGHT, TOE_SETBACK, TOP};
 
 /// A build or fit problem in one cabinet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,10 @@ pub enum Diagnostic {
     },
     StretcherDepthConflict {
         shortfall: Length,
+    },
+    ToeReachesCabinetHeight,
+    ToeSetbackTooDeep {
+        excess: Length,
     },
     ShelfStackDoesNotFit,
     DoorAboveHingeRange {
@@ -42,6 +46,8 @@ impl Diagnostic {
             Self::UnknownTop(_) => Some(DiagnosticTarget::Property(TOP)),
             Self::PartTooSmall { part, .. } => Some(DiagnosticTarget::Part(*part)),
             Self::StretcherDepthConflict { .. } => Some(DiagnosticTarget::Property(DEPTH)),
+            Self::ToeReachesCabinetHeight => Some(DiagnosticTarget::Property(TOE_HEIGHT)),
+            Self::ToeSetbackTooDeep { .. } => Some(DiagnosticTarget::Property(TOE_SETBACK)),
             Self::ShelfStackDoesNotFit => Some(DiagnosticTarget::Property(SHELVES)),
             Self::WideDoor
             | Self::OpeningStackDoesNotFit
@@ -69,6 +75,12 @@ impl fmt::Display for Diagnostic {
                 f,
                 "Cabinet is {} too shallow for the front and rear stretchers",
                 shortfall.to_coordinate_string()
+            ),
+            Self::ToeReachesCabinetHeight => f.write_str("Toe height must be less than cabinet height"),
+            Self::ToeSetbackTooDeep { excess } => write!(
+                f,
+                "Toe setback is {} too deep: the notch extends past the side and the kick protrudes behind the cabinet",
+                excess.to_coordinate_string()
             ),
             Self::ShelfStackDoesNotFit => {
                 f.write_str("The shelf stack does not fit inside the cabinet; shelves are omitted")
