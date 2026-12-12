@@ -2,12 +2,12 @@
 //! area on the work ground.
 
 use eframe::egui::{
-    self, Align, Button, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Response, RichText,
-    Role, Stroke, StrokeKind, Ui, WidgetInfo,
+    self, Align, Atom, Button, CornerRadius, CursorIcon, Frame, Layout, Margin, Rect, Response,
+    RichText, Role, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
 use kaleidoscope_core::Length;
 
-use crate::theme::{self, SIDE_PANEL_WIDTH, SPACE_2, SPACE_3, SPACE_4};
+use crate::theme::{self, SIDE_PANEL_WIDTH, SPACE_1, SPACE_3, SPACE_4};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -18,27 +18,73 @@ pub enum View {
 
 pub fn top_bar(ui: &mut Ui, view: &mut View) {
     let frame = Frame::side_top_panel(ui.style())
-        .inner_margin(Margin::symmetric(SPACE_3 as i8, SPACE_2 as i8));
+        .inner_margin(Margin::symmetric(SPACE_3 as i8, SPACE_1 as i8));
     egui::Panel::top("top_bar").frame(frame).show(ui, |ui| {
+        ui.spacing_mut().interact_size.y = 32.0;
         ui.horizontal(|ui| {
             let home = Button::new(RichText::new("Kaleidoscope").heading()).frame(false);
             if ui.add(home).clicked() {
                 *view = View::Jobs;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                for (target, label) in [
-                    (View::Library, "Library"),
-                    (View::Machine, "Machine"),
-                    (View::Jobs, "Jobs"),
-                ] {
-                    let button = theme::select(ui, Button::new(label), *view == target);
-                    if ui.add(button).clicked() {
-                        *view = target;
-                    }
+            ui.separator();
+            for (target, label) in [
+                (View::Jobs, "Jobs"),
+                (View::Machine, "Machine"),
+                (View::Library, "Library"),
+            ] {
+                let selected = *view == target;
+                let button = Button::new((icon(target), label)).frame_when_inactive(selected);
+                if ui.add(theme::select(ui, button, selected)).clicked() {
+                    *view = target;
                 }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button("Theme", |ui| {
+                    use egui::ThemePreference::{Dark, Light, System};
+                    let current = ui.ctx().options(|o| o.theme_preference);
+                    for (theme, label) in [(System, "System"), (Light, "Light"), (Dark, "Dark")] {
+                        if ui.selectable_label(current == theme, label).clicked() {
+                            ui.ctx().set_theme(theme);
+                            ui.close();
+                        }
+                    }
+                });
             });
         });
     });
+}
+
+fn icon(view: View) -> Atom<'static> {
+    Atom::paint(vec2(18.0, 18.0), move |ui, args| {
+        let painter = ui.painter();
+        let stroke = Stroke::new(1.5, ui.visuals().text_color());
+        let point = |x, y| args.rect.min + vec2(x, y);
+        let line = |x, y, a, b| {
+            painter.line_segment([point(x, y), point(a, b)], stroke);
+        };
+        let outline = |x, y, w, h| {
+            let rect = Rect::from_min_size(point(x, y), vec2(w, h));
+            painter.rect_stroke(rect, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+        };
+        match view {
+            View::Jobs => {
+                outline(1.0, 5.0, 16.0, 11.0);
+                line(1.0, 5.0, 1.0, 2.0);
+                line(1.0, 2.0, 7.0, 2.0);
+                line(7.0, 2.0, 10.0, 5.0);
+            }
+            View::Machine => {
+                outline(1.0, 2.0, 16.0, 11.0);
+                line(9.0, 13.0, 9.0, 16.0);
+                line(5.0, 16.0, 13.0, 16.0);
+            }
+            View::Library => {
+                outline(1.0, 2.0, 4.0, 14.0);
+                outline(7.0, 2.0, 4.0, 14.0);
+                line(13.0, 2.0, 17.0, 16.0);
+            }
+        }
+    })
 }
 
 pub fn side_panel(ui: &mut Ui, id: &str, add_contents: impl FnOnce(&mut Ui)) {

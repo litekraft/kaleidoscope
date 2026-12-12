@@ -11,7 +11,7 @@ use eframe::egui::text::LayoutJob;
 use eframe::egui::text_selection::CCursorRange;
 use eframe::egui::{
     self, Align, Button, CornerRadius, Frame, Key, KeyboardShortcut, Modifiers, Popup, Rect,
-    Response, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, Vec2, pos2, vec2,
+    Response, ScrollArea, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
 use kaleidoscope_commands::{CommandError, Session};
@@ -487,7 +487,7 @@ impl OpenJob {
 
     fn name(&mut self, ui: &mut Ui, store: &mut Store) {
         let label = ui.weak("Name");
-        let mut field = TextEdit::singleline(&mut self.name)
+        let mut field = theme::text_field(&mut self.name)
             .desired_width(f32::INFINITY)
             .show(ui);
         if std::mem::take(&mut self.rename) {
@@ -617,8 +617,8 @@ impl OpenJob {
             self.drafts.cabinet_name = name.to_owned();
         }
         let label = ui.weak("Name");
-        let mut field = inspector::field(&mut self.drafts.cabinet_name)
-            .align(egui::Align2::LEFT_CENTER)
+        let mut field = theme::text_field(&mut self.drafts.cabinet_name)
+            .desired_width(f32::INFINITY)
             .id(field_id)
             .show(ui);
         if std::mem::take(&mut self.drafts.cabinet_name_rename) {
@@ -1178,6 +1178,12 @@ fn template_tiles(
 fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
     let painter = ui.painter_at(rect);
+    let fill = if response.hovered() {
+        ui.visuals().selection.bg_fill
+    } else {
+        ui.visuals().extreme_bg_color
+    };
+    painter.rect_filled(rect, CornerRadius::ZERO, fill);
     let ink = theme::drawing(ui).ink;
     let stroke = Stroke::new(ui.visuals().widgets.noninteractive.bg_stroke.width, ink);
 
@@ -1195,7 +1201,13 @@ fn template_tile(ui: &mut Ui, template: &CabinetTemplate, width: f32) -> Respons
         size * scale,
     );
     if front.is_finite() {
-        painter.rect_stroke(front, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+        painter.rect(
+            front,
+            CornerRadius::ZERO,
+            ui.visuals().selection.stroke.color.gamma_multiply(0.12),
+            stroke,
+            StrokeKind::Middle,
+        );
         let toe = front.bottom() - inches(template.toe_height) * scale;
         if toe < front.bottom() {
             painter.hline(front.x_range(), toe, stroke);

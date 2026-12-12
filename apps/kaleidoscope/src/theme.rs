@@ -33,34 +33,34 @@ struct Palette {
 }
 
 const PAPER: Palette = Palette {
-    work: Color32::from_rgb(252, 250, 245),
-    chrome: Color32::from_rgb(247, 245, 239),
-    control: Color32::from_rgb(237, 235, 228),
-    hover: Color32::from_rgb(229, 226, 216),
-    border: Color32::from_rgb(214, 210, 199),
-    border_strong: Color32::from_rgb(141, 138, 127),
-    ink: Color32::from_rgb(40, 41, 35),
-    muted: Color32::from_rgb(93, 92, 83),
+    work: Color32::WHITE,
+    chrome: Color32::from_rgb(239, 240, 241),
+    control: Color32::from_rgb(252, 252, 252),
+    hover: Color32::from_rgb(238, 236, 251),
+    border: Color32::from_rgb(199, 205, 210),
+    border_strong: Color32::from_rgb(167, 175, 182),
+    ink: Color32::from_rgb(35, 38, 41),
+    muted: Color32::from_rgb(82, 94, 104),
     accent: Color32::from_rgb(196, 190, 230),
     accent_strong: Color32::from_rgb(92, 81, 137),
-    accent_weak: Color32::from_rgb(238, 236, 251),
+    accent_weak: Color32::from_rgb(228, 224, 248),
     accent_fill: Color32::from_rgb(196, 190, 230),
     caution: Color32::from_rgb(0x8a, 0x53, 0x00),
     danger: Color32::from_rgb(0xc0, 0x26, 0x1d),
 };
 
 const GRAPHITE: Palette = Palette {
-    work: Color32::from_rgb(28, 30, 28),
-    chrome: Color32::from_rgb(36, 39, 37),
-    control: Color32::from_rgb(46, 50, 47),
-    hover: Color32::from_rgb(51, 56, 51),
-    border: Color32::from_rgb(70, 73, 66),
-    border_strong: Color32::from_rgb(114, 120, 111),
-    ink: Color32::from_rgb(240, 238, 230),
-    muted: Color32::from_rgb(184, 184, 173),
+    work: Color32::from_rgb(27, 30, 32),
+    chrome: Color32::from_rgb(42, 46, 50),
+    control: Color32::from_rgb(49, 54, 59),
+    hover: Color32::from_rgb(60, 57, 76),
+    border: Color32::from_rgb(65, 71, 77),
+    border_strong: Color32::from_rgb(96, 105, 114),
+    ink: Color32::from_rgb(239, 240, 241),
+    muted: Color32::from_rgb(174, 186, 196),
     accent: Color32::from_rgb(190, 183, 226),
     accent_strong: Color32::from_rgb(190, 183, 226),
-    accent_weak: Color32::from_rgb(46, 42, 64),
+    accent_weak: Color32::from_rgb(72, 65, 100),
     accent_fill: Color32::from_rgb(92, 81, 137),
     caution: Color32::from_rgb(0xef, 0xa5, 0x3f),
     danger: Color32::from_rgb(0xff, 0x7b, 0x70),
@@ -73,12 +73,17 @@ pub const SPACE_1: f32 = 4.0;
 pub const SPACE_2: f32 = 8.0;
 pub const SPACE_3: f32 = 16.0;
 pub const SPACE_4: f32 = 24.0;
-pub const SIDE_PANEL_WIDTH: f32 = 200.0;
-const TITLE_SIZE: f32 = 24.0;
-const HEADING_SIZE: f32 = 18.0;
+pub const SIDE_PANEL_WIDTH: f32 = 244.0;
+const TITLE_SIZE: f32 = 18.0;
+const HEADING_SIZE: f32 = 16.0;
 const CONTROL_HEIGHT: f32 = 24.0;
 const STROKE: f32 = 1.0;
 const FOCUS_RING: f32 = 2.0;
+
+/// Keep text centered vertically even in top-down and right-to-left layouts.
+pub fn text_field(text: &mut String) -> TextEdit<'_> {
+    TextEdit::singleline(text).align(Align2::LEFT_CENTER)
+}
 
 pub mod inspector {
     use super::*;
@@ -88,17 +93,11 @@ pub mod inspector {
     }
 
     fn apply_to(style: &mut Style) {
-        let p = palette(style.visuals.dark_mode);
         style.spacing.item_spacing = vec2(SPACE_1, 3.0);
         style.spacing.button_padding = vec2(SPACE_1, 3.0);
         style.spacing.icon_width = 10.0;
         style.spacing.icon_spacing = SPACE_1;
-        let v = &mut style.visuals;
-        v.text_edit_bg_color = Some(Color32::TRANSPARENT);
-        v.selection.stroke.width = STROKE;
-        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-        v.widgets.inactive.bg_stroke = Stroke::NONE;
-        v.widgets.hovered.bg_stroke = Stroke::new(STROKE, p.border_strong);
+        style.visuals.selection.stroke.width = STROKE;
     }
 
     pub fn dimension_heading(ui: &mut Ui, title: &str) {
@@ -135,7 +134,7 @@ pub mod inspector {
     }
 
     pub fn field(text: &mut String) -> TextEdit<'_> {
-        TextEdit::singleline(text)
+        text_field(text)
             .desired_width(f32::INFINITY)
             .align(Align2::RIGHT_CENTER)
     }
@@ -262,11 +261,16 @@ fn apply_to(style: &mut Style, p: &Palette) {
         (TextStyle::Heading, FontId::proportional(HEADING_SIZE)),
         (TextStyle::Body, FontId::proportional(13.0)),
         (TextStyle::Button, FontId::proportional(13.0)),
-        (TextStyle::Small, FontId::proportional(11.0)),
+        (TextStyle::Small, FontId::proportional(12.0)),
         (TextStyle::Monospace, FontId::monospace(13.0)),
     ]
     .into();
 
+    // Reserve a gutter so the scrollbar never covers inspector fields or tiles.
+    style.spacing.scroll = egui::style::ScrollStyle {
+        foreground_color: true,
+        ..egui::style::ScrollStyle::solid()
+    };
     style.spacing.item_spacing = vec2(SPACE_2, SPACE_1);
     style.spacing.button_padding.x = SPACE_2;
     style.spacing.interact_size.y = CONTROL_HEIGHT;
@@ -296,7 +300,7 @@ fn apply_to(style: &mut Style, p: &Palette) {
     for (widget, fill, outline) in [
         (&mut w.noninteractive, p.chrome, p.border),
         (&mut w.inactive, p.control, p.border_strong),
-        (&mut w.hovered, p.hover, p.muted),
+        (&mut w.hovered, p.hover, p.accent_strong),
         (&mut w.active, p.accent_weak, p.accent_strong),
         (&mut w.open, p.hover, p.accent_strong),
     ] {
@@ -304,7 +308,7 @@ fn apply_to(style: &mut Style, p: &Palette) {
         widget.bg_fill = fill;
         widget.bg_stroke = Stroke::new(STROKE, outline);
         widget.fg_stroke.color = p.ink;
-        widget.corner_radius = CornerRadius::same(2);
+        widget.corner_radius = CornerRadius::ZERO;
         widget.expansion = 0.0;
     }
     // Checkbox and slider wells read `bg_fill`; they sit on the work ground, like text fields.
