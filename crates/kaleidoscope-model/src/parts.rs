@@ -225,9 +225,24 @@ impl Spec {
             [[(zero, w), (k, h), (zero, T)]],
         );
         if has_toe {
+            if k >= h {
+                built
+                    .parts
+                    .diagnostics
+                    .push(Diagnostic::ToeReachesCabinetHeight);
+            }
+            let face = d - s;
+            let rear = face - T;
+            // The back starts above the toe, so the kick can reach the rear plane.
+            if rear < zero {
+                built
+                    .parts
+                    .diagnostics
+                    .push(Diagnostic::ToeSetbackTooDeep { excess: -rear });
+            }
             built.add(
                 Part::new(PartName::ToeKick, 1, wi, k, Band::None),
-                [[between, (zero, k), (d - s - T, d - s)]],
+                [[between, (zero, k), (rear, face)]],
             );
         }
         if self.shelves > 0 {
