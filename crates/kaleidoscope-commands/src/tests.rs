@@ -1530,7 +1530,9 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
         ]
     );
 
-    let side = |qty, depth, cabinets: &[u32]| line("Side", qty, 34.5, depth, "Front", cabinets);
+    let side = |qty, depth, cabinets: &[u32]| {
+        notched(line("Side", qty, 34.5, depth, "Front", cabinets), 4.0, 3.0)
+    };
     let [bottom, front, rear, back, toe, shelf, door_front] = [
         line("Bottom", 1, 22.5, 23.25, "Front", &[1]),
         line("Front stretcher", 1, 22.5, 4.0, "Front", &[1]),
@@ -2349,8 +2351,36 @@ fn line(part: &str, qty: u32, length: f64, width: f64, band: &str, cabinets: &[u
         "length": nm(length),
         "width": nm(width),
         "band": band,
+        "notch": null,
         "cabinets": cabinets,
     })
+}
+
+#[test]
+fn report_panels_keeps_distinct_toe_notches_on_otherwise_identical_sides() {
+    let mut s = job_session();
+    let first = base_cabinet(&mut s);
+    let second = base_cabinet(&mut s);
+    s.execute(
+        "cabinet.set",
+        json!({"id": second, "key": "toe.setback", "value": inches(2.0)}),
+    )
+    .unwrap();
+    let report = report_panels(&mut s, &[first, second]);
+    let sides: Vec<_> = report["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["part"] == "Side")
+        .cloned()
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            notched(line("Side", 2, 34.5, 23.25, "Front", &[2]), 4.0, 2.0),
+            notched(line("Side", 2, 34.5, 23.25, "Front", &[1]), 4.0, 3.0),
+        ]
+    );
 }
 
 #[test]
@@ -2364,7 +2394,7 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
         report_panels(&mut s, &[third, first]),
         json!({
             "lines": [
-                line("Side", 4, 34.5, 23.25, "Front", &[1, 3]),
+                notched(line("Side", 4, 34.5, 23.25, "Front", &[1, 3]), 4.0, 3.0),
                 line("Bottom", 2, 22.5, 23.25, "Front", &[1, 3]),
                 line("Front stretcher", 2, 22.5, 4.0, "Front", &[1, 3]),
                 line("Rear stretcher", 2, 22.5, 4.0, "—", &[1, 3]),

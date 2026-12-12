@@ -19,6 +19,7 @@ pub struct PanelLine {
     pub qty: u32,
     pub length: Length,
     pub width: Length,
+    pub notch: Option<Notch>,
     pub band: &'static str,
     /// The numbers of the cabinets the panels go to, in creation order.
     pub cabinets: Vec<u32>,
@@ -41,6 +42,7 @@ pub fn panel_lines<'a>(cabinets: impl IntoIterator<Item = (u32, &'a [Part])>) ->
             qty,
             length: key.length.0,
             width: key.width.0,
+            notch: key.notch,
             band: match key.band {
                 Band::None => "—",
                 Band::Front => "Front",
