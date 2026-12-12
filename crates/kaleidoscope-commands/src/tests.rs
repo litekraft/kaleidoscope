@@ -1842,6 +1842,41 @@ fn oversized_doors_and_a_partly_fitting_stack_warn_without_rejecting_edits() {
 }
 
 #[test]
+fn cabinet_parts_lists_stretchers_with_a_warning_until_they_fit() {
+    let mut s = job_session();
+    let cabinet = base_cabinet(&mut s);
+    for (depth, warnings) in [
+        (
+            8.0,
+            json!(["Cabinet is 3/4\" too shallow for the front and rear stretchers"]),
+        ),
+        (8.75, json!([])),
+    ] {
+        s.execute(
+            "cabinet.set",
+            json!({"id": cabinet, "key": "size.depth", "value": inches(depth)}),
+        )
+        .unwrap();
+        let parts = cabinet_parts(&mut s, cabinet);
+        assert_eq!(parts["warnings"], warnings);
+        let stretchers: Vec<_> = parts["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|part| part["name"] == "Front stretcher" || part["name"] == "Rear stretcher")
+            .cloned()
+            .collect();
+        assert_eq!(
+            stretchers,
+            [
+                part("Front stretcher", 1, 22.5, 4.0, "front"),
+                part("Rear stretcher", 1, 22.5, 4.0, "none")
+            ]
+        );
+    }
+}
+
+#[test]
 fn every_type_name_builds_the_same_parts() {
     let listed = session().execute("cabinet.templates", json!({})).unwrap();
     for t in listed["templates"].as_array().unwrap() {
