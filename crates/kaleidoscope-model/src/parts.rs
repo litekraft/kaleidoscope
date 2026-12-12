@@ -187,6 +187,15 @@ impl Spec {
         );
         match self.top.as_str() {
             STRETCHERS => {
+                let front = (d - STRETCHER_WIDTH, d);
+                let rear = (T, T + STRETCHER_WIDTH);
+                let shortfall = rear.1 - front.0;
+                if shortfall > zero {
+                    built
+                        .parts
+                        .diagnostics
+                        .push(Diagnostic::StretcherDepthConflict { shortfall });
+                }
                 built.add(
                     Part::new(
                         PartName::FrontStretcher,
@@ -195,11 +204,11 @@ impl Spec {
                         STRETCHER_WIDTH,
                         Band::Front,
                     ),
-                    [[between, at_top, (d - STRETCHER_WIDTH, d)]],
+                    [[between, at_top, front]],
                 );
                 built.add(
                     Part::new(PartName::RearStretcher, 1, wi, STRETCHER_WIDTH, Band::None),
-                    [[between, at_top, (T, T + STRETCHER_WIDTH)]],
+                    [[between, at_top, rear]],
                 );
             }
             FULL_TOP => built.add(

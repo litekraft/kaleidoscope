@@ -3,7 +3,7 @@ use std::fmt;
 use kaleidoscope_core::Length;
 
 use crate::PartName;
-use crate::cabinet::{SHELVES, TOP};
+use crate::cabinet::{DEPTH, SHELVES, TOP};
 
 /// A build or fit problem in one cabinet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,9 @@ pub enum Diagnostic {
         part: PartName,
         length: Length,
         width: Length,
+    },
+    StretcherDepthConflict {
+        shortfall: Length,
     },
     ShelfStackDoesNotFit,
     DoorAboveHingeRange {
@@ -38,6 +41,7 @@ impl Diagnostic {
         match self {
             Self::UnknownTop(_) => Some(DiagnosticTarget::Property(TOP)),
             Self::PartTooSmall { part, .. } => Some(DiagnosticTarget::Part(*part)),
+            Self::StretcherDepthConflict { .. } => Some(DiagnosticTarget::Property(DEPTH)),
             Self::ShelfStackDoesNotFit => Some(DiagnosticTarget::Property(SHELVES)),
             Self::WideDoor
             | Self::OpeningStackDoesNotFit
@@ -61,6 +65,11 @@ impl fmt::Display for Diagnostic {
             Self::PartTooSmall { part, length, width } => {
                 write!(f, "{part} works out to {length} × {width}, too small to cut")
             }
+            Self::StretcherDepthConflict { shortfall } => write!(
+                f,
+                "Cabinet is {} too shallow for the front and rear stretchers",
+                shortfall.to_coordinate_string()
+            ),
             Self::ShelfStackDoesNotFit => {
                 f.write_str("The shelf stack does not fit inside the cabinet; shelves are omitted")
             }
