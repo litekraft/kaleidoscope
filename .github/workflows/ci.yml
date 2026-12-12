@@ -7,6 +7,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  DIESEL_CLI_VERSION: "2.4.1"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,11 +18,91 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
+      - name: Start job timer
+        id: job-start
+        run: echo "timestamp=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      # Cached in ~/.cargo/bin by rust-cache, so later runs skip the build.
-      - run: cargo install diesel_cli --locked --no-default-features --features sqlite-bundled
-      - run: cargo xtask ci
+      - name: Start cache timer
+        id: cache-start
+        run: echo "timestamp=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Restore workspace cache
+        uses: Swatinem/rust-cache@v2
+        id: workspace-cache
+      - name: Mark workspace restore time
+        id: workspace-end
+        run: echo "timestamp=$(date +%s)" >> "$GITHUB_OUTPUT"
+      # Keep CLI upgrades independent of the workspace cache.
+      - name: Restore Diesel CLI cache
+        uses: actions/cache@v5
+        id: diesel-cache
+        with:
+          path: ${{ runner.temp }}/diesel-cli/bin/diesel
+          key: diesel-cli-${{ runner.os }}-${{ runner.arch }}-sqlite-bundled-${{ env.DIESEL_CLI_VERSION }}
+      - name: Mark Diesel restore time
+        id: diesel-end
+        run: echo "timestamp=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Build Diesel CLI on cache miss
+        id: diesel-build
+        if: steps.diesel-cache.outputs.cache-hit != 'true'
+        run: |
+          SECONDS=0
+          trap 'echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"' EXIT
+          echo '::notice title=Diesel CLI cache miss::Building the pinned CLI; the next run with access to this cache should skip this step.'
+          cargo install diesel_cli --version "=$DIESEL_CLI_VERSION" --locked \
+            --no-default-features --features sqlite-bundled --root "$RUNNER_TEMP/diesel-cli"
+      - name: Verify Diesel CLI version
+        run: |
+          bin="$RUNNER_TEMP/diesel-cli/bin"
+          if ! version=$("$bin/diesel" --version) ||
+             [[ $(awk '$1 == "Version:" {print $2}' <<< "$version") != "$DIESEL_CLI_VERSION" ]]; then
+            echo "::error title=Invalid Diesel CLI::Expected a working Diesel CLI $DIESEL_CLI_VERSION. Check or invalidate the Diesel CLI cache."
+            exit 1
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Run CI checks
+        id: checks
+        run: |
+          SECONDS=0
+          trap 'echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"' EXIT
+          cargo xtask ci
+      - name: Report CI timings
+        if: always() && steps.job-start.outputs.timestamp != ''
+        env:
+          JOB_START: ${{ steps.job-start.outputs.timestamp }}
+          CACHE_START: ${{ steps.cache-start.outputs.timestamp }}
+          WORKSPACE_END: ${{ steps.workspace-end.outputs.timestamp }}
+          DIESEL_END: ${{ steps.diesel-end.outputs.timestamp }}
+          WORKSPACE_HIT: ${{ steps.workspace-cache.outputs.cache-hit }}
+          DIESEL_HIT: ${{ steps.diesel-cache.outputs.cache-hit }}
+          BUILD_SECONDS: ${{ steps.diesel-build.outputs.seconds }}
+          BUILD_OUTCOME: ${{ steps.diesel-build.outcome }}
+          CHECKS_SECONDS: ${{ steps.checks.outputs.seconds }}
+          CHECKS_OUTCOME: ${{ steps.checks.outcome }}
+        run: |
+          job_end=$(date +%s)
+          restore_row() {
+            local label=$1 start=$2 end=$3 hit=$4 miss=$5
+            if [[ -z $start || -z $end ]]; then
+              echo "| $label | — | Not measured |"
+            elif [[ $hit == true ]]; then
+              echo "| $label | $(( end - start ))s | Hit |"
+            else
+              echo "| $label | $(( end - start ))s | $miss |"
+            fi
+          }
+          duration() {
+            if [[ -n $1 ]]; then printf '%ss' "$1"; else printf '—'; fi
+          }
+          {
+            echo '### CI timings'
+            echo '| Phase | Duration | Result |'
+            echo '| --- | ---: | --- |'
+            restore_row 'Workspace cache restore' "$CACHE_START" "$WORKSPACE_END" "$WORKSPACE_HIT" 'Miss or partial hit'
+            restore_row 'Diesel CLI cache restore' "$WORKSPACE_END" "$DIESEL_END" "$DIESEL_HIT" 'Miss'
+            echo "| Diesel CLI build | $(duration "$BUILD_SECONDS") | ${BUILD_OUTCOME:-not run} |"
+            echo "| CI checks | $(duration "$CHECKS_SECONDS") | ${CHECKS_OUTCOME:-not run} |"
+            echo "| **Total** | **$(( job_end - JOB_START ))s** | Excludes runner queue and post-job cleanup |"
+          } >> "$GITHUB_STEP_SUMMARY"
