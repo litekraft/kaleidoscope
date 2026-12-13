@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Label, Layout, Rect, Response, RichText, Sense, TextEdit,
+    self, Align, Color32, CornerRadius, Label, Layout, Rect, Response, RichText, Sense,
     TextureHandle, Ui, UiBuilder, pos2, vec2,
 };
 use eframe::egui_wgpu::RenderState;
@@ -15,7 +15,7 @@ use crate::store::{JobSummary, Store};
 use crate::theme::{self, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::thumbnail::{self, Thumbnails};
 
-const LOGO_SIZE: f32 = 240.0;
+const LOGO_SIZE: f32 = 96.0;
 const SEARCH_WIDTH: f32 = 200.0;
 const MS_PER_DAY: i64 = 86_400_000;
 
@@ -66,7 +66,7 @@ impl Jobs {
             }
             ui.add_space(SPACE_3);
             if self.list.is_empty() {
-                let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().strong_text_color());
+                let logo = shell::logo(logo, LOGO_SIZE, ui.visuals().selection.stroke.color);
                 shell::empty_state(ui, Some(logo), "No jobs yet");
             } else {
                 self.job_list(ui, logo);
@@ -83,7 +83,7 @@ impl Jobs {
                 }
                 if !self.list.is_empty() {
                     let field =
-                        ui.add(TextEdit::singleline(&mut self.search).desired_width(SEARCH_WIDTH));
+                        ui.add(theme::text_field(&mut self.search).desired_width(SEARCH_WIDTH));
                     field.labelled_by(ui.weak("Search").id);
                 }
             });

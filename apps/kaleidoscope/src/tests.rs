@@ -108,6 +108,24 @@ fn the_top_bar_switches_views() {
 }
 
 #[test]
+fn the_job_name_stays_centered_and_clear_of_the_scrollbar_in_both_themes() {
+    use eframe::egui::Theme;
+    let mut app = app();
+    new_job(&mut app);
+    for (label, theme) in [("Light", Theme::Light), ("Dark", Theme::Dark)] {
+        app.get_by_label("Theme").click();
+        app.run();
+        app.get_by_label(label).click();
+        app.run();
+        assert_eq!(app.ctx.theme(), theme);
+        let name = app.get_by_label("Name");
+        let text = name.get_by_role(Role::TextRun).rect();
+        assert!((text.center().y - name.rect().center().y).abs() <= 1.0);
+        assert!(name.rect().right() < app.get_by_role(Role::ScrollBar).rect().left());
+    }
+}
+
+#[test]
 fn a_new_job_is_named_by_typing_and_listed_with_its_status() {
     let mut app = app();
     click(&mut app, "New job");
