@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{Opening, layout};
-use kaleidoscope_report::{hardware_report, panel_lines};
+use kaleidoscope_report::{hardware_report, panel_report};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -68,11 +68,18 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let openings =
         Opening::all(s.document()).map_err(|id| crate::opening::unreadable("report.panels", id))?;
     let placed = layout(&cabinets, &openings);
-    let lines = panel_lines(
-        placed
-            .iter()
-            .filter(|c| p.ids.contains(&c.id))
-            .map(|c| (c.number, c.parts())),
-    );
-    Ok(json!({ "lines": lines }))
+    let report = panel_report(placed.iter().filter(|c| p.ids.contains(&c.id)));
+    let diagnostics: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|entry| {
+            json!({
+                "cabinet": entry.cabinet,
+                "number": entry.number,
+                "code": entry.diagnostic.code(),
+                "message": entry.diagnostic.to_string(),
+            })
+        })
+        .collect();
+    Ok(json!({"lines": report.lines, "diagnostics": diagnostics}))
 }

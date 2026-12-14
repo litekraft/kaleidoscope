@@ -66,6 +66,11 @@ impl Placed<'_> {
         &self.parts.parts
     }
 
+    /// Includes omitted parts, but not hardware fit warnings.
+    pub fn panel_diagnostics(&self) -> &[Diagnostic] {
+        &self.parts.diagnostics
+    }
+
     pub fn hardware(&self) -> &HardwareFit {
         &self.hardware
     }
@@ -73,8 +78,7 @@ impl Placed<'_> {
     /// Geometry and fit diagnostics for this cabinet, using the default Library hardware.
     /// Library loading errors are reported separately by the hardware report.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.parts
-            .diagnostics
+        self.panel_diagnostics()
             .iter()
             .chain(self.hardware.hinge_diagnostic.iter())
             .chain(self.hardware.drawer_diagnostic.iter())

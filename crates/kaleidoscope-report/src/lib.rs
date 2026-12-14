@@ -9,8 +9,44 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kaleidoscope_core::Length;
-use kaleidoscope_model::{Band, Notch, Part, PartName};
+use kaleidoscope_doc::EntityId;
+use kaleidoscope_model::{Band, Diagnostic, Notch, Part, PartName, Placed};
 use serde::Serialize;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelDiagnostic {
+    pub cabinet: EntityId,
+    pub number: u32,
+    pub diagnostic: Diagnostic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelReport {
+    pub lines: Vec<PanelLine>,
+    pub diagnostics: Vec<PanelDiagnostic>,
+}
+
+/// Collect diagnostics from the selected cabinets, even when no parts survive.
+pub fn panel_report<'a, 'job: 'a>(
+    cabinets: impl IntoIterator<Item = &'a Placed<'job>>,
+) -> PanelReport {
+    let mut diagnostics = Vec::new();
+    let mut parts = Vec::new();
+    for cabinet in cabinets {
+        parts.push((cabinet.number, cabinet.parts()));
+        for diagnostic in cabinet.panel_diagnostics() {
+            diagnostics.push(PanelDiagnostic {
+                cabinet: cabinet.id,
+                number: cabinet.number,
+                diagnostic: diagnostic.clone(),
+            });
+        }
+    }
+    PanelReport {
+        lines: panel_lines(parts),
+        diagnostics,
+    }
+}
 
 /// One line of the panels table: identical panels from any number of cabinets. `part` and `band` read as the table shows them, and the sizes are exact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
