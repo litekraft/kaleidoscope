@@ -8,9 +8,40 @@ fn inches(v: f64) -> Length {
     Length::from_inches_f64(v).unwrap()
 }
 
+fn base_cabinet() -> Cabinet {
+    let template = kaleidoscope_library::cabinet_templates()
+        .unwrap()
+        .iter()
+        .find(|t| t.id.to_string() == "01a14f98-58bf-75ce-a7b2-9ea3f4a14603")
+        .unwrap();
+    Cabinet::from_template(template)
+}
+
+#[test]
+fn invalid_sizes_block_even_when_no_preview_rows_survive() {
+    let mut base = base_cabinet();
+    base.spec.size.width = inches(1.5);
+    base.spec.shelves = 0;
+    let mut tiny = base.clone();
+    tiny.spec.size.depth = inches(0.5);
+    tiny.spec.size.height = inches(0.5);
+    for (cabinet, empty) in [(base, false), (tiny, true)] {
+        let cabinets = [(EntityId::from_u128(1), cabinet)].into();
+        let report = panel_report(&layout(&cabinets, &Default::default()));
+        assert_eq!(report.preview().is_empty(), empty);
+        assert_eq!(report.diagnostics()[0].diagnostic.code(), "part_too_small");
+        assert_eq!(
+            report.checked_lines(),
+            Err(PanelBlock::Diagnostics(
+                report.diagnostics().iter().collect()
+            ))
+        );
+    }
+}
+
 #[test]
 fn checked_panels_withhold_the_entire_selection_and_keep_each_reason() {
-    let base = Cabinet::from_template(&kaleidoscope_library::cabinet_templates().unwrap()[0]);
+    let base = base_cabinet();
     let mut broken = base.clone();
     broken.spec.top = "unknown".into();
     broken.spec.toe.setback = inches(25.0);

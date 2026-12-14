@@ -2378,6 +2378,11 @@ fn report_panels_scopes_omissions_and_advisories_by_cabinet() {
         {"cabinet": fronts, "number": 1, "code": "opening_stack_does_not_fit", "message": "The opening stack does not fit on the cabinet face"},
         {"cabinet": shelves, "number": 2, "code": "shelf_stack_does_not_fit", "message": "The shelf stack does not fit inside the cabinet; shelves are omitted"},
     ]);
+    for id in [fronts, shelves] {
+        let single = report_panels(&mut s, &[id]);
+        assert_eq!(single["ready"], false);
+        assert_eq!(single["lines"][0]["part"], "Side");
+    }
     let report = report_panels(&mut s, &[shelves, fronts, shelves]);
     assert_eq!(report["diagnostics"], omissions);
     assert_eq!(report["ready"], false);
