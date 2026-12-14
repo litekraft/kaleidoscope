@@ -1553,11 +1553,11 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
             line("Drawer front", 1, 17.875, 6.0, "All 4", &[2]),
         ]
     };
-    let expected_door_panels = json!({"lines": [side(2,23.25,&[1]), bottom,front,rear,back,toe,shelf,door_front], "diagnostics": []});
+    let expected_door_panels = json!({"lines": [side(2,23.25,&[1]), bottom,front,rear,back,toe,shelf,door_front], "diagnostics": [], "ready": true});
     let expected_drawer_panels = |depth| {
         let mut lines = vec![side(2, depth, &[2])];
         lines.extend(drawer_panels(depth));
-        json!({"lines": lines, "diagnostics": []})
+        json!({"lines": lines, "diagnostics": [], "ready": true})
     };
     let hardware = |s: &mut Session, ids: &[EntityId]| {
         s.execute("report.hardware", json!({"ids":ids})).unwrap()
@@ -1646,7 +1646,7 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
         ]);
         assert_eq!(
             report_panels(&mut s, &[drawers, door]),
-            json!({"lines":all_panels, "diagnostics": []})
+            json!({"lines":all_panels, "diagnostics": [], "ready": true})
         );
         let mut all_hardware = vec![hinges.clone(), plates.clone()];
         all_hardware.extend(drawer_hardware(slide_length));
@@ -2327,7 +2327,9 @@ fn report_hardware_fits_slides_and_boxes_to_the_selected_drawer_openings() {
         json!([{"cabinet": drawers, "warning": "A drawer box does not fit and is omitted"}])
     );
     set_size(&mut s, "size.depth", 10.0);
-    assert_eq!(report_panels(&mut s, &[drawers])["diagnostics"], json!([]));
+    let panels = report_panels(&mut s, &[drawers]);
+    assert_eq!(panels["diagnostics"], json!([]));
+    assert_eq!(panels["ready"], true);
     let shallow = report(&mut s, drawers);
     assert_eq!(shallow["lines"].as_array().unwrap().len(), 1);
     assert_eq!(
@@ -2376,8 +2378,14 @@ fn report_panels_scopes_omissions_and_advisories_by_cabinet() {
         {"cabinet": fronts, "number": 1, "code": "opening_stack_does_not_fit", "message": "The opening stack does not fit on the cabinet face"},
         {"cabinet": shelves, "number": 2, "code": "shelf_stack_does_not_fit", "message": "The shelf stack does not fit inside the cabinet; shelves are omitted"},
     ]);
+    for id in [fronts, shelves] {
+        let single = report_panels(&mut s, &[id]);
+        assert_eq!(single["ready"], false);
+        assert_eq!(single["lines"][0]["part"], "Side");
+    }
     let report = report_panels(&mut s, &[shelves, fronts, shelves]);
     assert_eq!(report["diagnostics"], omissions);
+    assert_eq!(report["ready"], false);
     let lines = report["lines"].as_array().unwrap();
     let rows = |part: &str| {
         lines
@@ -2393,15 +2401,17 @@ fn report_panels_scopes_omissions_and_advisories_by_cabinet() {
         rows("Shelf"),
         [&line("Shelf", 1, 22.4375, 22.75, "Front", &[1])]
     );
+    let advisory = report_panels(&mut s, &[wide]);
+    assert_eq!(advisory["ready"], true);
     assert_eq!(
-        report_panels(&mut s, &[wide])["diagnostics"],
+        advisory["diagnostics"],
         json!([
             {"cabinet": wide, "number": 3, "code": "wide_door", "message": "A door is wider than 24 inches"}
         ])
     );
     assert_eq!(
         report_panels(&mut s, &[]),
-        json!({"lines": [], "diagnostics": []})
+        json!({"lines": [], "diagnostics": [], "ready": false})
     );
 }
 
@@ -2418,6 +2428,7 @@ fn report_panels_keeps_each_invalid_part_even_when_no_line_survives() {
     }
     let report = report_panels(&mut s, &[cabinet, cabinet]);
     assert_eq!(report["lines"], json!([]));
+    assert_eq!(report["ready"], false);
     let codes: Vec<_> = report["diagnostics"]
         .as_array()
         .unwrap()
@@ -2480,6 +2491,7 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
         report_panels(&mut s, &[third, first]),
         json!({
             "diagnostics": [],
+            "ready": true,
             "lines": [
                 notched(line("Side", 4, 34.5, 23.25, "Front", &[1, 3]), 4.0, 3.0),
                 line("Bottom", 2, 22.5, 23.25, "Front", &[1, 3]),
@@ -2495,15 +2507,36 @@ fn report_panels_merges_the_chosen_cabinets_numbered_across_the_job_in_creation_
 }
 
 #[test]
-fn report_panels_stores_and_journals_nothing() {
+fn report_panels_tracks_correction_and_undo_without_changing_the_job() {
     let mut s = job_session();
-    let cab = base_cabinet(&mut s);
+    let valid = base_cabinet(&mut s);
+    let shallow = base_cabinet(&mut s);
+    let depth = |s: &mut Session, value| {
+        s.execute(
+            "cabinet.set",
+            json!({"id": shallow, "key": "size.depth", "value": inches(value)}),
+        )
+        .unwrap();
+    };
+    depth(&mut s, 8.0);
+    let both = [valid, shallow];
     let (before, revision, journal) = (s.document().clone(), s.revision(), s.journal.clone());
-    report_panels(&mut s, &[cab]);
+    let blocked = report_panels(&mut s, &both);
+    assert_eq!(blocked["ready"], false);
+    assert_eq!(
+        blocked["diagnostics"][0]["code"],
+        "stretcher_depth_conflict"
+    );
+    assert_eq!(blocked["diagnostics"][0]["cabinet"], json!(shallow));
+    assert_eq!(report_panels(&mut s, &[valid])["ready"], true);
     assert_eq!(s.document(), &before);
     assert_eq!(s.revision(), revision);
     assert_eq!(s.journal, journal);
-    assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
+
+    depth(&mut s, 8.75);
+    assert_eq!(report_panels(&mut s, &both)["ready"], true);
+    s.undo().unwrap();
+    assert_eq!(report_panels(&mut s, &both), blocked);
 }
 
 #[test]

@@ -22,8 +22,57 @@ pub struct PanelDiagnostic {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PanelReport {
-    pub lines: Vec<PanelLine>,
-    pub diagnostics: Vec<PanelDiagnostic>,
+    lines: Vec<PanelLine>,
+    diagnostics: Vec<PanelDiagnostic>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PanelBlock<'a> {
+    EmptySelection,
+    Diagnostics(Vec<&'a PanelDiagnostic>),
+}
+
+impl PanelReport {
+    /// Preview rows can be incomplete or impossible to assemble.
+    pub fn preview(&self) -> &[PanelLine] {
+        &self.lines
+    }
+
+    pub fn diagnostics(&self) -> &[PanelDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// All selected panels or the reasons to withhold them. Hardware fit is separate.
+    pub fn checked_lines(&self) -> Result<&[PanelLine], PanelBlock<'_>> {
+        let blockers: Vec<_> = self
+            .diagnostics
+            .iter()
+            .filter(|entry| {
+                use Diagnostic::*;
+                match entry.diagnostic {
+                    UnknownTop(_)
+                    | PartTooSmall { .. }
+                    | OpeningStackDoesNotFit
+                    | ShelfStackDoesNotFit
+                    | StretcherDepthConflict { .. }
+                    | ToeReachesCabinetHeight
+                    | ToeSetbackTooDeep { .. }
+                    | CarcassHeightConflict { .. } => true,
+                    WideDoor
+                    | DoorAboveHingeRange { .. }
+                    | NoDrawerSlideFits
+                    | DrawerBoxDoesNotFit => false,
+                }
+            })
+            .collect();
+        if !blockers.is_empty() {
+            Err(PanelBlock::Diagnostics(blockers))
+        } else if self.lines.is_empty() {
+            Err(PanelBlock::EmptySelection)
+        } else {
+            Ok(&self.lines)
+        }
+    }
 }
 
 /// Collect diagnostics from the selected cabinets, even when no parts survive.
