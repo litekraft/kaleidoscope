@@ -39,6 +39,7 @@ impl Kaleidoscope {
     /// `db` is `None` when the OS gives the app nowhere to keep data.
     pub fn new(cc: &eframe::CreationContext, logo: &egui::IconData, db: Option<PathBuf>) -> Self {
         let ctx = &cc.egui_ctx;
+        ctx.options_mut(|options| options.zoom_with_keyboard = false);
         theme::apply(ctx);
         Self {
             logo: ctx.load_texture("logo", ink_mask(logo), egui::TextureOptions::LINEAR),
