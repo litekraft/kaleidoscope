@@ -1,10 +1,54 @@
 use kaleidoscope_core::Length;
-use kaleidoscope_model::{Band, Notch, Part, PartName};
+use kaleidoscope_doc::EntityId;
+use kaleidoscope_model::{Band, Cabinet, Notch, Part, PartName, layout};
 
-use crate::{PanelLine, panel_lines};
+use crate::{PanelBlock, PanelLine, panel_lines, panel_report};
 
 fn inches(v: f64) -> Length {
     Length::from_inches_f64(v).unwrap()
+}
+
+#[test]
+fn checked_panels_withhold_the_entire_selection_and_keep_each_reason() {
+    let base = Cabinet::from_template(&kaleidoscope_library::cabinet_templates().unwrap()[0]);
+    let mut broken = base.clone();
+    broken.spec.top = "unknown".into();
+    broken.spec.toe.setback = inches(25.0);
+    let mut short = base.clone();
+    short.spec.size.height = inches(5.5) - Length::from_nm(1);
+    short.spec.shelves = 0;
+    let valid = EntityId::from_u128(1);
+    let invalid = EntityId::from_u128(2);
+    let low = EntityId::from_u128(3);
+    let cabinets = [(valid, base), (invalid, broken), (low, short)].into();
+    let placed = layout(&cabinets, &Default::default());
+    let report = panel_report(&placed);
+    assert!(
+        report
+            .preview()
+            .contains(&line("Bottom", 3, 22.5, 23.25, "Front", &[1, 2, 3]))
+    );
+    let Err(PanelBlock::Diagnostics(reasons)) = report.checked_lines() else {
+        panic!("expected panel blockers");
+    };
+    assert_eq!(
+        reasons
+            .iter()
+            .map(|r| (r.cabinet, r.diagnostic.code()))
+            .collect::<Vec<_>>(),
+        [
+            (invalid, "unknown_top"),
+            (invalid, "toe_setback_too_deep"),
+            (low, "carcass_height_conflict")
+        ]
+    );
+
+    let subset = panel_report(&placed[..1]);
+    assert_eq!(subset.checked_lines(), Ok(subset.preview()));
+    assert_eq!(
+        panel_report([]).checked_lines(),
+        Err(PanelBlock::EmptySelection)
+    );
 }
 
 /// Length and width in inches.

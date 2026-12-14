@@ -70,7 +70,7 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let placed = layout(&cabinets, &openings);
     let report = panel_report(placed.iter().filter(|c| p.ids.contains(&c.id)));
     let diagnostics: Vec<_> = report
-        .diagnostics
+        .diagnostics()
         .iter()
         .map(|entry| {
             json!({
@@ -81,5 +81,9 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             })
         })
         .collect();
-    Ok(json!({"lines": report.lines, "diagnostics": diagnostics}))
+    Ok(json!({
+        "lines": report.preview(),
+        "diagnostics": diagnostics,
+        "ready": report.checked_lines().is_ok(),
+    }))
 }
