@@ -12,23 +12,27 @@ These are a design and two cabinet kits, not a survey of built condos. Neither k
 
 ## Proposed reference job: 11 cabinets, no island
 
-Keep the two short legs and range opening from the IKEA L. Substitute ordinary rectangular boxes and a closed corner for the corner cabinet. Extend the legs to fit a dishwasher, fridge, pantry and a clear 36″ prep counter beside the sink. No carousel, custom appliance fronts or specialty organizers. The aim is to put groceries away, prep, cook and load the dishwasher without relying on an island.
+Keep the two short legs and range opening from the IKEA L. Extend the legs to fit a dishwasher, fridge, pantry and a clear 36″ prep counter beside the sink.
+
+**Owner requirement:** build a real L-shaped corner base with usable storage on both legs. Use a two-leaf folding front like a traditional lazy Susan cabinet: one leaf hinges to the case, the other to the first leaf. Neither a dead corner nor a blind box with one access door qualifies. The proposed first interior uses an L-shaped shelf; a rotating tray is a separate choice.
+
+**Proposed layout:** pair the base with a smaller L-shaped corner upper. Each corner cabinet appears on both walls below but counts as one cabinet. The aim is to put groceries away, prep, cook and load the dishwasher without relying on an island.
 
 Read each row **from the inside corner outward**, in inches. Both outer ends are open. Widths include the corner once along each axis; the two rows on a wall cover the same length.
 
 | Wall | Floor | Above |
 | --- | --- | --- |
-| A · 135″ (11′3″) | 27 corner · 36 three drawers · 30 sink base · 24 dishwasher · 18 pantry | 15 corner · 24 + 24 prep uppers · 30 sink upper · 24 dish upper · 18 pantry |
-| B · 120″ (10′) | 27 corner · 15 door base · 30 range · 15 drawer over door · 33 fridge bay | 15 corner · 27 upper · 30 hood space · 15 upper · 33 clear |
+| A · 144″ (12′) | 36 corner · 36 three drawers · 30 sink base · 24 dishwasher · 18 pantry | 24 corner · 24 + 24 prep uppers · 30 clear over sink · 24 dish upper · 18 pantry |
+| B · 129″ (10′9″) | 36 corner · 15 door base · 30 range · 15 drawer over door · 33 fridge bay | 24 corner · 27 upper · 30 hood space · 15 clear · 33 clear above fridge |
 
-- Four bases, six uppers, one tall pantry. Use paired doors on the sink and uppers over 18″, single doors elsewhere, two stacked single doors on the pantry. No shelves under the sink or in the drawer bank; one per other base, two per upper, four in the pantry.
-- Bases 34½″ high × 24″ deep with two stretchers; pantry 84″ × 24″. Use a 4″ toe recessed 3″. Uppers 30″ × 12″ starting 54″ off the floor. Close the unused corner with 3″ fillers on each leg beyond the 24″ base and 12″ upper depths. Check adjacent pulls and drawer travel at the turn.
-- Counter 25½″ deep, finished at 36″ high. A: 0–117″, continuous over the dishwasher, with sink cutout. B: 0–42″ and 72–87″. Count the shared corner only once and support the void. The range has 15″ of landing space on each side beyond the corner allowance.
+- Five bases, five uppers, one tall pantry. Use folding fronts on both corners, paired doors on the sink and straight uppers, single doors on the remaining door bases and two stacked single doors on the pantry. No shelves under the sink or in the drawer bank; one per other base, two per upper, four in the pantry.
+- Bases 34½″ high × 24″ deep with two stretchers; pantry 84″ × 24″. Use a 4″ toe recessed 3″. Uppers 30″ × 12″ starting 54″ off the floor. The corner base occupies 36″ along each wall with 24″-deep legs; the upper occupies 24″ each way with 12″-deep legs. Each leaves two nominal 12″ front spans before reveals and hinge allowances. Size the leaves against the selected hardware, not as a flat pair of doors.
+- Counter 25½″ deep, finished at 36″ high. A: 0–126″, continuous over the dishwasher, with sink cutout. B: 0–51″ and 81–96″. Count the shared corner only once. The range has 15″ of landing space on each side beyond the corner allowance.
 - These are design allowances, not installation dimensions. Verify appliance openings, ventilation, door swings, sink bowl and stretcher clearance, services, counter supports and fillers against selected products and the site before building. Appliance spaces are not cabinets or cut parts.
 
 ## How to know the job works
 
-1. Start with A alone. Check the dishwasher space stays empty below the counter and the pantry occupies both levels. Add B for the full test: the counter turns once, no boxes overlap, and the range and fridge spaces stay clear. One wall alone cannot prove this.
-2. Independently tally the 15″ door base and 15″ upper from the [construction and hardware rules](../decisions.md#2026-11-08-how-the-mvp-cabinet-is-built), not from exported rows. With the current example stock, the base has nine panels including two stretchers and a toe, the upper eight including two shelves. Each needs two hinges, two plates and a pull; expect four pins below and eight above. Check three slide pairs in the prep bank and one beside the range. Use the prep bank bottom meeting its sides for the blind dado test; [#222](https://github.com/litekraft/kaleidoscope/issues/222) decides the joint dimensions.
-3. Record baseline pieces. Remove one shelf from the 15″ upper: both outputs must lose exactly that shelf and the hardware list four pins. Undo, save, close and reopen. Capture the whole L with plain light fronts, simple pulls and the appliance spaces visible.
+1. Start with the straight portion of A. Check the dishwasher space stays empty below the counter and the pantry occupies both levels. Add both corners and B for the full test. Check that the counter turns once, the range and fridge spaces stay clear, and both folding fronts open far enough to reach both legs without hitting neighboring pulls. Check adjacent drawers with the fronts closed. Each corner must own its shaped parts and both hinge types exactly once in the job and relevant lists. One wall alone cannot prove this.
+2. Independently tally the 15″ door base and 24″ dish upper from the [construction and hardware rules](../decisions.md#2026-11-08-how-the-mvp-cabinet-is-built), not from exported rows. With the current example stock, the base has nine panels including two stretchers and a toe, the upper nine including two shelves and two doors. Expect two hinges, two plates, one pull and four pins below; four hinges, four plates, two pulls and eight pins above. Check three slide pairs in the prep bank and one beside the range. Use the prep bank bottom meeting its sides for the blind dado test; [#222](https://github.com/litekraft/kaleidoscope/issues/222) decides the joint dimensions.
+3. Record baseline pieces. Remove one shelf from the 24″ dish upper: both outputs must lose exactly that shelf and the hardware list four pins. Undo, save, close and reopen. Capture the whole L with plain light fronts, simple pulls and the appliance spaces visible.
 4. Generate both saw and CNC handoffs from that reopened job. Match every physical panel back to the baseline, including identical shelves and both sides of the dado joint. Reject missing, duplicate or stale pieces, unexplained size differences or lost machining. A good screenshot alone is not a pass.
