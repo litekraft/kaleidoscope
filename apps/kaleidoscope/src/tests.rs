@@ -108,6 +108,18 @@ fn the_top_bar_switches_views() {
 }
 
 #[test]
+fn zoom_shortcuts_leave_the_ui_at_native_display_scale() {
+    let mut app = build_app(
+        Harness::builder().with_pixels_per_point(1.25),
+        PathBuf::from(":memory:"),
+    );
+    for key in [Key::Plus, Key::Equals, Key::Minus] {
+        press(&mut app, Modifiers::COMMAND, key);
+        assert_eq!(app.ctx.pixels_per_point(), 1.25);
+    }
+}
+
+#[test]
 fn the_job_name_stays_centered_and_clear_of_the_scrollbar_in_both_themes() {
     use eframe::egui::Theme;
     let mut app = app();
@@ -1176,7 +1188,12 @@ fn blocked_and_cancelled_handle_drags_keep_the_camera_and_cabinet_in_place() {
 fn move_handle_preserves_camera_gestures() {
     let (db, before, _) = placement_kitchen();
     let mut store = Store::open(&db.0).unwrap();
-    let mut app = build_app(Harness::builder().with_max_steps(12), db.0.clone());
+    let mut app = build_app(
+        Harness::builder()
+            .with_max_steps(12)
+            .with_pixels_per_point(1.25),
+        db.0.clone(),
+    );
     click(&mut app, PLACEMENT_KITCHEN);
     select(&mut app, MOVING_CABINET);
 
@@ -1191,6 +1208,7 @@ fn move_handle_preserves_camera_gestures() {
     });
     app.run();
     assert_ne!(move_handle(&app), start, "wheel over the handle zooms");
+    assert_eq!(app.ctx.pixels_per_point(), 1.25);
 
     let start = move_handle(&app);
     drag_pointer(&mut app, start, None);
