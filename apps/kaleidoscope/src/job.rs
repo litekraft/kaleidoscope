@@ -208,6 +208,7 @@ impl OpenJob {
             })
             .unzip();
         let view_selection = ViewSelection {
+            wall_length: job.room.wall_length,
             cabinets: current_placed
                 .iter()
                 .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))

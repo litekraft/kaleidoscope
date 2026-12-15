@@ -30,6 +30,7 @@ use crate::theme::SPACE_4;
 
 #[derive(Default)]
 pub(super) struct Selection {
+    pub(super) wall_length: Option<Length>,
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
     pub(super) preview: Option<Placement>,
@@ -74,6 +75,8 @@ struct Scene {
     room: [Instance; 2],
     /// Soft shadows cast by each contiguous cabinet group.
     shadows: Vec<Instance>,
+    /// No edge pass: adjacent rectangles of different depths must look seamless.
+    countertops: Vec<Instance>,
     /// Every part of every cabinet.
     parts: Vec<Instance>,
     outline: Option<Outline>,
@@ -93,6 +96,18 @@ fn furnish(
         &Selection::default(),
         Color32::TRANSPARENT,
     )
+}
+
+fn countertops(placed: &[Placed<'_>], wall_length: Option<Length>) -> Vec<Instance> {
+    kaleidoscope_model::countertops(placed, wall_length)
+        .into_iter()
+        .map(|b| Instance {
+            min: b.min.map(inches),
+            size: b.size.map(inches),
+            face: [0.76, 0.73, 0.69, 1.0],
+            edge: [0.0; 4],
+        })
+        .collect()
 }
 
 fn collapsed(bounds: Bounds) -> Bounds {
@@ -750,6 +765,7 @@ impl View3d {
                     view_proj,
                     room,
                     shadows,
+                    countertops: countertops(&placed, selection.wall_length),
                     parts,
                     outline: selection
                         .preview
@@ -1043,6 +1059,7 @@ mod tests {
             view_proj: framing.view_proj(camera),
             room,
             shadows,
+            countertops: countertops(&layout(cabinets, openings), None),
             parts,
             outline: None,
         }
@@ -1056,6 +1073,24 @@ mod tests {
             Theme::Light,
             &Camera::default(),
         )
+    }
+
+    #[test]
+    fn a_depth_edit_steps_the_surface_without_adding_outlined_cabinet_parts() {
+        let mut cabinets = kitchen([base(), at_x(base(), 24.0)]);
+        let before = scene(&cabinets);
+        assert_eq!(before.countertops.len(), 1);
+        cabinets.values_mut().next_back().unwrap().spec.size.depth =
+            Length::from_inches_f64(16.0).unwrap();
+        let after = scene(&cabinets);
+        assert_eq!(after.parts.len(), before.parts.len());
+        let [left, right] = after.countertops.as_slice() else {
+            panic!("expected two depths")
+        };
+        assert_eq!(left.min[0] + left.size[0], right.min[0]);
+        assert_eq!(left.min[1], right.min[1]);
+        assert_eq!(left.face, right.face);
+        assert!(left.size[2] > right.size[2]);
     }
 
     #[test]

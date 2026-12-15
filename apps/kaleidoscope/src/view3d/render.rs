@@ -211,6 +211,7 @@ impl Outline {
 /// The view's pipelines, buffers and texture.
 struct Gpu {
     faces: wgpu::RenderPipeline,
+    countertop_faces: wgpu::RenderPipeline,
     see_through_faces: wgpu::RenderPipeline,
     edges: wgpu::RenderPipeline,
     uniforms: wgpu::Buffer,
@@ -392,15 +393,22 @@ impl Gpu {
             })
         };
         // Faces sit a little deeper than their edges, so every edge wins the depth test against its own faces. Depth bias works only on triangles, and a zero clamp keeps it working on GLES.
-        let faces = pipeline(
+        let face_pipeline = |name, bias, write| {
+            pipeline(
+                name,
+                ("vs_face", "fs_face"),
+                wgpu::VertexBufferLayout {
+                    array_stride: size_of::<FaceVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &face_attributes,
+                },
+                Some(wgpu::Face::Back),
+                bias,
+                write,
+            )
+        };
+        let faces = face_pipeline(
             "view3d faces",
-            ("vs_face", "fs_face"),
-            wgpu::VertexBufferLayout {
-                array_stride: size_of::<FaceVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &face_attributes,
-            },
-            Some(wgpu::Face::Back),
             wgpu::DepthBiasState {
                 constant: 4,
                 slope_scale: 2.0,
@@ -408,15 +416,11 @@ impl Gpu {
             },
             true,
         );
-        let see_through_faces = pipeline(
+        // Slope bias would expose the internal vertical face where two depths meet.
+        let countertop_faces =
+            face_pipeline("view3d countertops", wgpu::DepthBiasState::default(), true);
+        let see_through_faces = face_pipeline(
             "view3d see-through faces",
-            ("vs_face", "fs_face"),
-            wgpu::VertexBufferLayout {
-                array_stride: size_of::<FaceVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &face_attributes,
-            },
-            Some(wgpu::Face::Back),
             wgpu::DepthBiasState::default(),
             false,
         );
@@ -443,6 +447,7 @@ impl Gpu {
         };
         Gpu {
             faces,
+            countertop_faces,
             see_through_faces,
             edges,
             uniforms,
@@ -497,7 +502,10 @@ impl Gpu {
         let room: &[u8] = bytemuck::cast_slice(&scene.room);
         let shadows: &[u8] = bytemuck::cast_slice(&scene.shadows);
         let parts: &[u8] = bytemuck::cast_slice(&scene.parts);
-        let outline_offset = (room.len() + shadows.len() + parts.len()) as u64;
+        let tops: &[u8] = bytemuck::cast_slice(&scene.countertops);
+        let tops_offset = (room.len() + shadows.len()) as u64;
+        let parts_offset = tops_offset + tops.len() as u64;
+        let outline_offset = parts_offset + parts.len() as u64;
         let needed = outline_offset
             + scene
                 .outline
@@ -510,8 +518,11 @@ impl Gpu {
         if !shadows.is_empty() {
             queue.write_buffer(&self.instances, room.len() as u64, shadows);
         }
+        if !tops.is_empty() {
+            queue.write_buffer(&self.instances, tops_offset, tops);
+        }
         if !parts.is_empty() {
-            queue.write_buffer(&self.instances, (room.len() + shadows.len()) as u64, parts);
+            queue.write_buffer(&self.instances, parts_offset, parts);
         }
         if let Some(outline) = &scene.outline {
             queue.write_buffer(
@@ -551,9 +562,9 @@ impl Gpu {
                 }),
                 ..Default::default()
             });
-            // The room comes first in the buffer, and only the parts after it have edges.
-            let first_shadow = scene.room.len() as u32;
-            let first_part = first_shadow + scene.shadows.len() as u32;
+            // Room, shadows and continuous countertop surfaces have no box outlines.
+            let first_top = (scene.room.len() + scene.shadows.len()) as u32;
+            let first_part = first_top + scene.countertops.len() as u32;
             let opaque_parts = scene
                 .parts
                 .iter()
@@ -566,7 +577,13 @@ impl Gpu {
             pass.set_pipeline(&self.faces);
             pass.set_vertex_buffer(0, self.face_vertices.slice(..));
             pass.set_index_buffer(self.face_indices.slice(..), wgpu::IndexFormat::Uint16);
-            pass.draw_indexed(0..self.face_index_count, 0, 0..first_transparent);
+            pass.draw_indexed(0..self.face_index_count, 0, 0..first_top);
+            if first_top < first_part {
+                pass.set_pipeline(&self.countertop_faces);
+                pass.draw_indexed(0..self.face_index_count, 0, first_top..first_part);
+                pass.set_pipeline(&self.faces);
+            }
+            pass.draw_indexed(0..self.face_index_count, 0, first_part..first_transparent);
             pass.set_pipeline(&self.edges);
             pass.set_vertex_buffer(0, self.edge_vertices.slice(..));
             pass.draw(0..self.edge_vertex_count, first_part..first_transparent);
