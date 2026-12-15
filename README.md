@@ -8,7 +8,7 @@ Kaleidoscope is a native Rust app for cabinet and furniture makers, free to use,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/kitchen-dark.webp">
-  <img src="docs/images/kitchen.webp" alt="Kaleidoscope showing a one-wall cabinet layout with 3D door and drawer pulls. The sink base is selected in lavender, with its dimensions shown in the inspector.">
+  <img src="docs/images/kitchen.webp" alt="Kaleidoscope showing a continuous countertop across three base cabinets beside a tall pantry. The sink base is selected, with its dimensions shown in the inspector.">
 </picture>
 
 *Cabinetry-only study inspired by [IKEA KNOXHULT](https://www.ikea.com/us/en/p/knoxhult-kitchen-white-s39581917/): a tall pantry, three bases, and three wall cabinets adapted to one continuous run. Not a complete kitchen or an installation plan.*
