@@ -30,6 +30,7 @@ use crate::theme::SPACE_4;
 
 #[derive(Default)]
 pub(super) struct Selection {
+    pub(super) wall_length: Option<Length>,
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
     pub(super) preview: Option<Placement>,
@@ -74,6 +75,8 @@ struct Scene {
     room: [Instance; 2],
     /// Soft shadows cast by each contiguous cabinet group.
     shadows: Vec<Instance>,
+    /// No edge pass: adjacent rectangles of different depths must look seamless.
+    countertops: Vec<Instance>,
     /// Every part of every cabinet.
     parts: Vec<Instance>,
     outline: Option<Outline>,
@@ -93,6 +96,28 @@ fn furnish(
         &Selection::default(),
         Color32::TRANSPARENT,
     )
+}
+
+impl Selection {
+    fn inspected_box(&self) -> Option<EntityId> {
+        match self.focus {
+            Some(SelectionFocus::Part(_, PartName::Door | PartName::DrawerFront)) => None,
+            Some(SelectionFocus::Part(id, _)) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+fn countertops(placed: &[Placed<'_>], selection: &Selection) -> Vec<Instance> {
+    kaleidoscope_model::countertops(placed, selection.wall_length, selection.inspected_box())
+        .into_iter()
+        .map(|b| Instance {
+            min: b.min.map(inches),
+            size: b.size.map(inches),
+            face: [0.76, 0.73, 0.69, 1.0],
+            edge: [0.0; 4],
+        })
+        .collect()
 }
 
 fn collapsed(bounds: Bounds) -> Bounds {
@@ -200,8 +225,7 @@ fn furnish_at(
         } else {
             tint(front, 0.36, 0.15)
         };
-        let see_through = selected_name
-            .is_some_and(|name| !matches!(name, PartName::Door | PartName::DrawerFront));
+        let see_through = selection.inspected_box() == Some(cabinet.id);
         let carcass = cabinet.part_boxes.iter().map(|b| {
             let (face, edge) = if selected_name == Some(b.part) {
                 (accent, accent)
@@ -750,6 +774,7 @@ impl View3d {
                     view_proj,
                     room,
                     shadows,
+                    countertops: countertops(&placed, selection),
                     parts,
                     outline: selection
                         .preview
@@ -1043,6 +1068,7 @@ mod tests {
             view_proj: framing.view_proj(camera),
             room,
             shadows,
+            countertops: countertops(&layout(cabinets, openings), &Selection::default()),
             parts,
             outline: None,
         }
@@ -1056,6 +1082,70 @@ mod tests {
             Theme::Light,
             &Camera::default(),
         )
+    }
+
+    #[test]
+    fn rendered_countertop_is_seamless_and_opens_only_over_the_inspected_box() {
+        let Some(render_state) = crate::tests::test_render_state() else {
+            return;
+        };
+        let renderer =
+            egui_kittest::wgpu::WgpuTestRenderer::from_render_state(render_state.clone());
+        let mut shallow = at_x(base(), 48.0);
+        shallow.spec.size.depth = Length::from_inches_f64(16.0).unwrap();
+        let cabinets = kitchen([base(), at_x(base(), 24.0), shallow]);
+        let id = EntityId::from_u128(2);
+        let mut app = Harness::builder()
+            .with_size(vec2(1000.0, 760.0))
+            .renderer(renderer)
+            .build_ui_state(
+                move |ui, (view, selection): &mut (View3d, Selection)| {
+                    ui.style_mut().visuals.selection.stroke.color = Color32::MAGENTA;
+                    view.ui(
+                        ui,
+                        Some(&render_state),
+                        &cabinets,
+                        &BTreeMap::new(),
+                        selection,
+                    );
+                },
+                (
+                    View3d::default(),
+                    Selection {
+                        cabinets: [id].into(),
+                        ..Selection::default()
+                    },
+                ),
+            );
+        app.run();
+        let viewport = app.get_by_label("3D view").rect();
+        let view = &app.state().0;
+        let matrix = view.camera.framing.unwrap().view_proj(&view.camera.pose);
+        let pixel = |point| {
+            let ndc = matrix.project_point3(point);
+            let p = viewport.center() + viewport.size() * vec2(ndc.x, -ndc.y) * 0.5;
+            (p.x as u32, p.y as u32)
+        };
+        let surface = |x| pixel(Vec3::new(x, 34.5 + 38.0 / 25.4, 9.0));
+        let image = app.render().unwrap();
+        let (x, y) = surface(48.0);
+        let stone = *image.get_pixel(x - 6, y);
+        // Sample both sides and the joint itself. A biased internal face leaves a hairline.
+        for px in x - 6..=x + 6 {
+            assert_eq!(*image.get_pixel(px, y), stone, "depth step at {px},{y}");
+        }
+        let (left_x, left_y) = surface(12.0);
+        assert_eq!(*image.get_pixel(left_x, left_y), stone);
+        let (rx, ry) = pixel(Vec3::new(36.0, 34.5, 2.75));
+        assert_eq!(*image.get_pixel(rx, ry), stone);
+        app.state_mut().1.focus = Some(SelectionFocus::Part(id, PartName::RearStretcher));
+        app.run();
+        let inspected = app.render().unwrap();
+        assert_eq!(inspected.get_pixel(rx, ry).0, Color32::MAGENTA.to_array());
+        assert_eq!(*inspected.get_pixel(left_x, left_y), stone);
+        app.state_mut().1.focus = None;
+        app.run();
+        assert_eq!(*app.render().unwrap().get_pixel(rx, ry), stone);
     }
 
     #[test]

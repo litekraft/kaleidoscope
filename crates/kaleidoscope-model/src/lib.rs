@@ -21,7 +21,7 @@ pub use diagnostic::{Diagnostic, DiagnosticTarget};
 pub use fronts::FrontBox;
 pub use hardware::{DrawerFit, HardwareFit};
 pub use job::{JOB, Job, JobFields, ReadError, Status};
-pub use layout::{Bounds, Placed, Run, layout};
+pub use layout::{Bounds, Placed, Run, countertops, layout};
 pub use opening::{OPENING, Opening, OpeningSpec};
 pub use parts::{Band, Notch, Part, PartBox, PartName, Parts};
 pub use position::Position;

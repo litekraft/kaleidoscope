@@ -164,6 +164,59 @@ pub fn layout<'a>(
         .collect()
 }
 
+/// Display-only rectangles of countertop. Touching rectangles at the same elevation
+/// form a single surface, including where its front edge steps in or out.
+/// An uncovered cabinet still bounds its neighbours, so inspection never adds overhangs.
+pub fn countertops(
+    placed: &[Placed<'_>],
+    wall_length: Option<Length>,
+    uncovered: Option<EntityId>,
+) -> Vec<Bounds> {
+    const THICKNESS: Length = Length::from_nm(38_000_000);
+    const FRONT: Length = Length::from_nm(20_000_000);
+    const END: Length = Length::from_nm(10_000_000);
+    let mut floor: Vec<_> = placed
+        .iter()
+        .filter(|p| p.run == Run::Base && p.bounds.size[0] > Length::ZERO)
+        .collect();
+    floor.sort_by_key(|p| p.bounds.min[0]);
+    let mut tops: Vec<Bounds> = Vec::new();
+    for (i, p) in floor.iter().enumerate() {
+        if p.cabinet.spec.cabinet_type != "base" || uncovered == Some(p.id) {
+            continue;
+        }
+        let [x, y, z] = p.bounds.min;
+        let [_, height, depth] = p.bounds.size;
+        // Only the outer ends of the whole floor row may project. Leave gaps clear.
+        let left = if i == 0 {
+            (x - END).max(Length::ZERO)
+        } else {
+            x
+        };
+        let mut right = p.bounds.right();
+        if i + 1 == floor.len() {
+            let overhang = wall_length.map_or(END, |end| (end - right).clamp(Length::ZERO, END));
+            right = right + overhang;
+        }
+        let top = y + height;
+        let reach = depth + crate::parts::T + FRONT;
+        if let Some(last) = tops.last_mut()
+            && last.right() == left
+            && last.min[1] == top
+            && last.min[2] == z
+            && last.size[2] == reach
+        {
+            last.size[0] = right - last.min[0];
+        } else {
+            tops.push(Bounds {
+                min: [left, top, z],
+                size: [right - left, THICKNESS, reach],
+            });
+        }
+    }
+    tops
+}
+
 /// Inside width, depth, floor and ceiling, in room coordinates.
 fn interior(bounds: Bounds, toe_height: Length) -> [Length; 4] {
     use crate::parts::T;
@@ -228,6 +281,56 @@ mod tests {
     /// Cabinets keyed 1, 2, 3… in the order given, which is creation order.
     fn created(cabinets: impl IntoIterator<Item = Cabinet>) -> BTreeMap<EntityId, Cabinet> {
         (1..).map(EntityId::from_u128).zip(cabinets).collect()
+    }
+
+    #[test]
+    fn countertops_merge_in_wall_order_and_step_without_losing_front_overhang() {
+        let mut shallow = cabinet("base", 18., 34., [48., 0., 0.]);
+        shallow.spec.size.depth = inches(16.);
+        let units = created([
+            shallow,
+            cabinet("base", 24., 34., [24., 0., 0.]),
+            cabinet("base", 24., 34., [0., 0., 0.]),
+            cabinet("wall", 24., 30., [80., 54., 0.]),
+        ]);
+        let placed = layout(&units, &BTreeMap::new());
+        let tops = countertops(&placed, None, None);
+        let mm = |n| Length::from_mm(n).unwrap();
+        assert_eq!(
+            tops,
+            [
+                Bounds {
+                    min: [inches(0.), inches(34.), inches(0.)],
+                    size: [inches(48.), mm(38), inches(24.75) + mm(20)]
+                },
+                Bounds {
+                    min: [inches(48.), inches(34.), inches(0.)],
+                    size: [inches(18.) + mm(10), mm(38), inches(16.75) + mm(20)]
+                }
+            ]
+        );
+        assert_eq!(
+            countertops(&placed, Some(inches(66.)), None)[1].right(),
+            inches(66.)
+        );
+    }
+
+    #[test]
+    fn countertops_preserve_gaps_height_changes_and_tall_boundaries() {
+        let units = created([
+            cabinet("base", 24., 34., [1., 0., 0.]),
+            cabinet("base", 24., 34., [26., 0., 0.]),
+            cabinet("base", 24., 42., [50., 0., 0.]),
+            cabinet("tall", 24., 84., [74., 0., 0.]),
+        ]);
+        let tops = countertops(&layout(&units, &BTreeMap::new()), None, None);
+        assert_eq!(tops.len(), 3);
+        assert_eq!(tops[0].min[0], inches(1.) - Length::from_mm(10).unwrap());
+        assert_eq!(tops[0].right(), inches(25.));
+        assert_eq!(tops[1].min[0], inches(26.));
+        assert_eq!(tops[1].right(), inches(50.));
+        assert_eq!(tops[2].min[1], inches(42.));
+        assert_eq!(tops[2].right(), inches(74.));
     }
 
     #[test]
