@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Countertop A · One-wall study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#233d38;background:#f7f6f1;font:15px system-ui}canvas{display:block;width:100vw;height:100dvh;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}header,footer{position:fixed;left:4%;right:4%;pointer-events:none}header{top:5%}small{font:bold 12px monospace;letter-spacing:2px;color:#427364}h1{font-size:clamp(22px,3vw,38px);letter-spacing:-.05em;margin:6px 0}p{margin:5px 0;color:#52635f}footer{bottom:4%;text-align:center}button{pointer-events:auto;border:none;border-radius:20px;color:inherit;background:white;padding:9px 14px;margin:2px;cursor:pointer;font:inherit;box-shadow:0 1px 5px #26362e18}button:hover,button.active{background:#234f46;color:white}#note{display:inline-block;background:#f7f6f1e8;padding:6px 12px;border-radius:8px} @media(max-width:750px){body{font-size:12px}button{padding:6px 8px}}
+</style>
+<canvas></canvas>
+<header><small>KALEIDOSCOPE / PROTOTYPE A</small><h1>One wall, five transitions</h1><p>38 mm stone · 20 mm past fronts · 10 mm at open ends</p></header>
+<footer><div id="note"></div><nav></nav><p>Drag to orbit · Scroll to zoom · Shift-drag to pan · Double-click to reset</p></footer>
+<script>
+// Throwaway visual study. Coordinates in mm: along wall, above floor, out from wall.
+const canvas=document.querySelector('canvas'), c=canvas.getContext('2d');
+const units=[];let end=0;
+function add(w,h=870,d=560,tall=false){units.push({x:end,w,h,d,tall});end+=w}
+add(450);add(800);add(500);end+=600;add(600);add(450);add(600,1080);add(800,1080);add(600,1080,380);add(450,1080,380);add(600,2150,560,true);add(800);add(450);
+const slabs=[];
+for(const u of units){if(u.tall)continue;const last=slabs.at(-1);
+ if(!last || last.right!==u.x || last.h!==u.h){
+  slabs.push({x:u.x,right:u.x+u.w,h:u.h,banks:[{...u}]});continue;
+ }
+ last.right+=u.w;
+ if(last.banks.at(-1).d===u.d) last.banks.at(-1).w+=u.w;
+ else last.banks.push({...u});
+}
+function countertop({x,right,h,banks}){
+ const L=x===0?-10:x,R=right===end?end+10:right,Y=h+38;
+ const outline=[[L,Y,0]];
+ for(const b of banks){
+  outline.push([Math.max(L,b.x===0?L:b.x),Y,b.d+38],[b.x+b.w===right?R:b.x+b.w,Y,b.d+38]);
+ }
+ outline.push([R,Y,0]);
+ for(let i=1;i<outline.length;i++){
+  const a=outline[i-1],b=outline[i],side=a[0]===b[0];
+  if(side && (b[2]-a[2])*yaw>=0)continue;
+  face([a,b,[b[0],h,b[2]],[a[0],h,a[2]]],stone[side?1:0],'#867f74');
+ }
+ face(outline,stone[2],'#867f74');
+}
+const views=[['Full wall',end/2,0,'7.7 m wall · 12 cabinets · 4 continuous tops'],['1  Continuous',880,-.38,'Three bases share one top. The left end projects 10 mm.'],['2  Gap',2050,.25,'600 mm clear opening. Both edges stop flush.'],['3  Height',3400,-.38,'870 → 1,080 mm · Separate tops meet the step.'],['4  Depth',4800,.48,'560 → 380 mm carcasses · One seamless top steps back 180 mm.'],['5  Tall unit',6150,-.24,'No top on the tall unit. Both neighbouring tops stop at its sides.'],['Right end',7660,.55,'10 mm side overhang · 20 mm beyond the closed door.']];
+let yaw,pitch,zoom,fx,fy,panX,panY,W,H,s;
+function view(i){const v=views[i];yaw=i?v[2]:-.21;pitch=i?.47:.39;zoom=i?3:1;fx=v[1];fy=i?910:1000;panX=panY=0;
+ document.querySelector('#note').textContent=v[3];document.querySelectorAll('button').forEach((b,j)=>b.classList.toggle('active',i===j));draw()}
+views.forEach(([name],i)=>{let b=document.createElement('button');b.textContent=name;b.onclick=()=>view(i);document.querySelector('nav').append(b)});
+function project(x,y,z){x-=fx;z-=300;return [W/2+panX+s*(x*Math.cos(yaw)-z*Math.sin(yaw)),H*.49+panY+s*((fy-y)*Math.cos(pitch)+(z*Math.cos(yaw)+x*Math.sin(yaw))*Math.sin(pitch))]}
+function face(points,color,line){c.beginPath();for(const p of points)c.lineTo(...project(...p));c.closePath();c.fillStyle=color;c.fill();if(line){c.strokeStyle=line;c.lineWidth=.65;c.stroke()}}
+const green=['#75978e','#53796f','#a3b9af'],stone=['#b3a99d','#998f84','#ded8ce'],dark=['#374844','#273730','#53605b'];
+function box(x,y,z,w,h,d,p,edge){let X=x+w,Y=y+h,Z=z+d,a=yaw>0?X:x;
+ face([[a,y,z],[a,Y,z],[a,Y,Z],[a,y,Z]],p[1],edge);
+ face([[x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z]],p[0],edge);
+ face([[x,Y,z],[X,Y,z],[X,Y,Z],[x,Y,Z]],p[2],edge)}
+function draw(){W=innerWidth;H=innerHeight;const r=devicePixelRatio;canvas.width=W*r;canvas.height=H*r;c.scale(r,r);s=zoom*Math.min(W/(end+900),H/4400);
+ face([[-30000,0,0],[30000,0,0],[30000,0,15000],[-30000,0,15000]],'#e7e3da');
+ for(let i=-10;i<20;i++)face([[i*900,0,0],[i*900+3,0,0],[i*900+3,0,10000],[i*900,0,10000]],'#d7d3cb');
+ c.shadowColor='#30291d44';c.shadowBlur=95*s;c.shadowOffsetY=18*s;
+ for(const {x,w,d} of units)face([[x,0,0],[x+w,0,0],[x+w,0,d],[x,0,d]],'#8f9186');
+ c.shadowBlur=c.shadowOffsetY=0;
+ const order=a=>yaw>0?a:[...a].reverse();
+ for(const {x,w,h,d,tall} of order(units)){
+ box(x,0,0,w,120,d-65,dark);box(x,120,0,w,h-120,d,['#405d55','#62867c','#90aa9e']);
+ const n=w>650?2:1,b=w/n;
+ for(let j=0;j<n;j++){const a=x+j*b;
+ box(a+2,122,d,b-4,h-124,18,green,'#36594e');
+ box(a+(j?42:b-54),tall?940:h-224,d+18,12,148,28,dark);
+ if(!tall)box(a+2,h-23,d+18,b-4,21,1,['#63877f','#63877f','#63877f']);}
+ // Paint a span after its nearest base, before any closer cabinets.
+ const slab=slabs.find(t=>yaw>0?t.right===x+w:t.x===x);
+ if(slab)countertop(slab);
+ }
+}
+let drag;canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;let dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag=[e.clientX,e.clientY];if(e.shiftKey){panX+=dx;panY+=dy}else{yaw=Math.max(-1.2,Math.min(1.2,yaw-dx*.005));pitch=Math.max(.04,Math.min(1.38,pitch+dy*.005))}draw()};
+canvas.onwheel=e=>{e.preventDefault();const k=Math.min(9,Math.max(.6,zoom*Math.exp(-e.deltaY*.002)))/zoom;panX+=(1-k)*(e.clientX-W/2-panX);panY+=(1-k)*(e.clientY-H*.49-panY);zoom*=k;draw()};canvas.ondblclick=()=>view(0);onresize=draw;view(Number(location.hash.slice(1))||0);
+</script>
