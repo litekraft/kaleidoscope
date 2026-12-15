@@ -166,7 +166,12 @@ pub fn layout<'a>(
 
 /// Display-only rectangles of countertop. Touching rectangles at the same elevation
 /// form a single surface, including where its front edge steps in or out.
-pub fn countertops(placed: &[Placed<'_>], wall_length: Option<Length>) -> Vec<Bounds> {
+/// An uncovered cabinet still bounds its neighbours, so inspection never adds overhangs.
+pub fn countertops(
+    placed: &[Placed<'_>],
+    wall_length: Option<Length>,
+    uncovered: Option<EntityId>,
+) -> Vec<Bounds> {
     const THICKNESS: Length = Length::from_nm(38_000_000);
     const FRONT: Length = Length::from_nm(20_000_000);
     const END: Length = Length::from_nm(10_000_000);
@@ -177,7 +182,7 @@ pub fn countertops(placed: &[Placed<'_>], wall_length: Option<Length>) -> Vec<Bo
     floor.sort_by_key(|p| p.bounds.min[0]);
     let mut tops: Vec<Bounds> = Vec::new();
     for (i, p) in floor.iter().enumerate() {
-        if p.cabinet.spec.cabinet_type != "base" {
+        if p.cabinet.spec.cabinet_type != "base" || uncovered == Some(p.id) {
             continue;
         }
         let [x, y, z] = p.bounds.min;
@@ -289,7 +294,7 @@ mod tests {
             cabinet("wall", 24., 30., [80., 54., 0.]),
         ]);
         let placed = layout(&units, &BTreeMap::new());
-        let tops = countertops(&placed, None);
+        let tops = countertops(&placed, None, None);
         let mm = |n| Length::from_mm(n).unwrap();
         assert_eq!(
             tops,
@@ -305,7 +310,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            countertops(&placed, Some(inches(66.)))[1].right(),
+            countertops(&placed, Some(inches(66.)), None)[1].right(),
             inches(66.)
         );
     }
@@ -318,7 +323,7 @@ mod tests {
             cabinet("base", 24., 42., [50., 0., 0.]),
             cabinet("tall", 24., 84., [74., 0., 0.]),
         ]);
-        let tops = countertops(&layout(&units, &BTreeMap::new()), None);
+        let tops = countertops(&layout(&units, &BTreeMap::new()), None, None);
         assert_eq!(tops.len(), 3);
         assert_eq!(tops[0].min[0], inches(1.) - Length::from_mm(10).unwrap());
         assert_eq!(tops[0].right(), inches(25.));
