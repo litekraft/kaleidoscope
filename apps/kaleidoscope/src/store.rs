@@ -18,7 +18,7 @@ use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{
     Cabinet, Job, JobFields, KITCHEN, Opening, OpeningSpec, Position, Reservation, Room, Run, Spec,
-    Status,
+    Status, Stock,
 };
 use uuid::Uuid;
 
@@ -128,6 +128,7 @@ struct RoomRow {
     id: Uuid,
     name: String,
     wall_length: Option<DbLength>,
+    stock: DbJson<Stock>,
 }
 
 #[derive(Insertable)]
@@ -138,6 +139,7 @@ struct NewRoom<'a> {
     #[diesel(serialize_as = DbUuid)]
     job_id: Uuid,
     name: &'a str,
+    stock: DbJson<Stock>,
 }
 
 #[derive(Queryable, Selectable)]
@@ -326,6 +328,7 @@ impl Store {
                     id: kitchen,
                     job_id: id,
                     name: KITCHEN,
+                    stock: Stock::default().into(),
                 })
                 .execute(conn)?;
             Ok::<(), diesel::result::Error>(())
@@ -362,6 +365,7 @@ impl Store {
             id: EntityId::from_uuid(row.id),
             name: row.name,
             wall_length: row.wall_length.map(Into::into),
+            stock: row.stock.0,
             reservations: self.reservations(row.id)?,
         })
     }
@@ -427,6 +431,13 @@ impl Store {
                     job::status.eq(DbStatus::from(job.fields.status)),
                     job::updated_at.eq(now),
                 ))
+                .execute(conn)?;
+            if updated == 0 {
+                return Err(diesel::result::Error::NotFound);
+            }
+            let updated = diesel::update(room::table.find(DbUuid::from(room)))
+                .filter(room::job_id.eq(DbUuid::from(id)))
+                .set(room::stock.eq(DbJson::from(job.room.stock)))
                 .execute(conn)?;
             if updated == 0 {
                 return Err(diesel::result::Error::NotFound);
@@ -672,6 +683,7 @@ mod tests {
             template_ref: Uuid::from_u128(9),
             spec: Spec {
                 name: name.into(),
+                stock: Stock::default(),
                 cabinet_type: "base".into(),
                 size: Size {
                     width: Length::from_mm(width_mm).unwrap(),
@@ -723,7 +735,52 @@ mod tests {
             .execute(&mut store.conn)
     }
 
-    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875}}"#;
+    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875},"stock":{"carcass":19050000,"back":19050000,"shelf":19050000,"front":19050000,"drawer_box":12700000,"drawer_bottom":12700000}}"#;
+
+    #[test]
+    fn additions_copy_all_kitchen_stock_and_keep_it_after_reopen() {
+        let mut store = in_memory();
+        let id = Uuid::from_u128(1);
+        store.create_job(id, "Kitchen", 0).unwrap();
+        let mut job = store.job(id).unwrap();
+        assert_eq!(job.room.stock, Stock::default());
+        let measured: Stock = serde_json::from_value(json!({
+            "carcass": 18_000_000, "back": 15_875_000, "shelf": 18_000_001,
+            "front": 20_000_000, "drawer_box": 12_000_000, "drawer_bottom": 6_000_000
+        }))
+        .unwrap();
+        job.room.stock = measured;
+        store.save_job(&job, 1).unwrap();
+        let template = cabinet_templates()
+            .unwrap()
+            .iter()
+            .find(|t| t.name == "Base, 1 door")
+            .unwrap();
+        let mut ids = (10..).map(EntityId::from_u128);
+        let mut session = Session::open(
+            store.job(id).unwrap().document().unwrap(),
+            Box::new(move || ids.next().unwrap()),
+        );
+        session
+            .execute("cabinet.create", json!({"template": template.id}))
+            .unwrap();
+        let mut added = Job::read(session.document()).unwrap();
+        let cab = EntityId::from_u128(10);
+        assert_eq!(added.cabinets[&cab].spec.stock, measured);
+        let listed = session.execute("cabinet.templates", json!({})).unwrap();
+        let preview = listed["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == json!(template.id))
+            .unwrap();
+        assert_eq!(preview["props"], json!(added.cabinets[&cab].props()));
+        added.room.stock.back = Length::from_nm(9_000_001).try_into().unwrap();
+        store.save_job(&added, 2).unwrap();
+        let reopened = store.job(id).unwrap();
+        assert_eq!(reopened.room.stock, added.room.stock);
+        assert_eq!(reopened.cabinets[&cab].spec.stock, measured);
+    }
 
     #[test]
     fn a_job_edited_through_its_document_saves_and_loads_back() {
@@ -1606,6 +1663,63 @@ mod tests {
     }
 
     #[test]
+    fn stock_migration_preserves_legacy_panels_and_purchased_drawer_fit() {
+        use kaleidoscope_model::{DrawerFit, PartName, layout};
+        let mut store = database_before("20261216000000");
+        let (id, room) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        insert(&mut store, &id.to_string(), "quoting", 0).unwrap();
+        diesel::sql_query("INSERT INTO room (id, job_id, name) VALUES (?, ?, 'Kitchen')")
+            .bind::<Text, _>(room.to_string())
+            .bind::<Text, _>(id.to_string())
+            .execute(&mut store.conn)
+            .unwrap();
+        let legacy = r#"{"name":"Drawer base","type":"base","size":{"width":381000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":1,"y":0,"z":0}}"#;
+        insert_cabinet(&mut store, 10, id, room, legacy).unwrap();
+        insert_opening(&mut store, 20, 10, "V", DRAWER_SPEC).unwrap();
+        insert_opening(
+            &mut store,
+            21,
+            10,
+            "W",
+            r#"{"kind":"doors","doors":1,"share":1}"#,
+        )
+        .unwrap();
+        store.conn.run_next_migration(MIGRATIONS).unwrap();
+        let job = store.job(id).unwrap();
+        let placed = layout(&job.cabinets, &job.openings);
+        let base = &placed[0];
+        assert_eq!(base.cabinet.spec.stock, job.room.stock);
+        assert_eq!(
+            serde_json::to_value(job.room.stock).unwrap(),
+            json!({
+                "carcass": 19_050_000, "back": 19_050_000, "shelf": 19_050_000,
+                "front": 19_050_000, "drawer_box": 12_700_000, "drawer_bottom": 12_700_000
+            })
+        );
+        let bottom = base
+            .parts()
+            .iter()
+            .find(|part| part.name == PartName::Bottom)
+            .unwrap();
+        assert_eq!(
+            [bottom.length.nm(), bottom.width.nm()],
+            [342_900_000, 590_550_000]
+        );
+        let [
+            DrawerFit::Slide {
+                size: Some(size), ..
+            },
+        ] = base.hardware().drawers.as_slice()
+        else {
+            panic!("expected a purchased drawer");
+        };
+        assert_eq!(size[0].nm(), 332_581_250);
+        assert_eq!(base.parts().len(), 9);
+        store.save_job(&job, 1).unwrap();
+        assert_eq!(store.job(id).unwrap(), job);
+    }
+
+    #[test]
     fn saved_cabinets_gain_toe_top_shelves_and_elevation_by_type() {
         let mut store = database_before("20261111000000");
         let kitchen = Uuid::from_u128(1);
@@ -1665,6 +1779,9 @@ mod tests {
             edited(r#""width":914000000"#, r#""width":0"#),
             edited(r#""toe":{"height":101600000"#, r#""toe":{"height":-1"#),
             edited(r#""shelves":1"#, r#""shelves":21"#),
+            edited(r#""back":19050000"#, r#""back":0"#),
+            edited(r#""drawer_box":12700000"#, r#""drawer_box":-1"#),
+            edited(r#","drawer_bottom":12700000"#, ""),
             edited(r#""top":"stretchers""#, r#""top":1"#),
             edited(r#","z":396875"#, ""),
             edited(r#""x":914000001"#, r#""x":0.5"#),

@@ -12,6 +12,7 @@ mod opening;
 mod parts;
 mod position;
 mod room;
+mod stock;
 
 pub use cabinet::{
     CABINET, Cabinet, CabinetPosition, MAX_LENGTH, POSITION_X, POSITION_Y, PROPERTIES, Property,
@@ -26,3 +27,4 @@ pub use opening::{OPENING, Opening, OpeningSpec};
 pub use parts::{Band, Notch, Part, PartBox, PartName, Parts, T as PANEL_THICKNESS};
 pub use position::Position;
 pub use room::{KITCHEN, RESERVATION, ROOM, Reservation, Room};
+pub use stock::{Stock, Thickness};

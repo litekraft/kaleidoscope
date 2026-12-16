@@ -46,6 +46,7 @@ diesel::table! {
         job_id -> Text,
         name -> Text,
         wall_length -> Nullable<BigInt>,
+        stock -> Text,
     }
 }
 

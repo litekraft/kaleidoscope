@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{Document, Entity, EntityId, Value};
 
-use crate::Run;
+use crate::{Run, Stock};
 
 pub const ROOM: &str = "room";
 pub const RESERVATION: &str = "reservation";
@@ -21,6 +21,7 @@ pub struct Room {
     pub name: String,
     /// The measured right end from the fixed left origin. The drawn wall has no such limit.
     pub wall_length: Option<Length>,
+    pub stock: Stock,
     pub reservations: BTreeMap<EntityId, Reservation>,
 }
 
@@ -31,6 +32,7 @@ impl Room {
             id,
             name: KITCHEN.into(),
             wall_length: None,
+            stock: Stock::default(),
             reservations: BTreeMap::new(),
         }
     }
@@ -42,6 +44,7 @@ impl Room {
         entity
             .props
             .insert(NAME.into(), Value::Text(self.name.clone()));
+        self.stock.write(&mut entity.props);
         if let Some(length) = self.wall_length {
             entity
                 .props
@@ -67,6 +70,7 @@ impl Room {
             id,
             name: name.into(),
             wall_length,
+            stock: Stock::read(&entity.props)?,
             reservations,
         })
     }
