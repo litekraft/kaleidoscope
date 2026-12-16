@@ -154,7 +154,7 @@ impl FromSql<Text, Sqlite> for DbRun {
 /// A spec, stored as a JSON object.
 #[derive(Debug, Clone, AsExpression, FromSqlRow)]
 #[diesel(sql_type = Text)]
-pub struct DbJson<T>(T);
+pub struct DbJson<T>(pub(super) T);
 
 impl<T> From<T> for DbJson<T> {
     fn from(value: T) -> Self {

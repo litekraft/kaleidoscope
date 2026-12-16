@@ -21,6 +21,7 @@ fn base() -> BTreeMap<EntityId, Cabinet> {
         Cabinet {
             template_ref: Uuid::nil(),
             spec: Spec {
+                stock: Default::default(),
                 name: "Base".into(),
                 cabinet_type: "base".into(),
                 size: Size {

@@ -361,6 +361,7 @@ mod tests {
     /// The worked example in "How the MVP cabinet is built": a 24" × 34 1/2" × 24" base with stretchers and one shelf.
     fn base() -> Spec {
         Spec {
+            stock: Default::default(),
             name: "Base".into(),
             cabinet_type: "base".into(),
             size: Size {
