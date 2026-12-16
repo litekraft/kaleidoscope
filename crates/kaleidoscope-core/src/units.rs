@@ -92,7 +92,7 @@ impl Length {
         format!(
             "{}\" = {} mm",
             self.decimal(NM_PER_INCH),
-            self.decimal(NM_PER_MM)
+            self.to_mm_string()
         )
     }
 
@@ -108,8 +108,13 @@ impl Length {
             }
             .to_string()
         } else {
-            format!("{} mm", self.decimal(NM_PER_MM))
+            format!("{} mm", self.to_mm_string())
         }
+    }
+
+    /// Exact decimal millimetres without a unit suffix.
+    pub fn to_mm_string(self) -> String {
+        self.decimal(NM_PER_MM)
     }
 
     fn decimal(self, nm_per_unit: i64) -> String {
