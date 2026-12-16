@@ -14,7 +14,7 @@ pub(crate) const fn inches(n: i64, d: i64) -> Length {
 }
 
 /// Every part is 3/4" plywood.
-pub(crate) const T: Length = inches(3, 4);
+pub const T: Length = inches(3, 4);
 const STRETCHER_WIDTH: Length = inches(4, 1);
 const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);

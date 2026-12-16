@@ -74,12 +74,66 @@ fn checked_panels_withhold_the_entire_selection_and_keep_each_reason() {
         ]
     );
 
+    assert_eq!(report.exact_tsv(), Err(PanelBlock::Diagnostics(reasons)));
+
     let subset = panel_report(&placed[..1]);
     assert_eq!(subset.checked_lines(), Ok(subset.preview()));
+    let empty = panel_report([]);
+    assert_eq!(empty.checked_lines(), Err(PanelBlock::EmptySelection));
+    assert_eq!(empty.exact_tsv(), Err(PanelBlock::EmptySelection));
+}
+
+#[test]
+fn exact_tsv_keeps_distinct_notches_and_lists_every_cabinet() {
+    let mut base = base_cabinet();
+    base.spec.size.height = Length::from_mm(600).unwrap();
+    base.spec.shelves = 0;
+    let mut deeper = base.clone();
+    deeper.spec.toe.setback = base.spec.toe.setback + Length::from_nm(1);
+    let cabinets = [
+        (EntityId::from_u128(1), base),
+        (EntityId::from_u128(2), deeper),
+    ]
+    .into();
+    let report = panel_report(&layout(&cabinets, &Default::default()));
     assert_eq!(
-        panel_report([]).checked_lines(),
-        Err(PanelBlock::EmptySelection)
+        report.exact_tsv().unwrap(),
+        concat!(
+            "part\tquantity\tfinished_length_mm (with grain)\tfinished_width_mm\tmaterial\tthickness_mm\tband\tnotch_height_mm\tnotch_depth_mm\tcabinets\n",
+            "Side\t2\t600\t590.55\tPlywood\t19.05\tFront\t101.6\t76.2\t1\n",
+            "Side\t2\t600\t590.55\tPlywood\t19.05\tFront\t101.6\t76.200001\t2\n",
+            "Bottom\t2\t571.5\t590.55\tPlywood\t19.05\tFront\t\t\t1, 2\n",
+            "Front stretcher\t2\t571.5\t101.6\tPlywood\t19.05\tFront\t\t\t1, 2\n",
+            "Rear stretcher\t2\t571.5\t101.6\tPlywood\t19.05\t—\t\t\t1, 2\n",
+            "Back\t2\t498.4\t609.6\tPlywood\t19.05\t—\t\t\t1, 2\n",
+            "Toe kick\t2\t571.5\t101.6\tPlywood\t19.05\t—\t\t\t1, 2\n",
+        )
     );
+}
+
+#[test]
+fn exact_tsv_preserves_off_grid_widths() {
+    let cabinets = [
+        inches(24.0),
+        inches(24.0) + Length::from_nm(1),
+        inches(24.0 + 1.0 / 64.0),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, width)| {
+        let mut base = base_cabinet();
+        base.spec.size.width = width;
+        (EntityId::from_u128(i as u128 + 1), base)
+    })
+    .collect();
+    let report = panel_report(&layout(&cabinets, &Default::default()));
+    let text = report.exact_tsv().unwrap();
+    let widths: Vec<_> = text
+        .lines()
+        .filter(|row| row.starts_with("Back\t"))
+        .map(|row| row.split('\t').nth(3).unwrap())
+        .collect();
+    assert_eq!(widths, ["609.996875", "609.600001", "609.6"]);
 }
 
 /// Length and width in inches.

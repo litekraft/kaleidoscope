@@ -23,6 +23,6 @@ pub use hardware::{DrawerFit, HardwareFit};
 pub use job::{JOB, Job, JobFields, ReadError, Status};
 pub use layout::{Bounds, Placed, Run, countertops, layout};
 pub use opening::{OPENING, Opening, OpeningSpec};
-pub use parts::{Band, Notch, Part, PartBox, PartName, Parts};
+pub use parts::{Band, Notch, Part, PartBox, PartName, Parts, T as PANEL_THICKNESS};
 pub use position::Position;
 pub use room::{KITCHEN, RESERVATION, ROOM, Reservation, Room};

@@ -42,6 +42,36 @@ impl PanelReport {
         &self.diagnostics
     }
 
+    /// Finished panel sizes in exact millimetres, not cutting blanks.
+    pub fn exact_tsv(&self) -> Result<String, PanelBlock<'_>> {
+        let lines = self.checked_lines()?;
+        let thickness = kaleidoscope_model::PANEL_THICKNESS.to_mm_string();
+        let mut text = String::from(
+            "part\tquantity\tfinished_length_mm (with grain)\tfinished_width_mm\tmaterial\tthickness_mm\tband\tnotch_height_mm\tnotch_depth_mm\tcabinets\n",
+        );
+        for line in lines {
+            let (height, depth) = line
+                .notch
+                .map(|n| (n.height.to_mm_string(), n.depth.to_mm_string()))
+                .unwrap_or_default();
+            let cabinets = line
+                .cabinets
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            text.push_str(&format!(
+                "{}\t{}\t{}\t{}\tPlywood\t{thickness}\t{}\t{height}\t{depth}\t{cabinets}\n",
+                line.part,
+                line.qty,
+                line.length.to_mm_string(),
+                line.width.to_mm_string(),
+                line.band,
+            ));
+        }
+        Ok(text)
+    }
+
     /// All selected panels or the reasons to withhold them. Hardware fit is separate.
     pub fn checked_lines(&self) -> Result<&[PanelLine], PanelBlock<'_>> {
         let blockers: Vec<_> = self
