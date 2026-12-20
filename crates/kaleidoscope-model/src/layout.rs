@@ -260,6 +260,7 @@ mod tests {
         Cabinet {
             template_ref: Uuid::nil(),
             spec: Spec {
+                stock: Default::default(),
                 name: cabinet_type.into(),
                 cabinet_type: cabinet_type.into(),
                 size: Size {

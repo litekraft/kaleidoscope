@@ -20,11 +20,12 @@
 +        end_x -> BigInt,
      }
  }
-@@ -44,6 +44,6 @@
+@@ -44,7 +44,7 @@
          id -> Text,
          job_id -> Text,
          name -> Text,
 -        wall_length -> Nullable<Integer>,
 +        wall_length -> Nullable<BigInt>,
+         stock -> Text,
      }
  }

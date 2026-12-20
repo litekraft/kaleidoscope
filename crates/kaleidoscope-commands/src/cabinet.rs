@@ -92,14 +92,17 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-fn list(_: &mut Session, _: &Json) -> Result<Json, CommandError> {
+fn list(s: &mut Session, _: &Json) -> Result<Json, CommandError> {
+    let stock = Room::find(s.document())
+        .map(|room| room.stock)
+        .unwrap_or_default();
     let templates: Vec<Json> = cabinet_templates()?
         .iter()
         .map(|t| {
             json!({
                 "id": t.id,
                 "name": t.name,
-                "props": Cabinet::from_template(t).props(),
+                "props": Cabinet::from_template_with_stock(t, stock).props(),
                 "openings": t.openings.iter().map(|opening| json!({
                     "kind": opening.kind,
                     "doors": opening.doors,
@@ -158,7 +161,7 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             )
         })?;
     let room = read_room(s, "cabinet.create")?;
-    let mut cabinet = Cabinet::from_template(template);
+    let mut cabinet = Cabinet::from_template_with_stock(template, room.stock);
     let cabinets = read_cabinets(s, "cabinet.create")?;
     append(&mut cabinet, &cabinets);
     require_fit("cabinet.create", &room, &cabinet, cabinets.iter())?;

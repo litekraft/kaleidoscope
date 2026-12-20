@@ -149,6 +149,7 @@ pub struct Spec {
     pub top: String,
     pub shelves: u8,
     pub position: CabinetPosition,
+    pub stock: crate::Stock,
 }
 
 /// The left/bottom/back corner of the box in room space, in exact lengths.
@@ -176,11 +177,17 @@ pub struct Toe {
 }
 
 impl Cabinet {
-    /// A full copy of the template's values, with `template_ref` pointing back to it.
+    /// A standalone template with the starting stock of a new Kitchen.
     pub fn from_template(template: &CabinetTemplate) -> Self {
+        Self::from_template_with_stock(template, crate::Stock::default())
+    }
+
+    /// Copy the template and all six starting values from the target Kitchen.
+    pub fn from_template_with_stock(template: &CabinetTemplate, stock: crate::Stock) -> Self {
         Cabinet {
             template_ref: template.id,
             spec: Spec {
+                stock,
                 name: template.name.clone(),
                 cabinet_type: template.cabinet_type.clone(),
                 size: Size {
@@ -249,6 +256,7 @@ impl Cabinet {
         Some(Cabinet {
             template_ref: Uuid::try_parse(&text(TEMPLATE_REF)?).ok()?,
             spec: Spec {
+                stock: crate::Stock::read(&entity.props)?,
                 name: text(NAME)?,
                 cabinet_type: text(TYPE)?,
                 size: Size {
@@ -281,8 +289,9 @@ impl Cabinet {
             top,
             shelves,
             position,
+            stock,
         } = &self.spec;
-        BTreeMap::from([
+        let mut props = BTreeMap::from([
             (
                 TEMPLATE_REF.into(),
                 Value::Text(self.template_ref.to_string()),
@@ -299,6 +308,8 @@ impl Cabinet {
             (POSITION_X.into(), Value::Length(position.x)),
             (POSITION_Y.into(), Value::Length(position.y)),
             (POSITION_Z.into(), Value::Length(position.z)),
-        ])
+        ]);
+        stock.write(&mut props);
+        props
     }
 }

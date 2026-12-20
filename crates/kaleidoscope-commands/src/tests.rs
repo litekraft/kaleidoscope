@@ -325,6 +325,12 @@ fn cabinet_from_template_copies_its_values() {
             ("position.x".into(), inches(0.0)),
             ("position.y".into(), inches(0.0)),
             ("position.z".into(), inches(0.0)),
+            ("stock.carcass".into(), inches(0.75)),
+            ("stock.back".into(), inches(0.75)),
+            ("stock.shelf".into(), inches(0.75)),
+            ("stock.front".into(), inches(0.75)),
+            ("stock.drawer_box".into(), inches(0.5)),
+            ("stock.drawer_bottom".into(), inches(0.5)),
         ])
     );
     assert_eq!(s.undo_label(), Some("Create Base, 1 door"));
