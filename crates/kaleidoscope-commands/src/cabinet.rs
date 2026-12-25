@@ -8,7 +8,7 @@ use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
 use kaleidoscope_model::{
     CABINET, Cabinet, Opening, OpeningSpec, POSITION_Y, PROPERTIES, Position, PropertyKind, Room,
-    Run, property,
+    Run, Stock, property,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -58,6 +58,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"ids": [uuid], "key": string, "value": value} (one undo step; keys and kinds from cabinet.templates)"#,
         enabled: always,
         run: set_many,
+        kind: CommandKind::Edit,
+    },
+    CommandSpec {
+        id: "room.set_stock",
+        label: "Set Kitchen Stock",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"key": string, "value": {"length": integer}} (stock.* key from cabinet.templates; sets every cabinet and future additions)"#,
+        enabled: has_room,
+        run: set_stock,
         kind: CommandKind::Edit,
     },
     CommandSpec {
@@ -126,6 +136,12 @@ fn list(s: &mut Session, _: &Json) -> Result<Json, CommandError> {
             };
             (p.key.to_string(), kind)
         })
+        .chain(Stock::KEYS.map(|key| {
+            (
+                key.to_owned(),
+                json!({"kind": "length", "allows_zero": false}),
+            )
+        }))
         .collect();
     Ok(json!({ "templates": templates, "properties": properties }))
 }
@@ -248,6 +264,38 @@ fn set_many(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     set_on(s, "cabinet.set_many", p.ids, p.key, p.value)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetStockParams {
+    key: String,
+    value: Value,
+}
+
+fn set_stock(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    const COMMAND: &str = "room.set_stock";
+    let SetStockParams { key, value } = params(COMMAND, p)?;
+    Stock::check_value(&key, &value).map_err(|msg| CommandError::bad_params(COMMAND, msg))?;
+    let room = read_room(s, COMMAND)?;
+    let ops = s
+        .document()
+        .iter()
+        .filter(|(id, entity)| *id == room.id || entity.kind == CABINET)
+        .filter_map(|(id, entity)| change(id, entity, &key, &value))
+        .collect();
+    s.commit(format!("Set Kitchen {key}"), ops)?;
+    Ok(json!({}))
+}
+
+fn change(id: EntityId, entity: &Entity, key: &str, value: &Value) -> Option<Op> {
+    let old = entity.props.get(key);
+    (old != Some(value)).then(|| Op::Set {
+        id,
+        key: key.into(),
+        old: old.cloned(),
+        new: Some(value.clone()),
+    })
+}
+
 /// Sets `key` on every cabinet in `ids` as one undo step, or changes nothing if any value or ID is refused.
 fn set_on(
     s: &mut Session,
@@ -257,19 +305,16 @@ fn set_on(
     value: Value,
 ) -> Result<Json, CommandError> {
     let bad = |msg: String| CommandError::bad_params(command, msg);
-    let property = property(&key).ok_or_else(|| bad(format!("no cabinet property `{key}`")))?;
-    property.check(&value).map_err(bad)?;
+    if key.starts_with("stock.") {
+        Stock::check_value(&key, &value).map_err(|msg| bad(msg.into()))?;
+    } else {
+        let property = property(&key).ok_or_else(|| bad(format!("no cabinet property `{key}`")))?;
+        property.check(&value).map_err(bad)?;
+    }
     let mut ops = Vec::new();
     for id in ids {
-        let old = cabinet_entity(s, command, id)?.props.get(&key).cloned();
-        if old.as_ref() != Some(&value) {
-            ops.push(Op::Set {
-                id,
-                key: key.clone(),
-                old,
-                new: Some(value.clone()),
-            });
-        }
+        let entity = cabinet_entity(s, command, id)?;
+        ops.extend(change(id, entity, &key, &value));
     }
     if matches!(
         key.as_str(),

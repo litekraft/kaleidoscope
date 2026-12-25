@@ -478,6 +478,12 @@ fn templates_list_the_library_and_property_suggestions() {
             "top": {"kind": "choice", "suggestions": ["stretchers", "full top"]},
             "shelves": {"kind": "count", "max": 20},
             "position.y": {"kind": "length", "allows_zero": true},
+            "stock.carcass": {"kind": "length", "allows_zero": false},
+            "stock.back": {"kind": "length", "allows_zero": false},
+            "stock.shelf": {"kind": "length", "allows_zero": false},
+            "stock.front": {"kind": "length", "allows_zero": false},
+            "stock.drawer_box": {"kind": "length", "allows_zero": false},
+            "stock.drawer_bottom": {"kind": "length", "allows_zero": false},
         })
     );
 }
@@ -1092,6 +1098,77 @@ fn bulk_top_drawer_height_validates_every_target_before_writing() {
             )
             .is_err()
         );
+        assert_eq!(s.document(), &before);
+    }
+}
+
+#[test]
+fn selecting_every_cabinet_does_not_edit_kitchen_stock() {
+    let mut s = job_session();
+    let ids = [base_cabinet(&mut s), base_cabinet(&mut s)];
+    let before = s.document().clone();
+    let measured = Value::Length(Length::from_nm(18_000_001));
+    s.execute(
+        "cabinet.set_many",
+        json!({"ids": ids, "key": "stock.drawer_box", "value": measured}),
+    )
+    .unwrap();
+    for id in ids {
+        let props = &s.document().get(id).unwrap().props;
+        assert_eq!(props["stock.drawer_box"], measured);
+        assert_eq!(props["stock.drawer_bottom"], inches(0.5));
+    }
+    assert_eq!(s.document().get(KITCHEN_ID), before.get(KITCHEN_ID));
+    s.undo().unwrap();
+    assert_eq!(s.document(), &before);
+}
+
+#[test]
+fn kitchen_stock_edit_without_cabinets_sets_the_next_cabinet_starting_value() {
+    let mut s = job_session();
+    s.execute(
+        "room.set_stock",
+        json!({"key": "stock.back", "value": inches(0.5)}),
+    )
+    .unwrap();
+    let cab = base_cabinet(&mut s);
+    assert_eq!(
+        s.document().get(cab).unwrap().props["stock.back"],
+        inches(0.5)
+    );
+}
+
+#[test]
+fn invalid_stock_edits_change_nothing() {
+    let mut s = job_session();
+    let cab = base_cabinet(&mut s);
+    let before = s.document().clone();
+    for (command, params) in [
+        (
+            "room.set_stock",
+            json!({"key": "stock.back", "value": text("18 mm")}),
+        ),
+        (
+            "room.set_stock",
+            json!({"key": "stock.back", "value": inches(0.0)}),
+        ),
+        (
+            "room.set_stock",
+            json!({"key": "toe.height", "value": inches(1.0)}),
+        ),
+        (
+            "cabinet.set",
+            json!({"id": cab, "key": "stock.unknown", "value": inches(0.5)}),
+        ),
+        (
+            "cabinet.set_many",
+            json!({"ids": [cab, MISSING], "key": "stock.back", "value": inches(0.5)}),
+        ),
+    ] {
+        assert!(matches!(
+            s.execute(command, params),
+            Err(CommandError::BadParams { .. } | CommandError::Doc(DocError::NotFound(_)))
+        ));
         assert_eq!(s.document(), &before);
     }
 }

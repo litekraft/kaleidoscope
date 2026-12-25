@@ -64,6 +64,19 @@ const DRAWER_BOX: &str = "stock.drawer_box";
 const DRAWER_BOTTOM: &str = "stock.drawer_bottom";
 
 impl Stock {
+    /// Independently editable thicknesses on both a Kitchen and its cabinets.
+    pub const KEYS: [&'static str; 6] = [CARCASS, BACK, SHELF, FRONT, DRAWER_BOX, DRAWER_BOTTOM];
+
+    pub fn check_value(key: &str, value: &Value) -> Result<(), &'static str> {
+        if !Self::KEYS.contains(&key) {
+            return Err("not a stock thickness key");
+        }
+        let length = value
+            .as_length()
+            .ok_or("stock thickness must be a length")?;
+        Thickness::try_from(length).map(|_| ())
+    }
+
     pub(crate) fn read(props: &BTreeMap<String, Value>) -> Option<Self> {
         let get = |key: &str| Thickness::try_from(props.get(key)?.as_length()?).ok();
         Some(Self {
