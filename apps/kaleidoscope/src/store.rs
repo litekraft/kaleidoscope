@@ -783,6 +783,84 @@ mod tests {
     }
 
     #[test]
+    fn kitchen_stock_undo_restores_mixed_backs_and_redo_survives_reopen() {
+        let db = TempDb::new();
+        let id = Uuid::from_u128(1);
+        let mut store = Store::open(&db.0).unwrap();
+        store.create_job(id, "Kitchen", 0).unwrap();
+        let mut ids = (10..).map(EntityId::from_u128);
+        let mut session = Session::open(
+            store.job(id).unwrap().document().unwrap(),
+            Box::new(move || ids.next().unwrap()),
+        );
+        let add = |s: &mut Session, name: &str| -> EntityId {
+            let template = cabinet_templates()
+                .unwrap()
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap();
+            let result = s
+                .execute("cabinet.create", json!({"template": template.id}))
+                .unwrap();
+            serde_json::from_value(result["id"].clone()).unwrap()
+        };
+        let first = add(&mut session, "Base, 1 door");
+        let pantry = add(&mut session, "Tall pantry");
+        session
+            .execute(
+                "room.set_stock",
+                json!({"key": "stock.back", "value": {"length": 15_875_000}}),
+            )
+            .unwrap();
+        assert_eq!(
+            Job::read(session.document()).unwrap().cabinets[&pantry]
+                .spec
+                .stock
+                .back
+                .length()
+                .nm(),
+            15_875_000
+        );
+        session
+            .execute(
+                "cabinet.set",
+                json!({"id": pantry, "key": "stock.back", "value": {"length": 19_050_000}}),
+            )
+            .unwrap();
+        let next = add(&mut session, "Base, 1 door");
+        let mixed = Job::read(session.document()).unwrap();
+        let backs = |job: &Job| {
+            [
+                job.room.stock,
+                job.cabinets[&first].spec.stock,
+                job.cabinets[&pantry].spec.stock,
+                job.cabinets[&next].spec.stock,
+            ]
+            .map(|stock| stock.back.length().nm())
+        };
+        assert_eq!(
+            backs(&mixed),
+            [15_875_000, 15_875_000, 19_050_000, 15_875_000]
+        );
+        session
+            .execute(
+                "room.set_stock",
+                json!({"key": "stock.back", "value": {"length": 12_700_000}}),
+            )
+            .unwrap();
+        let edited = Job::read(session.document()).unwrap();
+        assert_eq!(backs(&edited), [12_700_000; 4]);
+        session.undo().unwrap();
+        assert_eq!(Job::read(session.document()).unwrap(), mixed);
+        session.redo().unwrap();
+        store
+            .save_job(&Job::read(session.document()).unwrap(), 1)
+            .unwrap();
+        drop(store);
+        assert_eq!(Store::open(&db.0).unwrap().job(id).unwrap(), edited);
+    }
+
+    #[test]
     fn a_job_edited_through_its_document_saves_and_loads_back() {
         let mut store = in_memory();
         let id = Uuid::from_u128(1);
