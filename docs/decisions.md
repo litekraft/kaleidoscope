@@ -369,7 +369,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - The hardware table reads Item, Qty and Spec, merged across the selection by product and spec. Item is the Library entry's name. Slides and locking devices count in pairs. A drawer box's spec reads `16 3/32" W × 21" L × 4 1/2" H`.
   - Both tables keep a fixed order, the one in how the MVP cabinet is built and what hardware an MVP cabinet lists, with the largest first within a part or item.
   - Rows are read only, and the heading repeats the ribbon's warnings.
-  - One Copy button puts both tables on the clipboard as tab-separated text, panels then hardware, with sizes as shown. It pastes straight into a spreadsheet.
+  - `Copy preview` copies both tables as tab-separated text, panels then hardware, with rounded sizes as shown and no notch details. It stays available when panels are missing.
+  - `Copy exact panels` copies only the selected panels as tab-separated text, with exact finished sizes in millimetres (not cutting blanks), notch dimensions and cabinet numbers. An empty selection or a panel blocker disables it. The overlay names the affected cabinet and reason; hardware fit warnings alone do not block it.
 - **Consequences:**
   - Two lines can read the same when only their notches differ or when their exact sizes differ by less than 1/32". Hovering over a size shows its exact value.
   - CSV files and printing arrive with cut list export and read the same lines.

@@ -522,7 +522,8 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     }
     assert!(!shows(&app, "Cabinets"));
     assert_eq!(app.query_all_by_role(Role::TextInput).count(), 1);
-    assert!(shows(&app, "Copy"));
+    assert!(shows(&app, "Copy preview"));
+    assert!(shows(&app, "Copy exact panels"));
     click(&mut app, "Panels · 9 · 1 cabinet");
     click(&mut app, "Wall, 2 doors");
     let ribbon = panels_label(&app);
@@ -539,20 +540,130 @@ fn the_panels_ribbon_opens_a_read_only_scrollable_table() {
     ));
 }
 
+fn clipboard_after<'a>(app: &'a mut Harness<'_, Kaleidoscope>, button: &str) -> Option<&'a str> {
+    app.get_by_role_and_label(Role::Button, button).click();
+    app.step();
+    app.output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        })
+}
+
+fn toggle_panels(app: &mut Harness<'_, Kaleidoscope>) {
+    let label = panels_label(app);
+    click(app, &label);
+}
+
+fn assert_exact_disabled(app: &mut Harness<'_, Kaleidoscope>) {
+    assert!(
+        app.get_by_role_and_label(Role::Button, "Copy exact panels")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(clipboard_after(app, "Copy exact panels"), None);
+}
+
+#[test]
+fn exact_copy_is_disabled_for_an_empty_job() {
+    let mut app = app();
+    new_job(&mut app);
+    toggle_panels(&mut app);
+    assert_exact_disabled(&mut app);
+}
+
+#[test]
+fn exact_copy_preserves_fractional_panel_sizes_after_reopening() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Base, 1 door");
+    select(&mut app, "Kitchen");
+    commit_text_field(&mut app, "Toe setback", "3 1/64\"");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Toe setback", "3\"");
+    commit_text_field(&mut app, "Width", "23 1/64\"");
+    select(&mut app, "Kitchen");
+    toggle_panels(&mut app);
+    let text = clipboard_after(&mut app, "Copy exact panels")
+        .unwrap()
+        .to_owned();
+    assert_eq!(text.lines().count(), 17);
+    assert!(text.contains("Side\t2\t876.3\t590.55\tPlywood\t19.05\tFront\t101.6\t76.2\t1\n"));
+    assert!(text.contains("Side\t2\t876.3\t590.55\tPlywood\t19.05\tFront\t101.6\t76.596875\t2\n"));
+    assert!(text.contains("Back\t1\t774.7\t584.596875\tPlywood\t19.05\t—\t\t\t1\n"));
+    toggle_panels(&mut app);
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Untitled job");
+    toggle_panels(&mut app);
+    assert_eq!(
+        clipboard_after(&mut app, "Copy exact panels"),
+        Some(text.as_str())
+    );
+}
+
+#[test]
+fn a_hardware_warning_appears_once_and_does_not_block_exact_panels() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 3 drawers");
+    select(&mut app, "1 Base, 3 drawers");
+    commit_text_field(&mut app, "Depth", "10\"");
+    toggle_panels(&mut app);
+    let warning = "Cabinet 1: No Library slide fits this cabinet's drawers; slides, locking devices and boxes are omitted";
+    assert_eq!(app.query_all_by_label(warning).count(), 1);
+    assert!(!shows(&app, "Exact copy blocked:"));
+    let text = clipboard_after(&mut app, "Copy exact panels").unwrap();
+    assert!(text.contains("Side\t2\t876.3\t234.95\t"));
+}
+
+#[test]
+fn exact_copy_blocks_only_selections_with_an_invalid_opening_and_recovers() {
+    let mut app = app();
+    app.set_size(vec2(1280.0, 1300.0));
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Opening 1 Height", "40\"");
+    select(&mut app, "Kitchen");
+    toggle_panels(&mut app);
+    let reason = "Cabinet 1: The opening stack does not fit on the cabinet face";
+    assert_eq!(app.query_all_by_label(reason).count(), 1);
+    assert!(shows(&app, "Exact copy blocked:"));
+    assert_exact_disabled(&mut app);
+    assert!(
+        clipboard_after(&mut app, "Copy preview")
+            .unwrap()
+            .starts_with("Part\tQty")
+    );
+    toggle_panels(&mut app);
+    select(&mut app, "Wall run");
+    toggle_panels(&mut app);
+    let valid = clipboard_after(&mut app, "Copy exact panels").unwrap();
+    assert!(valid.contains("Side\t2\t"));
+    assert!(valid.lines().skip(1).all(|row| row.ends_with("\t2")));
+    toggle_panels(&mut app);
+    select(&mut app, "⚠ 1 Base, 1 door");
+    commit_text_field(&mut app, "Opening 1 Height", "30 3/8\"");
+    select(&mut app, "Kitchen");
+    toggle_panels(&mut app);
+    let corrected = clipboard_after(&mut app, "Copy exact panels").unwrap();
+    assert!(corrected.contains("Door\t1\t771.525\t606.425\tPlywood\t19.05\tAll 4\t\t\t1\n"));
+    assert!(corrected.contains("\t2\n"));
+}
+
 #[test]
 fn copy_sends_the_displayed_panels_then_hardware_as_tsv() {
     let mut app = app();
     new_job(&mut app);
     click(&mut app, "Base, 1 door");
     click(&mut app, "Panels · 9 · 1 cabinet");
-    app.get_by_role_and_label(Role::Button, "Copy").click();
-    app.step();
-
-    let commands = &app.output().platform_output.commands;
-    let copied = commands.iter().find_map(|command| match command {
-        eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
-        _ => None,
-    });
+    let copied = clipboard_after(&mut app, "Copy preview");
     assert_eq!(
         copied,
         Some(
@@ -568,19 +679,7 @@ fn copied_panels_include_the_visible_cabinet_column_for_multiple_cabinets() {
     click(&mut app, "Base, 1 door");
     click(&mut app, "Base, 1 door");
     click(&mut app, "Panels · 18 · 2 cabinets");
-    app.get_by_role_and_label(Role::Button, "Copy").click();
-    app.step();
-
-    let copied = app
-        .output()
-        .platform_output
-        .commands
-        .iter()
-        .find_map(|command| match command {
-            eframe::egui::OutputCommand::CopyText(text) => Some(text.as_str()),
-            _ => None,
-        });
-    let copied = copied.expect("Copy sends a clipboard command");
+    let copied = clipboard_after(&mut app, "Copy preview").unwrap();
     assert!(copied.starts_with("Part\tQty\tLength\tWidth\tBand\tCabinets\n"));
     assert!(copied.contains("Side\t4\t34 1/2\"\t23 1/4\"\tFront\t1, 2"));
 }
@@ -906,6 +1005,27 @@ fn off_floor_keeps_the_last_fitting_height_when_the_kitchen_reopens() {
     click(&mut app, "Untitled job");
     select(&mut app, "2 Wall, 2 doors");
     assert_eq!(text_value(&app, "Off floor"), "54 1/16");
+}
+
+#[test]
+fn a_rejected_height_can_be_retried_without_retyping_after_clearing_the_overlap() {
+    let mut app = app();
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    click(&mut app, "Wall, 2 doors");
+    select(&mut app, "2 Wall, 2 doors");
+    commit_text_field(&mut app, "Off floor", "34");
+    assert!(shows(&app, "the cabinet would overlap Base, 1 door"));
+    select(&mut app, "1 Base, 1 door");
+    commit_text_field(&mut app, "Height", "33");
+    select(&mut app, "2 Wall, 2 doors");
+    assert_eq!(text_value(&app, "Off floor"), "34");
+    focus_text_field(&mut app, "Off floor");
+    press(&mut app, Modifiers::NONE, Key::Enter);
+    click(&mut app, "‹ Jobs");
+    click(&mut app, "Untitled job");
+    select(&mut app, "2 Wall, 2 doors");
+    assert_eq!(text_value(&app, "Off floor"), "34");
 }
 
 #[test]
