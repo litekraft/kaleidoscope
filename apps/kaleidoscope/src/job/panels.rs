@@ -2,7 +2,9 @@
 
 use eframe::egui::{self, Area, Button, Frame, Order, Rect, RichText, ScrollArea, Ui};
 use kaleidoscope_model::Placed;
-use kaleidoscope_report::{HardwareLine, hardware_report, panel_lines};
+use kaleidoscope_report::{
+    HardwareLine, PanelBlock, PanelReport, blocks_exact_panels, hardware_report, panel_report,
+};
 
 use super::tree::Node;
 
@@ -23,7 +25,8 @@ impl Panels {
             .iter()
             .filter(|cabinet| selection.is_none_or(|node| node.includes_cabinet(cabinet)))
             .collect();
-        let lines = panel_lines(selected.iter().map(|c| (c.number, c.parts())));
+        let report = panel_report(selected.iter().copied());
+        let lines = report.preview();
         let total: u32 = lines.iter().map(|line| line.qty).sum();
         let (hardware, hardware_error) = match hardware_report(selected.iter().copied()) {
             Ok(report) => (report.lines, None),
@@ -91,7 +94,7 @@ impl Panels {
             });
         });
         if self.open {
-            let panels_table = panels_table(selected.len() > 1, &lines);
+            let panels_table = panels_table(selected.len() > 1, lines);
             let hardware_table = hardware_table(&hardware);
             work_area.min.x = work_area.min.x.max(ui.max_rect().min.x);
             work_area.max.y -= ui.min_rect().height();
@@ -115,9 +118,18 @@ impl Panels {
                             .min_scrolled_width(width)
                             .max_height(height)
                             .show(ui, |ui| {
-                                if ui.button("Copy").clicked() {
-                                    ui.ctx()
-                                        .copy_text(copy_tables(&panels_table, &hardware_table));
+                                copy_actions(ui, &report, &panels_table, &hardware_table);
+                                for (number, diagnostic) in &diagnostics {
+                                    ui.horizontal(|ui| {
+                                        let color = ui.visuals().warn_fg_color;
+                                        if blocks_exact_panels(diagnostic) {
+                                            ui.colored_label(color, "Exact copy blocked:");
+                                        }
+                                        ui.colored_label(
+                                            color,
+                                            format!("Cabinet {number}: {diagnostic}"),
+                                        );
+                                    });
                                 }
                                 ui.horizontal_top(|ui| {
                                     ui.vertical(|ui| {
@@ -131,12 +143,6 @@ impl Panels {
                                         table_ui(ui, &hardware_table);
                                     });
                                 });
-                                for (number, diagnostic) in &diagnostics {
-                                    ui.colored_label(
-                                        ui.visuals().warn_fg_color,
-                                        format!("Cabinet {number}: {diagnostic}"),
-                                    );
-                                }
                                 if let Some(error) = &hardware_error {
                                     ui.colored_label(
                                         ui.visuals().warn_fg_color,
@@ -148,6 +154,29 @@ impl Panels {
                 });
         }
         reveal
+    }
+}
+
+fn copy_actions(ui: &mut Ui, report: &PanelReport, panels: &DisplayTable, hardware: &DisplayTable) {
+    ui.horizontal(|ui| {
+        if ui.button("Copy preview").clicked() {
+            ui.ctx().copy_text(copy_tables(panels, hardware));
+        }
+        ui.label("Rounds sizes and omits notch details. Includes hardware.");
+    });
+    let checked = report.checked_lines();
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(checked.is_ok(), Button::new("Copy exact panels"))
+            .clicked()
+            && let Ok(text) = report.exact_tsv()
+        {
+            ui.ctx().copy_text(text);
+        }
+        ui.label("Finished sizes in mm, not cutting blanks. Includes notches, not hardware.");
+    });
+    if matches!(checked, Err(PanelBlock::EmptySelection)) {
+        ui.label("No panels selected.");
     }
 }
 

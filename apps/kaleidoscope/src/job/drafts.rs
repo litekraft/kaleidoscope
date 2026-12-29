@@ -95,6 +95,7 @@ impl Drafts {
 pub(super) struct LengthField {
     pub(super) text: String,
     pub(super) error: Option<String>,
+    edited: bool,
     /// The stored value the text started from, so an undo or redo puts the display form back.
     stored: Option<Length>,
 }
@@ -107,8 +108,15 @@ impl LengthField {
                 length.to_string().trim_end_matches('"').to_owned()
             }),
             error: None,
+            edited: false,
             stored,
         }
+    }
+
+    pub(super) fn should_commit(&mut self, response: &egui::Response) -> bool {
+        // A second layout pass can report focus loss again, now with rounded display text.
+        self.edited |= response.changed();
+        response.lost_focus() && self.edited
     }
 
     pub(super) fn reset(&mut self, stored: Option<Length>) {

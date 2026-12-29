@@ -534,7 +534,7 @@ impl OpenJob {
             self.drafts.track_length_focus((id, key), response.has_focus());
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 field.reset(stored);
-            } else if response.lost_focus() {
+            } else if field.should_commit(&response) {
                 let parsed = if is_opening && field.text.trim().is_empty() {
                     Ok(None)
                 } else {
@@ -833,7 +833,7 @@ impl OpenJob {
                 .track_length_focus((draft_id, draft_key), response.has_focus());
             if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                 field.reset(stored);
-            } else if response.lost_focus() {
+            } else if field.should_commit(&response) {
                 match Length::parse(&field.text, stored.unwrap_or(Length::ZERO)) {
                     Ok(value) if value > Length::ZERO => {
                         if let Some(property) = property(key) {

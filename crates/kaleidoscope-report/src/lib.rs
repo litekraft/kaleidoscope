@@ -32,6 +32,22 @@ pub enum PanelBlock<'a> {
     Diagnostics(Vec<&'a PanelDiagnostic>),
 }
 
+/// Hardware fit and wide-door warnings do not invalidate finished panel sizes.
+pub fn blocks_exact_panels(diagnostic: &Diagnostic) -> bool {
+    use Diagnostic::*;
+    match diagnostic {
+        UnknownTop(_)
+        | PartTooSmall { .. }
+        | OpeningStackDoesNotFit
+        | ShelfStackDoesNotFit
+        | StretcherDepthConflict { .. }
+        | ToeReachesCabinetHeight
+        | ToeSetbackTooDeep { .. }
+        | CarcassHeightConflict { .. } => true,
+        WideDoor | DoorAboveHingeRange { .. } | NoDrawerSlideFits | DrawerBoxDoesNotFit => false,
+    }
+}
+
 impl PanelReport {
     /// Preview rows can be incomplete or impossible to assemble.
     pub fn preview(&self) -> &[PanelLine] {
@@ -77,23 +93,7 @@ impl PanelReport {
         let blockers: Vec<_> = self
             .diagnostics
             .iter()
-            .filter(|entry| {
-                use Diagnostic::*;
-                match entry.diagnostic {
-                    UnknownTop(_)
-                    | PartTooSmall { .. }
-                    | OpeningStackDoesNotFit
-                    | ShelfStackDoesNotFit
-                    | StretcherDepthConflict { .. }
-                    | ToeReachesCabinetHeight
-                    | ToeSetbackTooDeep { .. }
-                    | CarcassHeightConflict { .. } => true,
-                    WideDoor
-                    | DoorAboveHingeRange { .. }
-                    | NoDrawerSlideFits
-                    | DrawerBoxDoesNotFit => false,
-                }
-            })
+            .filter(|entry| blocks_exact_panels(&entry.diagnostic))
             .collect();
         if !blockers.is_empty() {
             Err(PanelBlock::Diagnostics(blockers))
