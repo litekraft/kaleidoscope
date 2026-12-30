@@ -143,11 +143,12 @@ pub fn layout<'a>(
             let bounds = cabinet.spec.bounds();
             let (opening_ids, stack): (Vec<_>, Vec<_>) =
                 stacks.get(&id).into_iter().flatten().copied().unzip();
-            let (front_boxes, skipped_fronts) = cabinet.spec.fronts(bounds.min, &stack);
+            let (front_boxes, front_diagnostic) = cabinet.spec.fronts(bounds.min, &stack);
             let mut built = cabinet.spec.build(bounds.min);
-            built.parts.add_fronts(&front_boxes, skipped_fronts);
-            let hardware =
-                HardwareFit::new(&front_boxes, interior(bounds, cabinet.spec.toe.height));
+            built.parts.add_fronts(&front_boxes, front_diagnostic);
+            let [width, depth, floor, ceiling] = cabinet.spec.interior();
+            let y = bounds.min[1];
+            let hardware = HardwareFit::new(&front_boxes, [width, depth, y + floor, y + ceiling]);
             Placed {
                 id,
                 cabinet,
@@ -199,7 +200,11 @@ pub fn countertops(
             right = right + overhang;
         }
         let top = y + height;
-        let reach = depth + crate::parts::T + FRONT;
+        let front = p.front_boxes.first().map_or_else(
+            || crate::Stock::default().front.length(),
+            |front| front.size[2],
+        );
+        let reach = depth + front + FRONT;
         if let Some(last) = tops.last_mut()
             && last.right() == left
             && last.min[1] == top
@@ -215,15 +220,6 @@ pub fn countertops(
         }
     }
     tops
-}
-
-/// Inside width, depth, floor and ceiling, in room coordinates.
-fn interior(bounds: Bounds, toe_height: Length) -> [Length; 4] {
-    use crate::parts::T;
-
-    let [width, height, depth] = bounds.size;
-    let y = bounds.min[1];
-    [width - T - T, depth - T, y + toe_height + T, y + height - T]
 }
 
 /// Each cabinet's openings, top to bottom.

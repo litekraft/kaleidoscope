@@ -59,7 +59,7 @@ impl Default for Stock {
 const CARCASS: &str = "stock.carcass";
 const BACK: &str = "stock.back";
 const SHELF: &str = "stock.shelf";
-const FRONT: &str = "stock.front";
+pub(crate) const FRONT: &str = "stock.front";
 const DRAWER_BOX: &str = "stock.drawer_box";
 const DRAWER_BOTTOM: &str = "stock.drawer_bottom";
 
