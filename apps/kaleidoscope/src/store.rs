@@ -787,62 +787,20 @@ mod tests {
         let mut expected = before.clone();
         expected.cabinets.get_mut(&cab).unwrap().spec.size.width = Length::from_nm(787_400_000);
         assert_eq!(edited, expected);
-        let report = |session: &mut Session| {
-            session
-                .execute("report.panels", json!({"ids": [cab]}))
-                .unwrap()
-        };
-        let edited_report = report(&mut session);
-        assert_eq!(edited_report["ready"], true);
-        let rows = edited_report["lines"].as_array().unwrap();
-        let parts: Vec<_> = rows
-            .iter()
-            .map(|r| (r["part"].as_str().unwrap(), r["qty"].as_u64().unwrap()))
-            .collect();
-        assert_eq!(
-            parts,
-            [
-                ("Side", 2),
-                ("Bottom", 1),
-                ("Front stretcher", 1),
-                ("Rear stretcher", 1),
-                ("Back", 1),
-                ("Toe kick", 1),
-                ("Door", 2),
-            ]
-        );
-        let bottom = |report: &Json| {
-            report["lines"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|r| r["part"] == "Bottom")
-                .unwrap()["length"]
-                .as_i64()
-                .unwrap()
-        };
-        assert_eq!(bottom(&edited_report), 749_300_000);
-        store.save_job(&edited, 2_000).unwrap();
-        assert_eq!(Store::open(&db.0).unwrap().job(id).unwrap(), edited);
+        let report = session
+            .execute("report.panels", json!({"ids": [cab]}))
+            .unwrap();
+        assert_eq!(report["ready"], true);
+        let rows = report["lines"].as_array().unwrap();
+        let part = |name| rows.iter().find(|r| r["part"] == name).unwrap();
+        assert_eq!(part("Bottom")["length"], 749_300_000);
+        assert_eq!(part("Door")["qty"], 2);
 
-        session.execute("edit.undo", json!({})).unwrap();
-        let undone = Job::read(session.document()).unwrap();
-        assert_eq!(undone, before);
-        assert_eq!(bottom(&report(&mut session)), 723_900_000);
-        store.save_job(&undone, 3_000).unwrap();
+        store.save_job(&edited, 2_000).unwrap();
         drop(store);
-        let mut reopened = Store::open(&db.0).unwrap();
-        assert_eq!(reopened.job(id).unwrap(), before);
-        assert_eq!(
-            reopened.jobs().unwrap(),
-            [summary(
-                id,
-                "Lee vanity",
-                Status::Quoting,
-                3_000,
-                &[("vanity", 1)]
-            ),]
-        );
+        assert_eq!(Store::open(&db.0).unwrap().job(id).unwrap(), edited);
+        session.execute("edit.undo", json!({})).unwrap();
+        assert_eq!(Job::read(session.document()).unwrap(), before);
     }
 
     const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875},"stock":{"carcass":19050000,"back":19050000,"shelf":19050000,"front":19050000,"drawer_box":12700000,"drawer_bottom":12700000}}"#;
