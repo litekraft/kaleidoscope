@@ -17,8 +17,8 @@ use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 use kaleidoscope_model::{
-    Cabinet, Job, JobFields, KITCHEN, Opening, OpeningSpec, Position, Reservation, Room, Run, Spec,
-    Status, Stock,
+    Cabinet, Job, JobFields, JointDefaults, KITCHEN, Opening, OpeningSpec, Position, Reservation,
+    Room, Run, Spec, Status, Stock,
 };
 use uuid::Uuid;
 
@@ -129,6 +129,7 @@ struct RoomRow {
     name: String,
     wall_length: Option<DbLength>,
     stock: DbJson<Stock>,
+    joint_defaults: DbJson<JointDefaults>,
 }
 
 #[derive(Insertable)]
@@ -140,6 +141,7 @@ struct NewRoom<'a> {
     job_id: Uuid,
     name: &'a str,
     stock: DbJson<Stock>,
+    joint_defaults: DbJson<JointDefaults>,
 }
 
 #[derive(Queryable, Selectable)]
@@ -329,6 +331,7 @@ impl Store {
                     job_id: id,
                     name: KITCHEN,
                     stock: Stock::default().into(),
+                    joint_defaults: JointDefaults::default().into(),
                 })
                 .execute(conn)?;
             Ok::<(), diesel::result::Error>(())
@@ -366,6 +369,7 @@ impl Store {
             name: row.name,
             wall_length: row.wall_length.map(Into::into),
             stock: row.stock.0,
+            joint_defaults: row.joint_defaults.0,
             reservations: self.reservations(row.id)?,
         })
     }
@@ -437,7 +441,10 @@ impl Store {
             }
             let updated = diesel::update(room::table.find(DbUuid::from(room)))
                 .filter(room::job_id.eq(DbUuid::from(id)))
-                .set(room::stock.eq(DbJson::from(job.room.stock)))
+                .set((
+                    room::stock.eq(DbJson::from(job.room.stock)),
+                    room::joint_defaults.eq(DbJson::from(job.room.joint_defaults)),
+                ))
                 .execute(conn)?;
             if updated == 0 {
                 return Err(diesel::result::Error::NotFound);
@@ -577,7 +584,9 @@ mod tests {
     use super::*;
     use kaleidoscope_commands::{CommandError, PlacementBlocker, Session};
     use kaleidoscope_library::cabinet_templates;
-    use kaleidoscope_model::{CabinetPosition, Opening, OpeningSpec, Position, Size, Toe};
+    use kaleidoscope_model::{
+        CabinetPosition, Joint, JointOverrides, Opening, OpeningSpec, Position, Size, Toe,
+    };
     use serde_json::{Value as Json, json};
 
     fn in_memory() -> Store {
@@ -684,6 +693,7 @@ mod tests {
             spec: Spec {
                 name: name.into(),
                 stock: Stock::default(),
+                joint_overrides: JointOverrides::default(),
                 cabinet_type: "base".into(),
                 size: Size {
                     width: Length::from_mm(width_mm).unwrap(),
@@ -749,6 +759,7 @@ mod tests {
             "toe": {"height": 101_600_000, "setback": 76_200_000},
             "top": "stretchers", "shelves": 0,
             "position": {"x": 0, "y": 0, "z": 0}, "stock": Stock::default(),
+            "joint_overrides": {"bottom": null, "full_top": null},
         });
         diesel::insert_into(cabinet::table)
             .values((
@@ -803,7 +814,70 @@ mod tests {
         assert_eq!(Job::read(session.document()).unwrap(), before);
     }
 
-    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875},"stock":{"carcass":19050000,"back":19050000,"shelf":19050000,"front":19050000,"drawer_box":12700000,"drawer_bottom":12700000}}"#;
+    const SINK_BASE_SPEC: &str = r#"{"name":"Sink base","type":"base","size":{"width":914000000,"height":876300000,"depth":609600000},"toe":{"height":101600000,"setback":76200000},"top":"stretchers","shelves":1,"position":{"x":914000001,"y":1587500,"z":396875},"stock":{"carcass":19050000,"back":19050000,"shelf":19050000,"front":19050000,"drawer_box":12700000,"drawer_bottom":12700000},"joint_overrides":{"bottom":null,"full_top":null}}"#;
+
+    #[test]
+    fn kitchen_joint_defaults_and_explicit_overrides_survive_reopening() {
+        let db = TempDb::new();
+        let id = Uuid::from_u128(1);
+        let pantry = EntityId::from_u128(10);
+        let mut store = Store::open(&db.0).unwrap();
+        store.create_job(id, "Kitchen", 0).unwrap();
+        let template = cabinet_templates()
+            .unwrap()
+            .iter()
+            .find(|template| template.name == "Tall pantry")
+            .unwrap();
+        let mut job = with_cabinets(
+            &mut store,
+            id,
+            BTreeMap::from([(pantry, Cabinet::from_template(template))]),
+        );
+        assert_eq!(
+            job.room.joint_defaults,
+            JointDefaults {
+                bottom: Joint::Butt,
+                full_top: Joint::Butt,
+            }
+        );
+        job.room.joint_defaults = JointDefaults {
+            bottom: Joint::Stopped,
+            full_top: Joint::Butt,
+        };
+        job.cabinets.get_mut(&pantry).unwrap().spec.joint_overrides = JointOverrides {
+            bottom: Some(Joint::Stopped),
+            full_top: Some(Joint::Butt),
+        };
+        store.save_job(&job, 1).unwrap();
+        drop(store);
+
+        let mut store = Store::open(&db.0).unwrap();
+        let mut reopened = store.job(id).unwrap();
+        assert_eq!(reopened, job);
+        let stored = room::table
+            .select(room::joint_defaults)
+            .first::<String>(&mut store.conn)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Json>(&stored).unwrap(),
+            json!({"bottom": "stopped", "full_top": "butt"})
+        );
+        reopened.room.joint_defaults = JointDefaults {
+            bottom: Joint::Butt,
+            full_top: Joint::Stopped,
+        };
+        reopened
+            .cabinets
+            .get_mut(&pantry)
+            .unwrap()
+            .spec
+            .joint_overrides
+            .bottom = None;
+        store.save_job(&reopened, 2).unwrap();
+        drop(store);
+
+        assert_eq!(Store::open(&db.0).unwrap().job(id).unwrap(), reopened);
+    }
 
     #[test]
     fn additions_copy_all_kitchen_stock_and_keep_it_after_reopen() {
@@ -1006,7 +1080,7 @@ mod tests {
             .unwrap();
         let [middle, last] = [(); 2].map(|_| add_base(&mut session));
         let placed = |job: &Job| {
-            layout(&job.cabinets, &job.openings)
+            layout(&job.cabinets, &job.openings, job.room.joint_defaults)
                 .iter()
                 .map(|c| (c.id, c.bounds.min.map(Length::nm)))
                 .collect::<Vec<_>>()
@@ -1809,6 +1883,49 @@ mod tests {
     }
 
     #[test]
+    fn joint_defaults_migration_backfills_butt_defaults_and_inherited_overrides() {
+        let mut store = database_before("20261229000000");
+        let (id, room) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let pantry = EntityId::from_u128(10);
+        insert(&mut store, &id.to_string(), "quoting", 0).unwrap();
+        diesel::sql_query("INSERT INTO room (id, job_id, name) VALUES (?, ?, 'Kitchen')")
+            .bind::<Text, _>(room.to_string())
+            .bind::<Text, _>(id.to_string())
+            .execute(&mut store.conn)
+            .unwrap();
+        let legacy = json!({
+            "name": "Tall pantry", "type": "tall",
+            "size": {"width": 609_600_000, "height": 2_133_600_000, "depth": 609_600_000},
+            "toe": {"height": 101_600_000, "setback": 76_200_000},
+            "top": "full top", "shelves": 3, "position": {"x": 1, "y": 0, "z": 0},
+            "stock": {"carcass": 19_050_000, "back": 15_875_000, "shelf": 19_050_000,
+                      "front": 19_050_000, "drawer_box": 12_700_000, "drawer_bottom": 12_700_000},
+        });
+        insert_cabinet(&mut store, 10, id, room, &legacy.to_string()).unwrap();
+        store.conn.run_pending_migrations(MIGRATIONS).unwrap();
+
+        let job = store.job(id).unwrap();
+        assert_eq!(
+            job.room.joint_defaults,
+            JointDefaults {
+                bottom: Joint::Butt,
+                full_top: Joint::Butt,
+            }
+        );
+        assert_eq!(
+            job.cabinets[&pantry].spec.joint_overrides,
+            JointOverrides::default()
+        );
+        let stored = cabinet::table
+            .select(cabinet::spec)
+            .first::<String>(&mut store.conn)
+            .unwrap();
+        let mut expected = legacy;
+        expected["joint_overrides"] = json!({"bottom": null, "full_top": null});
+        assert_eq!(serde_json::from_str::<Json>(&stored).unwrap(), expected);
+    }
+
+    #[test]
     fn stock_migration_preserves_legacy_panels_and_purchased_drawer_fit() {
         use kaleidoscope_model::{DrawerFit, PartName, layout};
         let mut store = database_before("20261216000000");
@@ -1830,9 +1947,9 @@ mod tests {
             r#"{"kind":"doors","doors":1,"share":1}"#,
         )
         .unwrap();
-        store.conn.run_next_migration(MIGRATIONS).unwrap();
+        store.conn.run_pending_migrations(MIGRATIONS).unwrap();
         let job = store.job(id).unwrap();
-        let placed = layout(&job.cabinets, &job.openings);
+        let placed = layout(&job.cabinets, &job.openings, job.room.joint_defaults);
         let base = &placed[0];
         assert_eq!(base.cabinet.spec.stock, job.room.stock);
         assert_eq!(
@@ -1932,6 +2049,10 @@ mod tests {
             edited(r#","z":396875"#, ""),
             edited(r#""x":914000001"#, r#""x":0.5"#),
             edited(r#""z":396875"#, r#""z":396875,"elevation":0"#),
+            edited(r#""bottom":null"#, r#""bottom":"dado""#),
+            edited(r#""full_top":null"#, r#""full_top":null,"back":"stopped""#),
+            edited(r#""bottom":null,"#, ""),
+            edited(r#","full_top":null"#, ""),
             r#"[]"#.into(),
         ];
         for (n, spec) in (2..).zip(&refused) {

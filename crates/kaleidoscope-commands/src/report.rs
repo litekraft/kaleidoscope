@@ -3,12 +3,12 @@
 use std::collections::BTreeSet;
 
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Opening, layout};
+use kaleidoscope_model::{JointDefaults, Opening, layout};
 use kaleidoscope_report::{hardware_report, panel_report};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use crate::cabinet::{cabinet_entity, read_cabinets};
+use crate::cabinet::{cabinet_entity, read_cabinets, read_room};
 use crate::registry::{CommandKind, CommandSpec, always, params};
 use crate::{CommandError, Session};
 
@@ -49,7 +49,11 @@ fn hardware(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let cabinets = read_cabinets(s, "report.hardware")?;
     let openings = Opening::all(s.document())
         .map_err(|id| crate::opening::unreadable("report.hardware", id))?;
-    let placed = layout(&cabinets, &openings);
+    let placed = layout(
+        &cabinets,
+        &openings,
+        joint_defaults(s, "report.hardware", &p.ids)?,
+    );
     let report = hardware_report(placed.iter().filter(|c| p.ids.contains(&c.id)))?;
     let warnings: Vec<_> = report
         .warnings
@@ -67,7 +71,11 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
     let cabinets = read_cabinets(s, "report.panels")?;
     let openings =
         Opening::all(s.document()).map_err(|id| crate::opening::unreadable("report.panels", id))?;
-    let placed = layout(&cabinets, &openings);
+    let placed = layout(
+        &cabinets,
+        &openings,
+        joint_defaults(s, "report.panels", &p.ids)?,
+    );
     let report = panel_report(placed.iter().filter(|c| p.ids.contains(&c.id)));
     let diagnostics: Vec<_> = report
         .diagnostics()
@@ -86,4 +94,15 @@ fn panels(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         "diagnostics": diagnostics,
         "ready": report.checked_lines().is_ok(),
     }))
+}
+
+fn joint_defaults(
+    s: &Session,
+    command: &str,
+    ids: &BTreeSet<EntityId>,
+) -> Result<JointDefaults, CommandError> {
+    if ids.is_empty() {
+        return Ok(JointDefaults::default());
+    }
+    Ok(read_room(s, command)?.joint_defaults)
 }

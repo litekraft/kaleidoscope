@@ -37,6 +37,7 @@ pub fn blocks_exact_panels(diagnostic: &Diagnostic) -> bool {
     use Diagnostic::*;
     match diagnostic {
         UnknownTop(_)
+        | StoppedJointPending { .. }
         | PartTooSmall { .. }
         | OpeningStackDoesNotFit
         | FrontDepthOverflow

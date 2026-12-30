@@ -27,7 +27,7 @@ fn invalid_sizes_block_even_when_no_preview_rows_survive() {
     tiny.spec.size.height = inches(0.5);
     for (cabinet, empty) in [(base, false), (tiny, true)] {
         let cabinets = [(EntityId::from_u128(1), cabinet)].into();
-        let report = panel_report(&layout(&cabinets, &Default::default()));
+        let report = panel_report(&layout(&cabinets, &Default::default(), Default::default()));
         assert_eq!(report.preview().is_empty(), empty);
         assert_eq!(report.diagnostics()[0].diagnostic.code(), "part_too_small");
         assert_eq!(
@@ -52,7 +52,7 @@ fn checked_panels_withhold_the_entire_selection_and_keep_each_reason() {
     let invalid = EntityId::from_u128(2);
     let low = EntityId::from_u128(3);
     let cabinets = [(valid, base), (invalid, broken), (low, short)].into();
-    let placed = layout(&cabinets, &Default::default());
+    let placed = layout(&cabinets, &Default::default(), Default::default());
     let report = panel_report(&placed);
     assert!(
         report
@@ -95,7 +95,7 @@ fn exact_tsv_keeps_distinct_notches_and_lists_every_cabinet() {
         (EntityId::from_u128(2), deeper),
     ]
     .into();
-    let report = panel_report(&layout(&cabinets, &Default::default()));
+    let report = panel_report(&layout(&cabinets, &Default::default(), Default::default()));
     assert_eq!(
         report.exact_tsv().unwrap(),
         concat!(
@@ -126,7 +126,7 @@ fn exact_tsv_preserves_off_grid_widths() {
         (EntityId::from_u128(i as u128 + 1), base)
     })
     .collect();
-    let report = panel_report(&layout(&cabinets, &Default::default()));
+    let report = panel_report(&layout(&cabinets, &Default::default(), Default::default()));
     let text = report.exact_tsv().unwrap();
     let widths: Vec<_> = text
         .lines()
@@ -146,7 +146,7 @@ fn exact_tsv_keeps_same_size_shelves_of_different_stock_separate() {
         (EntityId::from_u128(2), thicker),
     ]
     .into();
-    let report = panel_report(&layout(&cabinets, &Default::default()));
+    let report = panel_report(&layout(&cabinets, &Default::default(), Default::default()));
     let text = report.exact_tsv().unwrap();
     assert_eq!(
         text.lines()
@@ -167,7 +167,7 @@ fn checked_panels_block_a_notch_past_the_side_even_when_the_kick_fits() {
     for excess in [Length::ZERO, Length::from_nm(1)] {
         base.spec.toe.setback = flush + excess;
         let cabinets = [(EntityId::from_u128(1), base.clone())].into();
-        let report = panel_report(&layout(&cabinets, &Default::default()));
+        let report = panel_report(&layout(&cabinets, &Default::default(), Default::default()));
         if excess == Length::ZERO {
             assert!(report.exact_tsv().unwrap().contains("\t101.6\t590.55\t1\n"));
         } else {

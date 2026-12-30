@@ -28,6 +28,7 @@ fn base(depth: Length, top: &str) -> BTreeMap<EntityId, Cabinet> {
                 top: top.into(),
                 shelves: 1,
                 position: CabinetPosition::default(),
+                joint_overrides: Default::default(),
             },
         },
     )])
@@ -36,7 +37,7 @@ fn base(depth: Length, top: &str) -> BTreeMap<EntityId, Cabinet> {
 /// A negative gap is a depth shortfall, zero is contact, and a positive gap is clearance.
 fn assert_stretcher_gap(depth: Length, gap_nm: i64) -> Result<(), String> {
     let cabinets = base(depth, "stretchers");
-    let placed = layout(&cabinets, &BTreeMap::new());
+    let placed = layout(&cabinets, &BTreeMap::new(), Default::default());
     let depth_text = depth.to_exact_string();
     let cabinet = placed
         .first()
@@ -135,7 +136,7 @@ fn full_tops_do_not_warn_at_depths_that_would_make_stretchers_overlap() {
         ("222.249999 mm", 203_199_999),
     ] {
         let cabinets = base(Length::parse_coordinate(depth).unwrap(), "full top");
-        let placed = layout(&cabinets, &BTreeMap::new());
+        let placed = layout(&cabinets, &BTreeMap::new(), Default::default());
         let cabinet = &placed[0];
         let diagnostics: Vec<_> = cabinet.diagnostics().collect();
         assert!(diagnostics.is_empty(), "depth {depth}: {diagnostics:?}");

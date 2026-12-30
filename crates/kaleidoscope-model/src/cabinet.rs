@@ -5,6 +5,8 @@ use kaleidoscope_doc::{Document, Entity, EntityId, Value};
 use kaleidoscope_library::{CabinetTemplate, Uuid};
 use serde::{Deserialize, Serialize};
 
+use crate::{Joint, JointConnection, JointDefaults, JointOverrides};
+
 pub const CABINET: &str = "cabinet";
 
 /// How a cabinet property is edited and checked.
@@ -150,6 +152,25 @@ pub struct Spec {
     pub shelves: u8,
     pub position: CabinetPosition,
     pub stock: crate::Stock,
+    pub joint_overrides: JointOverrides,
+}
+
+impl Spec {
+    /// Resolve a connection. A stretcher case has no full-top connection;
+    /// its stored override still applies if it is changed back to a full top.
+    pub fn effective_joint(
+        &self,
+        connection: JointConnection,
+        defaults: JointDefaults,
+    ) -> Option<Joint> {
+        match connection {
+            JointConnection::Bottom => Some(self.joint_overrides.bottom.unwrap_or(defaults.bottom)),
+            JointConnection::FullTop if self.top == FULL_TOP => {
+                Some(self.joint_overrides.full_top.unwrap_or(defaults.full_top))
+            }
+            JointConnection::FullTop => None,
+        }
+    }
 }
 
 /// The left/bottom/back corner of the box in room space, in exact lengths.
@@ -188,6 +209,7 @@ impl Cabinet {
             template_ref: template.id,
             spec: Spec {
                 stock,
+                joint_overrides: JointOverrides::default(),
                 name: template.name.clone(),
                 cabinet_type: template.cabinet_type.clone(),
                 size: Size {
@@ -257,6 +279,7 @@ impl Cabinet {
             template_ref: Uuid::try_parse(&text(TEMPLATE_REF)?).ok()?,
             spec: Spec {
                 stock: crate::Stock::read(&entity.props)?,
+                joint_overrides: JointOverrides::read(&entity.props)?,
                 name: text(NAME)?,
                 cabinet_type: text(TYPE)?,
                 size: Size {
@@ -290,6 +313,7 @@ impl Cabinet {
             shelves,
             position,
             stock,
+            joint_overrides,
         } = &self.spec;
         let mut props = BTreeMap::from([
             (
@@ -310,6 +334,7 @@ impl Cabinet {
             (POSITION_Z.into(), Value::Length(position.z)),
         ]);
         stock.write(&mut props);
+        joint_overrides.write(&mut props);
         props
     }
 }

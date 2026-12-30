@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_library::{Uuid, cabinet_templates};
 use kaleidoscope_model::{
-    CABINET, Cabinet, Opening, OpeningSpec, POSITION_Y, PROPERTIES, Position, PropertyKind, Room,
-    Run, Stock, property,
+    CABINET, Cabinet, Joint, JointConnection, Opening, OpeningSpec, POSITION_Y, PROPERTIES,
+    Position, PropertyKind, Room, Run, Stock, property,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -41,6 +41,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         kind: CommandKind::Edit,
     },
     CommandSpec {
+        id: "cabinet.duplicate",
+        label: "Duplicate Cabinet",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": uuid} (append a copy to its run)"#,
+        enabled: has_room,
+        run: duplicate,
+        kind: CommandKind::Edit,
+    },
+    CommandSpec {
         id: "cabinet.set",
         label: "Set Cabinet Property",
         menu: &[],
@@ -68,6 +78,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         params: r#"{"key": string, "value": {"length": integer}} (stock.* key from cabinet.templates; sets every cabinet and future additions)"#,
         enabled: has_room,
         run: set_stock,
+        kind: CommandKind::Edit,
+    },
+    CommandSpec {
+        id: "room.set_joint",
+        label: "Set Kitchen Joint Default",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"connection": "bottom" | "full_top", "joint": "butt" | "stopped"}"#,
+        enabled: has_room,
+        run: set_joint_default,
+        kind: CommandKind::Edit,
+    },
+    CommandSpec {
+        id: "cabinet.set_joint",
+        label: "Set Cabinet Joint Override",
+        menu: &[],
+        shortcut: None,
+        params: r#"{"id": uuid, "connection": "bottom" | "full_top", "joint": "butt" | "stopped" | null} (null inherits)"#,
+        enabled: always,
+        run: set_joint_override,
         kind: CommandKind::Edit,
     },
     CommandSpec {
@@ -155,7 +185,7 @@ fn has_room(s: &Session) -> Result<(), String> {
 
 const NO_ROOM: &str = "this job has no room for cabinets";
 
-fn read_room(s: &Session, command: &str) -> Result<Room, CommandError> {
+pub(crate) fn read_room(s: &Session, command: &str) -> Result<Room, CommandError> {
     Room::find(s.document()).ok_or_else(|| CommandError::bad_params(command, NO_ROOM))
 }
 
@@ -177,31 +207,49 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
             )
         })?;
     let room = read_room(s, "cabinet.create")?;
-    let mut cabinet = Cabinet::from_template_with_stock(template, room.stock);
-    let cabinets = read_cabinets(s, "cabinet.create")?;
+    let cabinet = Cabinet::from_template_with_stock(template, room.stock);
+    let openings = template.openings.iter().map(|opening| OpeningSpec {
+        kind: opening.kind.clone(),
+        doors: opening.doors,
+        height: opening.height,
+    });
+    insert_at_end(s, "cabinet.create", &room, cabinet, openings, "Create")
+}
+
+fn duplicate(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    const COMMAND: &str = "cabinet.duplicate";
+    let CabinetParams { id } = params(COMMAND, p)?;
+    let room = read_room(s, COMMAND)?;
+    let cabinet = read_cabinet(s, COMMAND, id)?;
+    let stack =
+        Opening::stack(s.document(), id).map_err(|id| crate::opening::unreadable(COMMAND, id))?;
+    let openings = stack.into_iter().map(|(_, opening)| opening.spec);
+    insert_at_end(s, COMMAND, &room, cabinet, openings, "Duplicate")
+}
+
+fn insert_at_end(
+    s: &mut Session,
+    command: &str,
+    room: &Room,
+    mut cabinet: Cabinet,
+    openings: impl IntoIterator<Item = OpeningSpec>,
+    verb: &str,
+) -> Result<Json, CommandError> {
+    let cabinets = read_cabinets(s, command)?;
     append(&mut cabinet, &cabinets);
-    require_fit("cabinet.create", &room, &cabinet, cabinets.iter())?;
+    require_fit(command, room, &cabinet, cabinets.iter())?;
     let id = s.new_id();
     let mut ops = vec![Op::Insert {
         id,
         entity: cabinet.entity(room.id),
     }];
     let mut position = Position::first();
-    for opening in &template.openings {
-        let opening_id = s.new_id();
-        let spec = OpeningSpec {
-            kind: opening.kind.clone(),
-            doors: opening.doors,
-            height: opening.height,
-        };
+    for spec in openings {
         spec.check().map_err(|message| {
-            CommandError::bad_params(
-                "cabinet.create",
-                format!("invalid template opening: {message}"),
-            )
+            CommandError::bad_params(command, format!("invalid opening: {message}"))
         })?;
         ops.push(Op::Insert {
-            id: opening_id,
+            id: s.new_id(),
             entity: Opening {
                 cabinet: id,
                 position: position.clone(),
@@ -211,7 +259,7 @@ fn create(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         });
         position = position.after();
     }
-    s.commit(format!("Create {}", template.name), ops)?;
+    s.commit(format!("{verb} {}", cabinet.spec.name), ops)?;
     Ok(json!({ "id": id }))
 }
 
@@ -280,19 +328,60 @@ fn set_stock(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
         .document()
         .iter()
         .filter(|(id, entity)| *id == room.id || entity.kind == CABINET)
-        .filter_map(|(id, entity)| change(id, entity, &key, &value))
+        .filter_map(|(id, entity)| change(id, entity, &key, Some(&value)))
         .collect();
     s.commit(format!("Set Kitchen {key}"), ops)?;
     Ok(json!({}))
 }
 
-fn change(id: EntityId, entity: &Entity, key: &str, value: &Value) -> Option<Op> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JointDefaultParams {
+    connection: JointConnection,
+    joint: Joint,
+}
+
+fn set_joint_default(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    const COMMAND: &str = "room.set_joint";
+    let JointDefaultParams { connection, joint } = params(COMMAND, p)?;
+    let id = read_room(s, COMMAND)?.id;
+    let entity = s.document().get(id).ok_or(DocError::NotFound(id))?;
+    let value = Value::Text(joint.key().into());
+    let ops = change(id, entity, connection.property(), Some(&value));
+    s.commit("Set Kitchen joint default", ops.into_iter().collect())?;
+    Ok(json!({}))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct JointOverrideParams {
+    id: EntityId,
+    connection: JointConnection,
+    #[serde(deserialize_with = "Option::deserialize")]
+    joint: Option<Joint>,
+}
+
+fn set_joint_override(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
+    const COMMAND: &str = "cabinet.set_joint";
+    let JointOverrideParams {
+        id,
+        connection,
+        joint,
+    } = params(COMMAND, p)?;
+    let entity = cabinet_entity(s, COMMAND, id)?;
+    let value = joint.map(|joint| Value::Text(joint.key().into()));
+    let ops = change(id, entity, connection.property(), value.as_ref());
+    s.commit("Set cabinet joint override", ops.into_iter().collect())?;
+    Ok(json!({}))
+}
+
+fn change(id: EntityId, entity: &Entity, key: &str, value: Option<&Value>) -> Option<Op> {
     let old = entity.props.get(key);
-    (old != Some(value)).then(|| Op::Set {
+    (old != value).then(|| Op::Set {
         id,
         key: key.into(),
         old: old.cloned(),
-        new: Some(value.clone()),
+        new: value.cloned(),
     })
 }
 
@@ -314,7 +403,7 @@ fn set_on(
     let mut ops = Vec::new();
     for id in ids {
         let entity = cabinet_entity(s, command, id)?;
-        ops.extend(change(id, entity, &key, &value));
+        ops.extend(change(id, entity, &key, Some(&value)));
     }
     if matches!(
         key.as_str(),
@@ -340,17 +429,20 @@ fn set_on(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PartsParams {
+struct CabinetParams {
     id: EntityId,
 }
 
 fn parts(s: &mut Session, p: &Json) -> Result<Json, CommandError> {
-    let p: PartsParams = params("cabinet.parts", p)?;
-    let cabinet = read_cabinet(s, "cabinet.parts", p.id)?;
-    let stack = Opening::stack(s.document(), p.id)
-        .map_err(|id| crate::opening::unreadable("cabinet.parts", id))?;
+    const COMMAND: &str = "cabinet.parts";
+    let CabinetParams { id } = params(COMMAND, p)?;
+    let cabinet = read_cabinet(s, COMMAND, id)?;
+    let stack =
+        Opening::stack(s.document(), id).map_err(|id| crate::opening::unreadable(COMMAND, id))?;
     let stack: Vec<_> = stack.iter().map(|(_, opening)| opening).collect();
-    let parts = cabinet.spec.parts_with_openings(&stack);
+    let parts = cabinet
+        .spec
+        .parts_with_openings(&stack, read_room(s, COMMAND)?.joint_defaults);
     let warnings: Vec<_> = parts.diagnostics.iter().map(ToString::to_string).collect();
     Ok(json!({"parts": parts.parts, "warnings": warnings}))
 }

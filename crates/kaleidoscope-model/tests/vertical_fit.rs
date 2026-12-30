@@ -54,7 +54,7 @@ fn the_bottom_may_touch_but_not_overlap_the_top_or_stretchers() {
             spec.toe.height = toe_height;
             spec.size.height = contact + gap;
 
-            let placed = layout(&cabinets, &BTreeMap::new()).remove(0);
+            let placed = layout(&cabinets, &BTreeMap::new(), Default::default()).remove(0);
             let part_box = |name| placed.part_boxes.iter().find(|b| b.part == name).unwrap();
             let bottom = part_box(PartName::Bottom);
             for &name in upper_members {
@@ -88,7 +88,7 @@ fn a_missing_panel_cannot_collide_with_another_panel() {
     cabinet.spec.size.height = WITH_TOE_CONTACT - NM;
     cabinet.spec.top = "open".into();
     let mut cabinets = BTreeMap::from([(ID, cabinet)]);
-    let placed = layout(&cabinets, &BTreeMap::new()).remove(0);
+    let placed = layout(&cabinets, &BTreeMap::new(), Default::default()).remove(0);
     assert_eq!(
         placed.diagnostics().cloned().collect::<Vec<_>>(),
         [Diagnostic::UnknownTop("open".into())],
@@ -97,7 +97,7 @@ fn a_missing_panel_cannot_collide_with_another_panel() {
     let spec = &mut cabinets.get_mut(&ID).unwrap().spec;
     spec.top = "full top".into();
     spec.size.width = Length::from_nm(38_100_000); // 1½″, no width between the sides
-    let placed = layout(&cabinets, &BTreeMap::new()).remove(0);
+    let placed = layout(&cabinets, &BTreeMap::new(), Default::default()).remove(0);
     assert_eq!(
         placed
             .diagnostics()
@@ -114,7 +114,7 @@ fn a_height_conflict_does_not_hide_the_shelf_omission() {
     cabinet.spec.size.height = WITH_TOE_CONTACT - NM;
     cabinet.spec.shelves = 1;
     let cabinets = BTreeMap::from([(ID, cabinet)]);
-    let placed = layout(&cabinets, &BTreeMap::new()).remove(0);
+    let placed = layout(&cabinets, &BTreeMap::new(), Default::default()).remove(0);
     assert_eq!(
         placed.diagnostics().cloned().collect::<Vec<_>>(),
         [
@@ -152,7 +152,7 @@ fn bundled_templates_with_default_openings_have_no_carcass_conflicts() {
                 (id, opening)
             })
             .collect();
-        let placed = layout(&cabinets, &openings).remove(0);
+        let placed = layout(&cabinets, &openings, Default::default()).remove(0);
         let conflicts: Vec<_> = placed
             .diagnostics()
             .filter(|d| {

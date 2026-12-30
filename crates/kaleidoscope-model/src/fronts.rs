@@ -133,6 +133,7 @@ mod tests {
             top: crate::cabinet::STRETCHERS.into(),
             shelves: 1,
             position: crate::CabinetPosition::default(),
+            joint_overrides: Default::default(),
         }
     }
 
