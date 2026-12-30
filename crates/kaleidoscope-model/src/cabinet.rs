@@ -72,7 +72,7 @@ pub const PROPERTIES: &[Property] = &[
     },
     Property {
         key: TYPE,
-        kind: PropertyKind::Choice(&["base", "wall", "tall", "vanity"]),
+        kind: PropertyKind::Choice(&["base", "wall", "tall"]),
     },
     Property {
         key: WIDTH,

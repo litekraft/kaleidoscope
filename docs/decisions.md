@@ -249,6 +249,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Cut sizes that deduct band thickness build on these finished sizes.
 
 ## 2026-11-08: What a shop sets on an MVP cabinet
+- **Superseded in part by [#245](https://github.com/litekraft/kaleidoscope/issues/245):** Vanity is no longer a bundled template or suggested type. Saved vanities keep their own spec and original template reference; cabinet types remain free text.
 - **Context:** The MVP keeps options few: doors, drawers and shelves with a handful of choices. A new cabinet lands at the end of its run and placed cabinets stay where they are, so a cabinet's front has to change without replacing the cabinet.
 - **Decision:**
   - Beyond its name, type, size and `elevation`, a cabinet's spec holds `toe.height`, `toe.setback`, `top` and `shelves`, each editable. `top` is a choice property (stretchers, full top). `shelves` is a whole number from 0 to 20 for the whole cabinet.

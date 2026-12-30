@@ -218,8 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn types_match_whatever_their_case_and_others_count_as_base() {
+    fn legacy_types_still_match_and_unknown_types_count_as_base() {
         for n in 0..20 {
+            assert_eq!(
+                shown(pick(job(n), &cabinets(&[("Vanity ", 1)]))),
+                [0, 0, 0, 1]
+            );
             let picked = pick(job(n), &cabinets(&[("base", 3)]));
             assert_eq!(
                 pick(job(n), &cabinets(&[("Base ", 1), ("drawer base", 2)])),

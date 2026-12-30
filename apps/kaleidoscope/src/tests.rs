@@ -94,6 +94,7 @@ fn the_top_bar_switches_views() {
 
     click(&mut app, "Library");
     assert!(shows(&app, "Base, 1 door"));
+    assert!(!shows(&app, "Vanity"));
     assert!(!shows(&app, "No jobs yet"));
     click(&mut app, "Hardware");
     assert!(shows(&app, "Shelf pin"));
@@ -479,6 +480,7 @@ fn the_sidebar_header_offers_a_direct_way_to_add_another_cabinet() {
 
     click(&mut app, "+ Add a cabinet");
     assert!(selected(&app).is_empty());
+    assert!(!shows(&app, "Vanity"));
     click(&mut app, "Wall, 2 doors");
     assert_eq!(
         tree(&app),
