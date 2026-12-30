@@ -4,8 +4,8 @@ use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
 
 use crate::{
-    Cabinet, CabinetPosition, Diagnostic, FrontBox, HardwareFit, Opening, Part, PartBox, Parts,
-    Size, Spec,
+    Cabinet, CabinetPosition, Diagnostic, FrontBox, HardwareFit, JointDefaults, Opening, Part,
+    PartBox, Parts, Size, Spec,
 };
 
 /// A row of cabinets side by side along the wall.
@@ -134,6 +134,7 @@ impl Spec {
 pub fn layout<'a>(
     cabinets: &'a BTreeMap<EntityId, Cabinet>,
     openings: &BTreeMap<EntityId, Opening>,
+    joint_defaults: JointDefaults,
 ) -> Vec<Placed<'a>> {
     let stacks = stacks(openings);
     cabinets
@@ -144,7 +145,7 @@ pub fn layout<'a>(
             let (opening_ids, stack): (Vec<_>, Vec<_>) =
                 stacks.get(&id).into_iter().flatten().copied().unzip();
             let (front_boxes, front_diagnostic) = cabinet.spec.fronts(bounds.min, &stack);
-            let mut built = cabinet.spec.build(bounds.min);
+            let mut built = cabinet.spec.build(bounds.min, joint_defaults);
             built.parts.add_fronts(&front_boxes, front_diagnostic);
             let [width, depth, floor, ceiling] = cabinet.spec.interior();
             let y = bounds.min[1];
@@ -257,6 +258,7 @@ mod tests {
             template_ref: Uuid::nil(),
             spec: Spec {
                 stock: Default::default(),
+                joint_overrides: Default::default(),
                 name: cabinet_type.into(),
                 cabinet_type: cabinet_type.into(),
                 size: Size {
@@ -290,7 +292,7 @@ mod tests {
             cabinet("base", 24., 34., [0., 0., 0.]),
             cabinet("wall", 24., 30., [80., 54., 0.]),
         ]);
-        let placed = layout(&units, &BTreeMap::new());
+        let placed = layout(&units, &BTreeMap::new(), JointDefaults::default());
         let tops = countertops(&placed, None, None);
         let mm = |n| Length::from_mm(n).unwrap();
         assert_eq!(
@@ -320,7 +322,11 @@ mod tests {
             cabinet("base", 24., 42., [50., 0., 0.]),
             cabinet("tall", 24., 84., [74., 0., 0.]),
         ]);
-        let tops = countertops(&layout(&units, &BTreeMap::new()), None, None);
+        let tops = countertops(
+            &layout(&units, &BTreeMap::new(), JointDefaults::default()),
+            None,
+            None,
+        );
         assert_eq!(tops.len(), 3);
         assert_eq!(tops[0].min[0], inches(1.) - Length::from_mm(10).unwrap());
         assert_eq!(tops[0].right(), inches(25.));
@@ -338,7 +344,7 @@ mod tests {
             (id(7), cabinet("base", 24.0, 34.5, [42.0, 0.0, 0.0])),
             (id(12), cabinet("base", 36.0, 34.5, [0.0, 0.0, 0.0])),
         ]);
-        let numbered: Vec<_> = layout(&cabinets, &BTreeMap::new())
+        let numbered: Vec<_> = layout(&cabinets, &BTreeMap::new(), JointDefaults::default())
             .iter()
             .map(|c| (c.id, c.number, c.cabinet.spec.size.width))
             .collect();
@@ -372,7 +378,7 @@ mod tests {
 
     #[test]
     fn each_cabinet_box_stands_at_its_room_coordinates() {
-        let boxes: Vec<_> = layout(&kitchen(), &BTreeMap::new())
+        let boxes: Vec<_> = layout(&kitchen(), &BTreeMap::new(), JointDefaults::default())
             .iter()
             .map(|c| c.bounds)
             .collect();
@@ -395,7 +401,7 @@ mod tests {
     #[test]
     fn each_part_follows_its_cabinets_room_coordinates() {
         let cabinets = kitchen();
-        let placed = layout(&cabinets, &BTreeMap::new());
+        let placed = layout(&cabinets, &BTreeMap::new(), JointDefaults::default());
         assert_eq!(
             placed[2].part_boxes,
             [
@@ -429,7 +435,7 @@ mod tests {
             (id(4), drawer(id(1), 30.0)),
             (id(5), drawer(id(2), 6.0)),
         ]);
-        let placed = layout(&cabinets, &openings);
+        let placed = layout(&cabinets, &openings, JointDefaults::default());
         assert_eq!(
             placed[0].diagnostics().collect::<Vec<_>>(),
             [
@@ -448,7 +454,7 @@ mod tests {
         let on_the_floor = cabinet("wall", 24.0, 30.0, [0.0, 0.0, 0.0]);
         let hung = cabinet("base", 18.0, 34.5, [0.0, 54.0, 0.0]);
         let cabinets = created([on_the_floor, hung]);
-        let runs: Vec<_> = layout(&cabinets, &BTreeMap::new())
+        let runs: Vec<_> = layout(&cabinets, &BTreeMap::new(), JointDefaults::default())
             .into_iter()
             .map(|c| c.run)
             .collect();

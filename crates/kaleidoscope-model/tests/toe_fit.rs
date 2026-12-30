@@ -36,13 +36,14 @@ fn base() -> BTreeMap<EntityId, Cabinet> {
                 top: "stretchers".into(),
                 shelves: 0,
                 position: CabinetPosition::default(),
+                joint_overrides: Default::default(),
             },
         },
     )])
 }
 
 fn place(cabinets: &BTreeMap<EntityId, Cabinet>) -> Placed<'_> {
-    layout(cabinets, &BTreeMap::new()).remove(0)
+    layout(cabinets, &BTreeMap::new(), Default::default()).remove(0)
 }
 
 fn kick(cabinet: &Placed<'_>) -> Option<PartBox> {

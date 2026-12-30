@@ -12,6 +12,9 @@ pub enum Diagnostic {
     OpeningStackDoesNotFit,
     FrontDepthOverflow,
     UnknownTop(String),
+    StoppedJointPending {
+        part: PartName,
+    },
     PartTooSmall {
         part: PartName,
         length: Length,
@@ -51,6 +54,7 @@ impl Diagnostic {
             Self::OpeningStackDoesNotFit => "opening_stack_does_not_fit",
             Self::FrontDepthOverflow => "front_depth_overflow",
             Self::UnknownTop(_) => "unknown_top",
+            Self::StoppedJointPending { .. } => "stopped_joint_pending",
             Self::PartTooSmall { .. } => "part_too_small",
             Self::StretcherDepthConflict { .. } => "stretcher_depth_conflict",
             Self::ToeReachesCabinetHeight => "toe_reaches_cabinet_height",
@@ -67,7 +71,9 @@ impl Diagnostic {
     pub fn target(&self) -> Option<DiagnosticTarget> {
         match self {
             Self::UnknownTop(_) => Some(DiagnosticTarget::Property(TOP)),
-            Self::PartTooSmall { part, .. } => Some(DiagnosticTarget::Part(*part)),
+            Self::PartTooSmall { part, .. } | Self::StoppedJointPending { part } => {
+                Some(DiagnosticTarget::Part(*part))
+            }
             Self::StretcherDepthConflict { .. } => Some(DiagnosticTarget::Property(DEPTH)),
             Self::ToeReachesCabinetHeight => Some(DiagnosticTarget::Property(TOE_HEIGHT)),
             Self::ToeSetbackTooDeep { .. } => Some(DiagnosticTarget::Property(TOE_SETBACK)),
@@ -94,6 +100,10 @@ impl fmt::Display for Diagnostic {
             Self::UnknownTop(top) => {
                 write!(f, "Top `{top}` is unknown, so no top or stretchers are listed")
             }
+            Self::StoppedJointPending { part } => write!(
+                f,
+                "{part} uses a stopped joint; its geometry is not implemented and the preview shows a butt joint"
+            ),
             Self::PartTooSmall { part, length, width } => {
                 write!(f, "{part} works out to {length} × {width}, too small to cut")
             }

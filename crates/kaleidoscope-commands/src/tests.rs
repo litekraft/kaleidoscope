@@ -3,12 +3,14 @@ use std::collections::BTreeMap;
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::{DocError, Entity, EntityId, Op, Value};
 use kaleidoscope_model::{
-    Cabinet, CabinetPosition, Job, JobFields, MAX_LENGTH, Opening, OpeningSpec, PROPERTIES,
-    PropertyKind, ReadError, Room, Status, layout,
+    Cabinet, CabinetPosition, Job, JobFields, JointDefaults, MAX_LENGTH, Opening, OpeningSpec,
+    PROPERTIES, PropertyKind, ReadError, Room, Status, layout,
 };
 use serde_json::{Value as Json, json};
 
 use crate::{CommandError, PlacementBlocker, Session, commands};
+
+mod joints;
 
 /// An entity no session in these tests ever mints.
 const MISSING: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
@@ -647,7 +649,7 @@ fn wall_cabinet(s: &mut Session) -> EntityId {
 
 fn cabinet_corners(s: &Session) -> Vec<(EntityId, [i64; 3])> {
     let cabinets = Cabinet::all(s.document()).unwrap();
-    layout(&cabinets, &BTreeMap::new())
+    layout(&cabinets, &BTreeMap::new(), JointDefaults::default())
         .iter()
         .map(|c| (c.id, c.bounds.min.map(Length::nm)))
         .collect()
@@ -1617,7 +1619,11 @@ fn mvp_job_builds_and_reports_the_two_worked_example_cabinets() {
     );
 
     let cabinets = Cabinet::all(s.document()).unwrap();
-    let placed = layout(&cabinets, &Opening::all(s.document()).unwrap());
+    let placed = layout(
+        &cabinets,
+        &Opening::all(s.document()).unwrap(),
+        JointDefaults::default(),
+    );
     assert_eq!(
         placed
             .iter()

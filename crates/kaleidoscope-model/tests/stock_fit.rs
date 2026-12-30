@@ -38,6 +38,7 @@ fn mixed_base() -> BTreeMap<EntityId, Cabinet> {
                 shelves: 1,
                 position: Default::default(),
                 stock: Default::default(),
+                joint_overrides: Default::default(),
             },
         },
     )])
@@ -73,7 +74,7 @@ fn place(cabinets: &BTreeMap<EntityId, Cabinet>) -> Placed<'_> {
             )
         })
         .collect();
-    layout(cabinets, &openings).remove(0)
+    layout(cabinets, &openings, Default::default()).remove(0)
 }
 
 fn panel<'a>(cabinet: &'a Placed<'_>, name: PartName) -> Option<&'a Part> {

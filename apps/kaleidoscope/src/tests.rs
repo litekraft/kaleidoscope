@@ -660,6 +660,46 @@ fn exact_copy_blocks_only_selections_with_an_invalid_opening_and_recovers() {
 }
 
 #[test]
+fn a_saved_stopped_joint_blocks_exact_copy_but_leaves_a_labeled_preview() {
+    let db = TempDb::new();
+    let mut app = app_at(db.0.clone());
+    new_job(&mut app);
+    click(&mut app, "Base, 1 door");
+    drop(app);
+
+    let mut store = Store::open(&db.0).unwrap();
+    let id = store.jobs().unwrap()[0].id;
+    let mut session = Session::open(
+        store.job(id).unwrap().document().unwrap(),
+        Box::new(|| EntityId::from_uuid(Uuid::now_v7())),
+    );
+    session
+        .execute(
+            "room.set_joint",
+            json!({"connection": "bottom", "joint": "stopped"}),
+        )
+        .unwrap();
+    store
+        .save_job(&Job::read(session.document()).unwrap(), 1_000)
+        .unwrap();
+    drop(store);
+
+    let mut app = app_at(db.0.clone());
+    click(&mut app, "Untitled job");
+    toggle_panels(&mut app);
+    assert!(shows(
+        &app,
+        "Cabinet 1: Bottom uses a stopped joint; its geometry is not implemented and the preview shows a butt joint"
+    ));
+    assert_exact_disabled(&mut app);
+    assert!(
+        clipboard_after(&mut app, "Copy preview")
+            .unwrap()
+            .contains("Bottom\t1\t22 1/2\"")
+    );
+}
+
+#[test]
 fn copy_sends_the_displayed_panels_then_hardware_as_tsv() {
     let mut app = app();
     new_job(&mut app);

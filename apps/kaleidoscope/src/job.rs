@@ -127,7 +127,7 @@ impl OpenJob {
         }
         let mut leave_requested = false;
         let job = self.job();
-        let placed = layout(&job.cabinets, &job.openings);
+        let placed = layout(&job.cabinets, &job.openings, job.room.joint_defaults);
         shell::side_panel(ui, "job_fields", |ui| {
             ui.horizontal(|ui| {
                 leave_requested = ui
@@ -172,7 +172,7 @@ impl OpenJob {
         self.save_warning(ui, store);
         // Read after the side panel, so a cabinet added there shows in this frame.
         let job = self.job();
-        let current_placed = layout(&job.cabinets, &job.openings);
+        let current_placed = layout(&job.cabinets, &job.openings, job.room.joint_defaults);
         let work_area = ui.max_rect();
         egui::Panel::bottom("panels_ribbon")
             .frame(Frame::new().fill(ui.visuals().panel_fill))
@@ -209,6 +209,7 @@ impl OpenJob {
             .unzip();
         let view_selection = ViewSelection {
             wall_length: job.room.wall_length,
+            joint_defaults: job.room.joint_defaults,
             cabinets: current_placed
                 .iter()
                 .filter(|cabinet| selection.is_some_and(|node| node.includes_cabinet(cabinet)))
@@ -1375,7 +1376,7 @@ mod tests {
 
         let manufacturing = |session: &mut Session| {
             let job = Job::read(session.document()).unwrap();
-            let numbered: Vec<_> = layout(&job.cabinets, &job.openings)
+            let numbered: Vec<_> = layout(&job.cabinets, &job.openings, job.room.joint_defaults)
                 .iter()
                 .map(|p| (p.id, p.number))
                 .collect();

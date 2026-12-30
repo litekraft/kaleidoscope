@@ -17,7 +17,9 @@ use eframe::egui_wgpu::RenderState;
 use glam::{Mat4, Vec3};
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Bounds, Cabinet, FrontBox, Opening, PartName, Placed, Run, layout};
+use kaleidoscope_model::{
+    Bounds, Cabinet, FrontBox, JointDefaults, Opening, PartName, Placed, Run, layout,
+};
 use kaleidoscope_report::pull_spacing;
 
 pub(super) use self::placement::{Placement, PlacementMark};
@@ -31,6 +33,7 @@ use crate::theme::SPACE_4;
 #[derive(Default)]
 pub(super) struct Selection {
     pub(super) wall_length: Option<Length>,
+    pub(super) joint_defaults: JointDefaults,
     pub(super) cabinets: BTreeSet<EntityId>,
     pub(super) focus: Option<SelectionFocus>,
     pub(super) preview: Option<Placement>,
@@ -90,7 +93,7 @@ fn furnish(
     theme: Theme,
 ) -> ([Instance; 2], Vec<Instance>, Vec<Instance>) {
     furnish_at(
-        &mut layout(cabinets, openings),
+        &mut layout(cabinets, openings, Default::default()),
         theme,
         &BTreeMap::new(),
         &Selection::default(),
@@ -562,7 +565,7 @@ impl View3d {
                     .and_then(|handle| handle.start(ui, &response));
             }
             let now = ui.input(|input| input.time);
-            let mut placed = layout(cabinets, openings);
+            let mut placed = layout(cabinets, openings, selection.joint_defaults);
             let targets: BTreeMap<_, _> = placed
                 .iter()
                 .map(|cabinet| (cabinet.id, cabinet.bounds))
@@ -1068,7 +1071,10 @@ mod tests {
             view_proj: framing.view_proj(camera),
             room,
             shadows,
-            countertops: countertops(&layout(cabinets, openings), &Selection::default()),
+            countertops: countertops(
+                &layout(cabinets, openings, Default::default()),
+                &Selection::default(),
+            ),
             parts,
             outline: None,
         }
@@ -1207,7 +1213,7 @@ mod tests {
     #[test]
     fn every_part_in_the_room_draws_as_a_birch_box() {
         let cabinets = kitchen([base(), wall(), at_x(tall(), 30.0)]);
-        let boxes: Vec<_> = layout(&cabinets, &BTreeMap::new())
+        let boxes: Vec<_> = layout(&cabinets, &BTreeMap::new(), Default::default())
             .into_iter()
             .flat_map(|c| c.part_boxes)
             .map(|b| (b.min.map(inches), b.size.map(inches)))
@@ -1241,7 +1247,7 @@ mod tests {
         let id = *cabinets.keys().next().unwrap();
         let accent = Color32::from_rgb(0, 128, 255);
         let (room, shadows, plain) = furnish(&cabinets, &openings, Theme::Light);
-        let mut placed = layout(&cabinets, &openings);
+        let mut placed = layout(&cabinets, &openings, Default::default());
         let (tinted_room, tinted_shadows, tinted) = furnish_at(
             &mut placed,
             Theme::Light,
@@ -1281,7 +1287,7 @@ mod tests {
         let id = EntityId::from_u128(1);
         let opening_id = EntityId::from_u128(101);
         let accent = Color32::from_rgb(0, 128, 255);
-        let mut placed = layout(&cabinets, &openings);
+        let mut placed = layout(&cabinets, &openings, Default::default());
         let (_, _, rendered) = furnish_at(
             &mut placed,
             Theme::Light,
@@ -1326,7 +1332,7 @@ mod tests {
         let openings = openings([opening("doors", 2)]);
         let id = *cabinets.keys().next().unwrap();
         let accent = Color32::from_rgb(0, 128, 255);
-        let mut placed = layout(&cabinets, &openings);
+        let mut placed = layout(&cabinets, &openings, Default::default());
         let (_, _, parts) = furnish_at(
             &mut placed,
             Theme::Light,
@@ -1364,7 +1370,7 @@ mod tests {
         let openings = openings([opening("doors", 2)]);
         let id = *cabinets.keys().next().unwrap();
         let (_, _, plain) = furnish(&cabinets, &openings, Theme::Dark);
-        let mut placed = layout(&cabinets, &openings);
+        let mut placed = layout(&cabinets, &openings, Default::default());
         let (_, _, selected) = furnish_at(
             &mut placed,
             Theme::Dark,
@@ -1419,7 +1425,7 @@ mod tests {
         ] {
             let cabinets = kitchen([cabinet]);
             let openings = openings([opening(kind, doors)]);
-            let placed = layout(&cabinets, &openings);
+            let placed = layout(&cabinets, &openings, Default::default());
             let cab = &placed[0];
             let light = framed(&cabinets, &openings, 1.6, Theme::Light, &Camera::default());
             let dark = framed(&cabinets, &openings, 1.6, Theme::Dark, &Camera::default());

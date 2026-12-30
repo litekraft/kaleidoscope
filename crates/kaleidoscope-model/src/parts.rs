@@ -6,7 +6,7 @@ use kaleidoscope_core::Length;
 use serde::{Serialize, Serializer};
 
 use crate::cabinet::{FULL_TOP, STRETCHERS, Size, Spec, Toe};
-use crate::{Diagnostic, FrontBox, Opening};
+use crate::{Diagnostic, FrontBox, Joint, JointConnection, JointDefaults, Opening};
 
 /// `n/d` inches, exact for every fraction down to 1/64".
 pub(crate) const fn inches(n: i64, d: i64) -> Length {
@@ -126,14 +126,14 @@ pub struct Notch {
 type Span = (Length, Length);
 
 impl Spec {
-    pub fn parts(&self) -> Parts {
-        self.build([Length::ZERO; 3]).parts
+    pub fn parts(&self, defaults: JointDefaults) -> Parts {
+        self.build([Length::ZERO; 3], defaults).parts
     }
 
     /// Cabinet parts including the fronts made by its ordered openings.
-    pub fn parts_with_openings(&self, openings: &[&Opening]) -> Parts {
+    pub fn parts_with_openings(&self, openings: &[&Opening], defaults: JointDefaults) -> Parts {
         let (fronts, diagnostic) = self.fronts([Length::ZERO; 3], openings);
-        let mut parts = self.parts();
+        let mut parts = self.parts(defaults);
         parts.add_fronts(&fronts, diagnostic);
         parts
     }
@@ -150,7 +150,7 @@ impl Spec {
     }
 
     /// The list, and its boxes with the cabinet's least corner at `at`, built together so they always agree.
-    pub(crate) fn build(&self, at: [Length; 3]) -> Built {
+    pub(crate) fn build(&self, at: [Length; 3], defaults: JointDefaults) -> Built {
         let Size {
             width: w,
             height: h,
@@ -174,6 +174,17 @@ impl Spec {
             at,
             ..Built::default()
         };
+        for (connection, part) in [
+            (JointConnection::Bottom, PartName::Bottom),
+            (JointConnection::FullTop, PartName::Top),
+        ] {
+            if self.effective_joint(connection, defaults) == Some(Joint::Stopped) {
+                built
+                    .parts
+                    .diagnostics
+                    .push(Diagnostic::StoppedJointPending { part });
+            }
+        }
         let has_toe = k > zero;
         let notch = (has_toe && s > zero).then_some(Notch {
             height: k,
@@ -396,6 +407,7 @@ mod tests {
     fn base() -> Spec {
         Spec {
             stock: Default::default(),
+            joint_overrides: Default::default(),
             name: "Base".into(),
             cabinet_type: "base".into(),
             size: Size {
@@ -422,7 +434,7 @@ mod tests {
         let cabinets = BTreeMap::from([(EntityId::from_u128(1), cabinet)]);
         let Placed {
             bounds, part_boxes, ..
-        } = layout(&cabinets, &BTreeMap::new()).remove(0);
+        } = layout(&cabinets, &BTreeMap::new(), JointDefaults::default()).remove(0);
         (bounds, part_boxes)
     }
 
@@ -513,13 +525,13 @@ mod tests {
         let mut spec = base();
         spec.shelves = 2;
         spec.size.height = inches(7.0) - Length::from_nm(1);
-        let parts = spec.parts();
+        let parts = spec.parts(JointDefaults::default());
         assert_eq!(parts.diagnostics, [Diagnostic::ShelfStackDoesNotFit]);
         assert!(!parts.parts.iter().any(|p| p.name == PartName::Shelf));
         assert_eq!(shelf_heights(&spec), []);
 
         spec.size.height = inches(7.0);
-        let parts = spec.parts();
+        let parts = spec.parts(JointDefaults::default());
         assert_eq!(parts.diagnostics, []);
         assert_eq!(
             parts
@@ -617,7 +629,7 @@ mod tests {
     fn each_piece_on_the_list_is_a_box_of_its_size() {
         for spec in cabinets() {
             let boxes = boxes(&spec);
-            for part in spec.parts().parts {
+            for part in spec.parts(JointDefaults::default()).parts {
                 let piece = match part.notch {
                     // Below the notch, then the full depth above it.
                     Some(n) => vec![
