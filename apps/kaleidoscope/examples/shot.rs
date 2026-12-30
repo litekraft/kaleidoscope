@@ -26,7 +26,7 @@ steps, run in order:
 
 example:
   cargo xtask shot --click 'New job' --type 'Smith kitchen' --key Enter \\
-    --click 'Base cabinet' --click 'Wall cabinet' --shot job.png
+    --click 'Base, 1 door' --click 'Wall, 2 doors' --shot target/job.png
 ";
 
 /// Frames to run after resting the pointer, so a tooltip has time to appear.
@@ -138,7 +138,13 @@ fn run(script: Script) -> Result<(), String> {
         .with_theme(script.theme)
         .with_render_cursor(false)
         .wgpu()
-        .build_eframe(|cc| Kaleidoscope::new(cc, &logo, Some(PathBuf::from(":memory:"))));
+        .build_eframe(|cc| {
+            if let Some(state) = &cc.wgpu_render_state {
+                let adapter = state.adapter.get_info();
+                eprintln!("rendering on {} ({:?})", adapter.name, adapter.backend);
+            }
+            Kaleidoscope::new(cc, &logo, Some(PathBuf::from(":memory:")))
+        });
     settle(&mut app)?;
     for step in script.steps {
         match step {
