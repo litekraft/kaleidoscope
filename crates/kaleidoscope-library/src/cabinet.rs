@@ -9,10 +9,6 @@ pub(crate) const CABINETS: Files<'static> = &[
     ("wall", include_str!("../../../library/cabinets/wall.toml")),
     ("tall", include_str!("../../../library/cabinets/tall.toml")),
     (
-        "vanity",
-        include_str!("../../../library/cabinets/vanity.toml"),
-    ),
-    (
         "base-2-doors",
         include_str!("../../../library/cabinets/base-2-doors.toml"),
     ),

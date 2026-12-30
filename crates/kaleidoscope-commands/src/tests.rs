@@ -72,6 +72,20 @@ const BASE_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14603";
 const WALL_TEMPLATE: &str = "01a14f98-58c0-7144-9251-d0c4143aa101";
 const TALL_TEMPLATE: &str = "01a14f98-58c1-7020-9ffd-980675023a7d";
 const NARROW_WALL_TEMPLATE: &str = "01a14f98-58bf-75ce-a7b2-9ea3f4a14608";
+const VANITY_TEMPLATE: &str = "01a14f98-58c2-71bc-bc5f-10d23979ee95";
+const KITCHEN_TEMPLATES: [(&str, &str); 8] = [
+    (BASE_TEMPLATE, "Base, 1 door"),
+    (WALL_TEMPLATE, "Wall, 2 doors"),
+    (TALL_TEMPLATE, "Tall pantry"),
+    ("01a14f98-58bf-75ce-a7b2-9ea3f4a14604", "Base, 2 doors"),
+    (
+        "01a14f98-58bf-75ce-a7b2-9ea3f4a14605",
+        "Base, drawer and door",
+    ),
+    ("01a14f98-58bf-75ce-a7b2-9ea3f4a14606", "Base, 3 drawers"),
+    ("01a14f98-58bf-75ce-a7b2-9ea3f4a14607", "Sink base"),
+    (NARROW_WALL_TEMPLATE, "Wall, 1 door"),
+];
 
 #[test]
 fn create_set_undo_redo() {
@@ -441,35 +455,24 @@ fn templates_list_the_library_and_property_suggestions() {
     let mut s = session();
     let listed = s.execute("cabinet.templates", json!({})).unwrap();
     let templates = listed["templates"].as_array().unwrap();
-    let names: Vec<&str> = templates
+    let remaining: Vec<_> = templates
         .iter()
-        .map(|t| t["name"].as_str().unwrap())
+        .filter(|t| is_kitchen_template(t))
+        .map(|t| (t["id"].as_str().unwrap(), t["name"].as_str().unwrap()))
         .collect();
-    assert_eq!(
-        names,
-        [
-            "Base, 1 door",
-            "Wall, 2 doors",
-            "Tall pantry",
-            "Vanity",
-            "Base, 2 doors",
-            "Base, drawer and door",
-            "Base, 3 drawers",
-            "Sink base",
-            "Wall, 1 door"
-        ]
+    assert_eq!(remaining, KITCHEN_TEMPLATES);
+    assert!(
+        templates
+            .iter()
+            .all(|t| t["id"] != VANITY_TEMPLATE && t["name"] != "Vanity")
     );
-    assert_eq!(templates.len(), 9);
-    assert_eq!(templates[0]["id"], BASE_TEMPLATE);
-    assert_eq!(
-        templates[1]["props"]["size.width"],
-        json!({"length": 762_000_000})
-    );
+    let wall = templates.iter().find(|t| t["id"] == WALL_TEMPLATE).unwrap();
+    assert_eq!(wall["props"]["size.width"], json!({"length": 762_000_000}));
     assert_eq!(
         listed["properties"],
         json!({
             "name": {"kind": "text"},
-            "type": {"kind": "choice", "suggestions": ["base", "wall", "tall", "vanity"]},
+            "type": {"kind": "choice", "suggestions": ["base", "wall", "tall"]},
             "size.width": {"kind": "length", "allows_zero": false},
             "size.height": {"kind": "length", "allows_zero": false},
             "size.depth": {"kind": "length", "allows_zero": false},
@@ -486,6 +489,26 @@ fn templates_list_the_library_and_property_suggestions() {
             "stock.drawer_bottom": {"kind": "length", "allows_zero": false},
         })
     );
+}
+
+fn is_kitchen_template(template: &Json) -> bool {
+    KITCHEN_TEMPLATES
+        .iter()
+        .any(|(id, _)| template["id"] == *id)
+}
+
+#[test]
+fn retired_vanity_template_cannot_create_a_new_cabinet() {
+    let mut s = job_session();
+    let before = s.document().clone();
+    assert_eq!(
+        s.execute("cabinet.create", json!({"template": VANITY_TEMPLATE})),
+        Err(CommandError::BadParams {
+            id: "cabinet.create".into(),
+            msg: format!("no cabinet template {VANITY_TEMPLATE} in the Library"),
+        })
+    );
+    assert_eq!(s.document(), &before);
 }
 
 #[test]
@@ -518,6 +541,7 @@ fn templates_carry_toe_top_shelves_and_off_floor_by_type() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|t| is_kitchen_template(t))
         .map(|t| {
             keys.iter()
                 .map(|key| serde_json::from_value(t["props"][key].clone()).unwrap())
@@ -551,14 +575,6 @@ fn templates_carry_toe_top_shelves_and_off_floor_by_type() {
                 setback.clone(),
                 full_top.clone(),
                 Value::Int(4),
-                none.clone()
-            ],
-            [
-                text("vanity"),
-                toe.clone(),
-                setback.clone(),
-                stretchers.clone(),
-                Value::Int(0),
                 none.clone()
             ],
             [
@@ -1977,6 +1993,7 @@ fn every_type_name_builds_the_same_parts() {
                 json!({"id": cab, "key": "type", "value": text(name)}),
             )
             .unwrap();
+            assert_eq!(s.document().get(cab).unwrap().props["type"], text(name));
             assert_eq!(
                 cabinet_parts(&mut s, cab),
                 parts,
