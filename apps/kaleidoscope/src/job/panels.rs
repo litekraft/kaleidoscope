@@ -1,7 +1,7 @@
 //! The panels summary ribbon and its cut-list overlay.
 
 use eframe::egui::{self, Area, Button, Frame, Order, Rect, RichText, ScrollArea, Ui};
-use kaleidoscope_model::Placed;
+use kaleidoscope_model::{Placed, Stock};
 use kaleidoscope_report::{
     HardwareLine, PanelBlock, PanelReport, blocks_exact_panels, hardware_report, panel_report,
 };
@@ -94,7 +94,9 @@ impl Panels {
             });
         });
         if self.open {
-            let panels_table = panels_table(selected.len() > 1, lines);
+            let default_stock = Stock::default().carcass.length();
+            let show_thickness = lines.iter().any(|line| line.thickness != default_stock);
+            let panels_table = panels_table(selected.len() > 1, show_thickness, lines);
             let hardware_table = hardware_table(&hardware);
             work_area.min.x = work_area.min.x.max(ui.max_rect().min.x);
             work_area.max.y -= ui.min_rect().height();
@@ -133,9 +135,11 @@ impl Panels {
                                 }
                                 ui.horizontal_top(|ui| {
                                     ui.vertical(|ui| {
-                                        ui.heading(
-                                            "All panels 3/4\" plywood. Length runs with the grain.",
-                                        );
+                                        ui.heading(if show_thickness {
+                                            "Plywood. Length runs with the grain."
+                                        } else {
+                                            "All panels 3/4\" plywood. Length runs with the grain."
+                                        });
                                         table_ui(ui, &panels_table);
                                     });
                                     ui.vertical(|ui| {
@@ -207,8 +211,15 @@ impl Cell {
     }
 }
 
-fn panels_table(has_cabinets: bool, lines: &[kaleidoscope_report::PanelLine]) -> DisplayTable {
+fn panels_table(
+    has_cabinets: bool,
+    show_thickness: bool,
+    lines: &[kaleidoscope_report::PanelLine],
+) -> DisplayTable {
     let mut headings = vec!["Part", "Qty", "Length", "Width", "Band"];
+    if show_thickness {
+        headings.push("Thickness (mm)");
+    }
     if has_cabinets {
         headings.push("Cabinets");
     }
@@ -222,6 +233,9 @@ fn panels_table(has_cabinets: bool, lines: &[kaleidoscope_report::PanelLine]) ->
                 Cell::length(line.width),
                 Cell::text(line.band),
             ];
+            if show_thickness {
+                row.push(Cell::text(line.thickness.to_mm_string()));
+            }
             if has_cabinets {
                 row.push(Cell::text(
                     line.cabinets

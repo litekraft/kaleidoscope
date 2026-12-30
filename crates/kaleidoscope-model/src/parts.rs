@@ -13,8 +13,6 @@ pub(crate) const fn inches(n: i64, d: i64) -> Length {
     Length::from_nm(25_400_000 * n / d)
 }
 
-/// Every part is 3/4" plywood.
-pub const T: Length = inches(3, 4);
 const STRETCHER_WIDTH: Length = inches(4, 1);
 const SHELF_SIDE_GAP: Length = inches(1, 16);
 const SHELF_FRONT_SETBACK: Length = inches(1, 2);
@@ -27,16 +25,16 @@ pub struct Parts {
 }
 
 impl Parts {
-    pub(crate) fn add_fronts(&mut self, fronts: &[FrontBox], skipped: bool) {
+    pub(crate) fn add_fronts(&mut self, fronts: &[FrontBox], diagnostic: Option<Diagnostic>) {
         for front in fronts {
-            let [width, height, _] = front.size;
+            let [width, height, thickness] = front.size;
             let (part, length, width) = if front.drawer {
                 (PartName::DrawerFront, width, height)
             } else {
                 (PartName::Door, height, width)
             };
             self.parts
-                .push(Part::new(part, 1, length, width, Band::All));
+                .push(Part::new(part, 1, length, width, thickness, Band::All));
         }
         if fronts
             .iter()
@@ -44,19 +42,18 @@ impl Parts {
         {
             self.diagnostics.push(Diagnostic::WideDoor);
         }
-        if skipped {
-            self.diagnostics.push(Diagnostic::OpeningStackDoesNotFit);
-        }
+        self.diagnostics.extend(diagnostic);
     }
 }
 
-/// One or more identical pieces of 3/4" plywood. `length` runs along the grain and `width` across it, so `length` can be the shorter side.
+/// One or more identical pieces of plywood. `length` runs along the grain and `width` across it, so `length` can be the shorter side.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Part {
     pub name: PartName,
     pub count: u32,
     pub length: Length,
     pub width: Length,
+    pub thickness: Length,
     pub band: Band,
     pub notch: Option<Notch>,
 }
@@ -135,10 +132,21 @@ impl Spec {
 
     /// Cabinet parts including the fronts made by its ordered openings.
     pub fn parts_with_openings(&self, openings: &[&Opening]) -> Parts {
-        let (fronts, skipped) = self.fronts([Length::ZERO; 3], openings);
+        let (fronts, diagnostic) = self.fronts([Length::ZERO; 3], openings);
         let mut parts = self.parts();
-        parts.add_fronts(&fronts, skipped);
+        parts.add_fronts(&fronts, diagnostic);
         parts
+    }
+
+    /// Inside width, depth, floor and ceiling, relative to the least corner.
+    pub(crate) fn interior(&self) -> [Length; 4] {
+        let carcass = self.stock.carcass.length();
+        [
+            self.size.width - carcass - carcass,
+            self.size.depth - self.stock.back.length(),
+            self.toe.height + carcass,
+            self.size.height - carcass,
+        ]
     }
 
     /// The list, and its boxes with the cabinet's least corner at `at`, built together so they always agree.
@@ -153,12 +161,14 @@ impl Spec {
             setback: s,
         } = self.toe;
         let zero = Length::ZERO;
-        let wi = w - T - T;
-        let di = d - T;
-        let between = (T, w - T);
-        let in_front = (T, d);
-        let at_bottom = (k, k + T);
-        let at_top = (h - T, h);
+        let carcass = self.stock.carcass.length();
+        let back = self.stock.back.length();
+        let shelf = self.stock.shelf.length();
+        let [wi, di, floor, ceiling] = self.interior();
+        let between = (carcass, w - carcass);
+        let in_front = (back, d);
+        let at_bottom = (k, floor);
+        let at_top = (ceiling, h);
         let inside_height = at_top.0 - at_bottom.1;
         let mut built = Built {
             at,
@@ -171,7 +181,7 @@ impl Spec {
         });
         let side = |x: Span| match notch {
             Some(n) => vec![
-                [x, (zero, n.height), (T, d - n.depth)],
+                [x, (zero, n.height), (back, d - n.depth)],
                 [x, (n.height, h), in_front],
             ],
             None => vec![[x, (zero, h), in_front]],
@@ -179,19 +189,21 @@ impl Spec {
         built.add(
             Part {
                 notch,
-                ..Part::new(PartName::Side, 2, h, di, Band::Front)
+                ..Part::new(PartName::Side, 2, h, di, carcass, Band::Front)
             },
-            [(zero, T), (w - T, w)].into_iter().flat_map(side),
+            [(zero, carcass), (w - carcass, w)]
+                .into_iter()
+                .flat_map(side),
         );
         built.add(
-            Part::new(PartName::Bottom, 1, wi, di, Band::Front),
+            Part::new(PartName::Bottom, 1, wi, di, carcass, Band::Front),
             [[between, at_bottom, in_front]],
         );
         let top = self.top.as_str();
         match top {
             STRETCHERS => {
                 let front = (d - STRETCHER_WIDTH, d);
-                let rear = (T, T + STRETCHER_WIDTH);
+                let rear = (back, back + STRETCHER_WIDTH);
                 let shortfall = rear.1 - front.0;
                 if shortfall > zero {
                     built
@@ -205,17 +217,25 @@ impl Spec {
                         1,
                         wi,
                         STRETCHER_WIDTH,
+                        carcass,
                         Band::Front,
                     ),
                     [[between, at_top, front]],
                 );
                 built.add(
-                    Part::new(PartName::RearStretcher, 1, wi, STRETCHER_WIDTH, Band::None),
+                    Part::new(
+                        PartName::RearStretcher,
+                        1,
+                        wi,
+                        STRETCHER_WIDTH,
+                        carcass,
+                        Band::None,
+                    ),
                     [[between, at_top, rear]],
                 );
             }
             FULL_TOP => built.add(
-                Part::new(PartName::Top, 1, wi, di, Band::Front),
+                Part::new(PartName::Top, 1, wi, di, carcass, Band::Front),
                 [[between, at_top, in_front]],
             ),
             other => built
@@ -232,8 +252,8 @@ impl Spec {
                 });
         }
         built.add(
-            Part::new(PartName::Back, 1, h - k, w, Band::None),
-            [[(zero, w), (k, h), (zero, T)]],
+            Part::new(PartName::Back, 1, h - k, w, back, Band::None),
+            [[(zero, w), (k, h), (zero, back)]],
         );
         if has_toe {
             if k >= h {
@@ -243,41 +263,46 @@ impl Spec {
                     .push(Diagnostic::ToeReachesCabinetHeight);
             }
             let face = d - s;
-            let rear = face - T;
-            // The back starts above the toe, so the kick can reach the rear plane.
-            if rear < zero {
+            let rear = face - carcass;
+            // The kick can reach the rear plane, but the notch cannot exceed the side's depth.
+            let excess = (-rear).max(s - di);
+            if excess > zero {
                 built
                     .parts
                     .diagnostics
-                    .push(Diagnostic::ToeSetbackTooDeep { excess: -rear });
+                    .push(Diagnostic::ToeSetbackTooDeep { excess });
             }
             built.add(
-                Part::new(PartName::ToeKick, 1, wi, k, Band::None),
+                Part::new(PartName::ToeKick, 1, wi, k, carcass, Band::None),
                 [[between, (zero, k), (rear, face)]],
             );
         }
         if self.shelves > 0 {
-            let clear = inside_height - Length::from_nm(T.nm() * i64::from(self.shelves));
-            if clear < zero {
+            let shelf_stack = shelf.nm().checked_mul(i64::from(self.shelves));
+            let Some(occupied) = shelf_stack
+                .map(Length::from_nm)
+                .filter(|&t| t <= inside_height)
+            else {
                 built
                     .parts
                     .diagnostics
                     .push(Diagnostic::ShelfStackDoesNotFit);
                 return built;
-            }
+            };
             let side_gap = Length::from_nm(SHELF_SIDE_GAP.nm() / 2);
-            let across = (T + side_gap, w - T - side_gap);
-            let deep = (T, d - SHELF_FRONT_SETBACK);
+            let across = (carcass + side_gap, w - carcass - side_gap);
+            let deep = (back, d - SHELF_FRONT_SETBACK);
             built.add(
                 Part::new(
                     PartName::Shelf,
                     self.shelves.into(),
                     wi - SHELF_SIDE_GAP,
                     di - SHELF_FRONT_SETBACK,
+                    shelf,
                     Band::Front,
                 ),
-                self.shelf_heights(at_bottom.1, clear)
-                    .map(|y| [across, (y, y + T), deep]),
+                self.shelf_heights(floor, inside_height - occupied)
+                    .map(|y| [across, (y, y + shelf), deep]),
             );
         }
         built
@@ -286,9 +311,10 @@ impl Spec {
     /// The underside of each shelf, sharing the available clear space on the 1/32" grid.
     fn shelf_heights(&self, low: Length, clear: Length) -> impl Iterator<Item = Length> {
         let n = usize::from(self.shelves);
-        clear.split(n + 1).take(n).scan(low, |y, gap| {
+        let thickness = self.stock.shelf.length();
+        clear.split(n + 1).take(n).scan(low, move |y, gap| {
             let underside = *y + gap;
-            *y = underside + T;
+            *y = underside + thickness;
             Some(underside)
         })
     }
@@ -332,12 +358,20 @@ impl Built {
 }
 
 impl Part {
-    fn new(name: PartName, count: u32, length: Length, width: Length, band: Band) -> Self {
+    fn new(
+        name: PartName,
+        count: u32,
+        length: Length,
+        width: Length,
+        thickness: Length,
+        band: Band,
+    ) -> Self {
         Part {
             name,
             count,
             length,
             width,
+            thickness,
             band,
             notch: None,
         }
@@ -587,10 +621,10 @@ mod tests {
                 let piece = match part.notch {
                     // Below the notch, then the full depth above it.
                     Some(n) => vec![
-                        sorted([n.height, part.width - n.depth, T]),
-                        sorted([part.length - n.height, part.width, T]),
+                        sorted([n.height, part.width - n.depth, part.thickness]),
+                        sorted([part.length - n.height, part.width, part.thickness]),
                     ],
-                    None => vec![sorted([part.length, part.width, T])],
+                    None => vec![sorted([part.length, part.width, part.thickness])],
                 };
                 let sizes: Vec<_> = boxes
                     .iter()

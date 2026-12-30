@@ -10,6 +10,7 @@ use crate::cabinet::{DEPTH, HEIGHT, SHELVES, TOE_HEIGHT, TOE_SETBACK, TOP};
 pub enum Diagnostic {
     WideDoor,
     OpeningStackDoesNotFit,
+    FrontDepthOverflow,
     UnknownTop(String),
     PartTooSmall {
         part: PartName,
@@ -48,6 +49,7 @@ impl Diagnostic {
         match self {
             Self::WideDoor => "wide_door",
             Self::OpeningStackDoesNotFit => "opening_stack_does_not_fit",
+            Self::FrontDepthOverflow => "front_depth_overflow",
             Self::UnknownTop(_) => "unknown_top",
             Self::PartTooSmall { .. } => "part_too_small",
             Self::StretcherDepthConflict { .. } => "stretcher_depth_conflict",
@@ -71,6 +73,7 @@ impl Diagnostic {
             Self::ToeSetbackTooDeep { .. } => Some(DiagnosticTarget::Property(TOE_SETBACK)),
             Self::CarcassHeightConflict { .. } => Some(DiagnosticTarget::Property(HEIGHT)),
             Self::ShelfStackDoesNotFit => Some(DiagnosticTarget::Property(SHELVES)),
+            Self::FrontDepthOverflow => Some(DiagnosticTarget::Property(crate::stock::FRONT)),
             Self::WideDoor
             | Self::OpeningStackDoesNotFit
             | Self::DoorAboveHingeRange { .. }
@@ -87,6 +90,7 @@ impl fmt::Display for Diagnostic {
             Self::OpeningStackDoesNotFit => {
                 f.write_str("The opening stack does not fit on the cabinet face")
             }
+            Self::FrontDepthOverflow => f.write_str("Front stock is too thick to place on the cabinet"),
             Self::UnknownTop(top) => {
                 write!(f, "Top `{top}` is unknown, so no top or stretchers are listed")
             }
@@ -101,7 +105,7 @@ impl fmt::Display for Diagnostic {
             Self::ToeReachesCabinetHeight => f.write_str("Toe height must be less than cabinet height"),
             Self::ToeSetbackTooDeep { excess } => write!(
                 f,
-                "Toe setback is {} too deep: the notch extends past the side and the kick protrudes behind the cabinet",
+                "Toe setback is {} too deep for the side notch or toe kick",
                 excess.to_coordinate_string()
             ),
             Self::CarcassHeightConflict { shortfall } => write!(

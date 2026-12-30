@@ -1,6 +1,6 @@
 use kaleidoscope_core::Length;
 use kaleidoscope_doc::EntityId;
-use kaleidoscope_model::{Band, Cabinet, Notch, Part, PartName, layout};
+use kaleidoscope_model::{Band, Cabinet, Diagnostic, Notch, Part, PartName, Thickness, layout};
 
 use crate::{PanelBlock, PanelLine, panel_lines, panel_report};
 
@@ -136,6 +136,53 @@ fn exact_tsv_preserves_off_grid_widths() {
     assert_eq!(widths, ["609.996875", "609.600001", "609.6"]);
 }
 
+#[test]
+fn exact_tsv_keeps_same_size_shelves_of_different_stock_separate() {
+    let base = base_cabinet();
+    let mut thicker = base.clone();
+    thicker.spec.stock.shelf = Thickness::try_from(inches(0.75) + Length::from_nm(1)).unwrap();
+    let cabinets = [
+        (EntityId::from_u128(1), base),
+        (EntityId::from_u128(2), thicker),
+    ]
+    .into();
+    let report = panel_report(&layout(&cabinets, &Default::default()));
+    let text = report.exact_tsv().unwrap();
+    assert_eq!(
+        text.lines()
+            .filter(|row| row.starts_with("Shelf\t"))
+            .collect::<Vec<_>>(),
+        [
+            "Shelf\t1\t569.9125\t577.85\tPlywood\t19.05\tFront\t\t\t1",
+            "Shelf\t1\t569.9125\t577.85\tPlywood\t19.050001\tFront\t\t\t2",
+        ]
+    );
+}
+
+#[test]
+fn checked_panels_block_a_notch_past_the_side_even_when_the_kick_fits() {
+    let mut base = base_cabinet();
+    base.spec.stock.carcass = Thickness::try_from(inches(0.5)).unwrap();
+    let flush = inches(23.25);
+    for excess in [Length::ZERO, Length::from_nm(1)] {
+        base.spec.toe.setback = flush + excess;
+        let cabinets = [(EntityId::from_u128(1), base.clone())].into();
+        let report = panel_report(&layout(&cabinets, &Default::default()));
+        if excess == Length::ZERO {
+            assert!(report.exact_tsv().unwrap().contains("\t101.6\t590.55\t1\n"));
+        } else {
+            let Err(PanelBlock::Diagnostics(reasons)) = report.exact_tsv() else {
+                panic!("expected an overcut notch to block handoff");
+            };
+            assert_eq!(reasons.len(), 1);
+            assert_eq!(
+                reasons[0].diagnostic,
+                Diagnostic::ToeSetbackTooDeep { excess }
+            );
+        }
+    }
+}
+
 /// Length and width in inches.
 fn part(name: PartName, count: u32, length: f64, width: f64, band: Band) -> Part {
     Part {
@@ -145,6 +192,7 @@ fn part(name: PartName, count: u32, length: f64, width: f64, band: Band) -> Part
         width: inches(width),
         band,
         notch: None,
+        thickness: inches(0.75),
     }
 }
 
@@ -163,6 +211,7 @@ fn line(
         width: inches(width),
         band,
         notch: None,
+        thickness: inches(0.75),
         cabinets: cabinets.to_vec(),
     }
 }

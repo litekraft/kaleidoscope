@@ -215,14 +215,14 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Parentheses and further math can join the parser without touching anything else.
 
 ## 2026-11-08: How the MVP cabinet is built
-- **Context:** The panels list, the 3D view and the hardware counts all start from one set of part formulas. All MVP stock is 3/4" plywood. Stock and ready-to-assemble makers list a cabinet's depth as the box, with the door on top of it.
+- **Context:** The panels list, the 3D view and the hardware counts all start from one set of part formulas. Stock and ready-to-assemble makers list a cabinet's depth as the box, with the door on top of it.
 - **Decision:**
   - Cabinets are frameless and full overlay, with butt joints that leave part sizes unchanged.
-  - The back is 3/4" plywood applied over the rear of the box, and the sides stop in front of it.
+  - The plywood back is applied over the rear of the box, and the sides stop in front of it.
   - Base and vanity cabinets get two flat 4" stretchers. Wall and tall cabinets get a full top.
   - Sides run to the floor with a notch at the front for the toe. Wall cabinets have no toe.
   - `W`, `H` and `D` are the cabinet's width, height and depth. `D` is the box including its back and excluding its fronts, so a 24" base measures about 24 3/4" with doors.
-  - `T` is 3/4". `K` is the toe height and `S` the toe setback: 4" and 3" on base, tall and vanity cabinets, 0 on wall cabinets. `R` is the 1/16" reveal at the outer edges and `G` the 1/8" gap between fronts. `Wi` is `W − 2T` and `Di` is `D − T`.
+  - Each cabinet owns measured thicknesses for carcass (`T`, including the toe kick), applied back (`B`), shelves and decorative fronts. All four start at 3/4". `K` is the toe height and `S` the toe setback: 4" and 3" on base, tall and vanity cabinets, 0 on wall cabinets. `R` is the 1/16" reveal at the outer edges and `G` the 1/8" gap between fronts. `Wi` is `W − 2T` and `Di` is `D − B`.
   - The parts:
     - **Side**, two: `Di × H`, notched `K` high and `S` deep at the front bottom.
     - **Bottom**: `Wi × Di`, between the sides with its underside at `K`.
@@ -233,18 +233,18 @@ Significant architecture decisions, newest last. Each entry covers context, deci
     - **Shelf**: `(Wi − 1/16") × (Di − 1/2")`, centred, against the back, spaced evenly between the bottom and the top of the interior.
     - **Door**: `(W − 2R) × (H − K − 2R)`. Each door of a pair is `(W − 2R − G) / 2` wide.
     - **Drawer front**: `W − 2R` wide. In a stack of `n` fronts, the heights add up to `H − K − 2R − (n − 1)G`.
-    - Fronts are `T` thick, on the face of the box, starting `R` above `K`.
+    - Fronts use their own thickness, on the face of the box, starting `R` above `K`.
   - Edge banding goes on the front edges of sides, bottoms, tops, front stretchers and shelves, and all four edges of doors and drawer fronts. Backs, rear stretchers and toe kicks have none. Listed sizes are finished sizes, with no deduction for band thickness.
   - Grain runs up the cabinet on sides, backs and doors, and left to right on every other part.
   - Drawer boxes are bought in, never cut from plywood.
   - Formulas read each cabinet's own toe and top values and never its type, so a shop's own type name builds the same way.
   - A part that works out to zero or less stays off the list and the cabinet shows a warning. The edit still goes through.
   - If the shelves' combined thickness exceeds the inside height, the cabinet warns and omits the whole shelf stack from the model and lists, including its pins. A stack that fits gets no minimum-clearance warning.
-  - A 24" × 34 1/2" × 24" base with one door and one shelf has sides 23 1/4" × 34 1/2", bottom 22 1/2" × 23 1/4", two stretchers 22 1/2" × 4", back 24" × 30 1/2", toe kick 22 1/2" × 4", shelf 22 7/16" × 22 3/4" and door 23 7/8" × 30 3/8".
+  - With default stock, a 24" × 34 1/2" × 24" base with one door and one shelf has sides 23 1/4" × 34 1/2", bottom 22 1/2" × 23 1/4", two stretchers 22 1/2" × 4", back 24" × 30 1/2", toe kick 22 1/2" × 4", shelf 22 7/16" × 22 3/4" and door 23 7/8" × 30 3/8".
 - **Consequences:**
   - The notch is the one non-rectangular cut, and the 3D view draws a side as two boxes.
   - Wall cabinets hang by screws through the back. Whether those screws alone meet the rule that hanging loads go to the case members is unconfirmed, and a hanging rail is the answer if they do not.
-  - All construction types are planned. Ladder bases, levelling legs, captured backs, dados and blind dados each arrive as a construction option with its own formulas, and thin grooved backs arrive with stock other than 3/4" plywood.
+  - All construction types are planned. Ladder bases, levelling legs, captured backs, dados and blind dados each arrive as a construction option with its own formulas, including the option of thin grooved backs.
   - The edge of the back shows on the exposed end of a run until end panels arrive.
   - Cut sizes that deduct band thickness build on these finished sizes.
 
@@ -331,7 +331,7 @@ Significant architecture decisions, newest last. Each entry covers context, deci
   - Undo and redo stay on the keyboard until buttons earn a place.
 
 ## 2026-11-08: How the MVP 3D view looks and moves
-- **Context:** The 3D view is where a shop watches a kitchen take shape and shows it to the customer. Every MVP part is a rectangular piece of 3/4" plywood, so the view can draw the real parts as boxes with nothing to model or texture.
+- **Context:** The 3D view is where a shop watches a kitchen take shape and shows it to the customer. Straight cabinet parts can be drawn as boxes without needing detailed models or textures.
 - **Decision:**
   - The view draws each part as a box at its real size and place, from how the MVP cabinet is built. A notched side is two boxes.
   - Carcass parts are birch and fronts are painted warm white, on every cabinet. Fronts and pulls darken a little in the dark theme. The floor and wall are plain warm tones that follow the theme.
@@ -362,8 +362,8 @@ Significant architecture decisions, newest last. Each entry covers context, deci
 - **Decision:**
   - The ribbon opens into two tables side by side, panels and hardware, for the selection. Kitchen or nothing selected lists the whole job, a run lists its cabinets, and a cabinet or anything below it lists that cabinet. The ribbon's totals add up the Qty columns.
   - The panels table reads Part, Qty, Length, Width, Band and Cabinets. Cabinets gives the numbers from the tree and hides when the list covers one cabinet.
-  - Length is always the dimension along the grain and Width the one across it, so Length can be the shorter side. A heading above the table reads `All panels 3/4" plywood. Length runs with the grain.`
-  - Panels with the same name, exact size, notch and band share a line with a count, at every level of selection. Stretchers list as Front stretcher and Rear stretcher.
+  - Length is always the dimension along the grain and Width the one across it, so Length can be the shorter side. The heading includes the uniform default thickness when applicable; otherwise the preview shows each row's exact thickness in millimetres.
+  - Panels with the same name, exact size (including thickness), notch and band share a line with a count, at every level of selection. Stretchers list as Front stretcher and Rear stretcher.
   - The panels table does not show notch details. A notched side is named `Side`, just like a plain side.
   - Band reads `Front` for one front edge, `All 4` for doors and drawer fronts, and `—` for none.
   - The hardware table reads Item, Qty and Spec, merged across the selection by product and spec. Item is the Library entry's name. Slides and locking devices count in pairs. A drawer box's spec reads `16 3/32" W × 21" L × 4 1/2" H`.

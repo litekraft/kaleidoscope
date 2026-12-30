@@ -39,6 +39,7 @@ pub fn blocks_exact_panels(diagnostic: &Diagnostic) -> bool {
         UnknownTop(_)
         | PartTooSmall { .. }
         | OpeningStackDoesNotFit
+        | FrontDepthOverflow
         | ShelfStackDoesNotFit
         | StretcherDepthConflict { .. }
         | ToeReachesCabinetHeight
@@ -61,7 +62,6 @@ impl PanelReport {
     /// Finished panel sizes in exact millimetres, not cutting blanks.
     pub fn exact_tsv(&self) -> Result<String, PanelBlock<'_>> {
         let lines = self.checked_lines()?;
-        let thickness = kaleidoscope_model::PANEL_THICKNESS.to_mm_string();
         let mut text = String::from(
             "part\tquantity\tfinished_length_mm (with grain)\tfinished_width_mm\tmaterial\tthickness_mm\tband\tnotch_height_mm\tnotch_depth_mm\tcabinets\n",
         );
@@ -77,11 +77,12 @@ impl PanelReport {
                 .collect::<Vec<_>>()
                 .join(", ");
             text.push_str(&format!(
-                "{}\t{}\t{}\t{}\tPlywood\t{thickness}\t{}\t{height}\t{depth}\t{cabinets}\n",
+                "{}\t{}\t{}\t{}\tPlywood\t{}\t{}\t{height}\t{depth}\t{cabinets}\n",
                 line.part,
                 line.qty,
                 line.length.to_mm_string(),
                 line.width.to_mm_string(),
+                line.thickness.to_mm_string(),
                 line.band,
             ));
         }
@@ -136,6 +137,7 @@ pub struct PanelLine {
     pub width: Length,
     pub notch: Option<Notch>,
     pub band: &'static str,
+    pub thickness: Length,
     /// The numbers of the cabinets the panels go to, in creation order.
     pub cabinets: Vec<u32>,
 }
@@ -163,6 +165,7 @@ pub fn panel_lines<'a>(cabinets: impl IntoIterator<Item = (u32, &'a [Part])>) ->
                 Band::Front => "Front",
                 Band::All => "All 4",
             },
+            thickness: key.thickness,
             cabinets: numbers.into_iter().collect(),
         })
         .collect()
@@ -177,6 +180,7 @@ struct Key {
     width: Reverse<Length>,
     notch: Option<Notch>,
     band: Band,
+    thickness: Length,
 }
 
 impl Key {
@@ -188,6 +192,7 @@ impl Key {
             width: Reverse(part.width),
             notch: part.notch,
             band: part.band,
+            thickness: part.thickness,
         }
     }
 }

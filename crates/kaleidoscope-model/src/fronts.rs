@@ -2,9 +2,9 @@
 
 use kaleidoscope_core::Length;
 
-use crate::Opening;
 use crate::cabinet::{Size, Spec};
-use crate::parts::{T, inches};
+use crate::parts::inches;
+use crate::{Diagnostic, Opening};
 
 /// The reveal at each outer edge of the front.
 const REVEAL: Length = inches(1, 16);
@@ -27,12 +27,28 @@ pub struct FrontBox {
 
 impl Spec {
     /// The fronts its `stack` of openings puts on the face of the box, top to bottom, with the cabinet's least corner at `at`. A stack that overruns the cabinet's face draws only the fronts that fit on it.
-    pub(crate) fn fronts(&self, at: [Length; 3], stack: &[&Opening]) -> (Vec<FrontBox>, bool) {
+    pub(crate) fn fronts(
+        &self,
+        at: [Length; 3],
+        stack: &[&Opening],
+    ) -> (Vec<FrontBox>, Option<Diagnostic>) {
+        if stack.is_empty() {
+            return (Vec::new(), None);
+        }
         let Size {
             width: w,
             height: h,
             depth: d,
         } = self.size;
+        let thickness = self.stock.front.length();
+        if d.checked_add(thickness).is_none()
+            || at[2]
+                .checked_add(d)
+                .and_then(|face| face.checked_add(thickness))
+                .is_none()
+        {
+            return (Vec::new(), Some(Diagnostic::FrontDepthOverflow));
+        }
         let zero = Length::ZERO;
         let across = w - REVEAL - REVEAL;
         let fixed: Length = stack
@@ -69,7 +85,7 @@ impl Spec {
                     fronts.push(FrontBox {
                         opening_index,
                         min: [at[0] + left, at[1] + bottom, at[2] + d],
-                        size: [width, height, T],
+                        size: [width, height, thickness],
                         drawer: opening.spec.kind == DRAWER,
                         right_leaf: index == 1,
                     });
@@ -80,7 +96,10 @@ impl Spec {
             }
             top = bottom - GAP;
         }
-        (fronts, skipped)
+        (
+            fronts,
+            skipped.then_some(Diagnostic::OpeningStackDoesNotFit),
+        )
     }
 }
 

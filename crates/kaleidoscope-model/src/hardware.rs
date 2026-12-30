@@ -63,6 +63,7 @@ fn drawer_fits<'a>(
     slide: &Slide,
 ) -> impl Iterator<Item = DrawerFit> + 'a {
     let fit = &slide.fit;
+    // This is the existing purchased box, not a fit rule for shop-built drawer stock.
     let width = width - fit.box_width_deduction;
     let height_deduction = fit.box_height_deduction;
     let length = fit
@@ -89,8 +90,8 @@ fn drawer_fits<'a>(
             let lower = fronts.get(index + 1).map_or(bottom, |below| {
                 midpoint(below.min[1] + below.size[1], front.min[1]).max(bottom)
             });
-            let height =
-                Length::from_nm((upper - lower - height_deduction).nm().div_euclid(step) * step);
+            let available = (upper - lower - height_deduction).max(Length::ZERO);
+            let height = Length::from_nm(available.nm() / step * step);
             let size =
                 (width > Length::ZERO && height > Length::ZERO).then_some([width, length, height]);
             DrawerFit::Slide { length, size }

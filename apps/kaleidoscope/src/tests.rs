@@ -1162,6 +1162,71 @@ fn text_value(app: &Harness<'_, Kaleidoscope>, label: &str) -> String {
         .unwrap_or_default()
 }
 
+#[test]
+fn mixed_shelf_stock_stays_separate_in_both_clipboard_outputs_after_reopen() {
+    let db = TempDb::new();
+    let mut store = Store::open(&db.0).unwrap();
+    let id = Uuid::from_u128(1);
+    store.create_job(id, "Mixed stock", 1_000).unwrap();
+    let mut ids = (10..).map(EntityId::from_u128);
+    let mut session = Session::open(
+        store.job(id).unwrap().document().unwrap(),
+        Box::new(move || ids.next().unwrap()),
+    );
+    let template = cabinet_templates()
+        .unwrap()
+        .iter()
+        .find(|t| t.name == "Base, 1 door")
+        .unwrap();
+    let add = |s: &mut Session| {
+        s.execute("cabinet.create", json!({"template": template.id}))
+            .unwrap()
+    };
+    add(&mut session);
+    let second = add(&mut session);
+    session
+        .execute(
+            "cabinet.set",
+            json!({"id": second["id"], "key": "stock.shelf", "value": {"length": 18_000_000}}),
+        )
+        .unwrap();
+    store
+        .save_job(&Job::read(session.document()).unwrap(), 2_000)
+        .unwrap();
+    let mut app = app_at(db.0.clone());
+    click(&mut app, "Mixed stock");
+    click(&mut app, "Panels · 18 · 2 cabinets");
+    assert!(shows(&app, "Thickness (mm)"));
+    assert!(!shows(
+        &app,
+        "All panels 3/4\" plywood. Length runs with the grain."
+    ));
+    for (action, expected) in [
+        (
+            "Copy preview",
+            [
+                "Shelf\t1\t22 7/16\"\t22 3/4\"\tFront\t18\t2",
+                "Shelf\t1\t22 7/16\"\t22 3/4\"\tFront\t19.05\t1",
+            ],
+        ),
+        (
+            "Copy exact panels",
+            [
+                "Shelf\t1\t569.9125\t577.85\tPlywood\t18\tFront\t\t\t2",
+                "Shelf\t1\t569.9125\t577.85\tPlywood\t19.05\tFront\t\t\t1",
+            ],
+        ),
+    ] {
+        let text = clipboard_after(&mut app, action).unwrap();
+        assert_eq!(
+            text.lines()
+                .filter(|row| row.starts_with("Shelf\t"))
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
 const LEFT_EDGE: &str = "From left wall end (in)";
 const PLACEMENT_KITCHEN: &str = "Placement Kitchen";
 const MOVING_CABINET: &str = "3 Wall, 1 door";

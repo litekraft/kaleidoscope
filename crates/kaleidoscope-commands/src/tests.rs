@@ -1794,6 +1794,7 @@ fn part(name: &str, count: u32, length: f64, width: f64, band: &str) -> Json {
         "count": count,
         "length": nm(length),
         "width": nm(width),
+        "thickness": nm(0.75),
         "band": band,
         "notch": null,
     })
@@ -2435,6 +2436,7 @@ fn line(part: &str, qty: u32, length: f64, width: f64, band: &str, cabinets: &[u
         "qty": qty,
         "length": nm(length),
         "width": nm(width),
+        "thickness": nm(0.75),
         "band": band,
         "notch": null,
         "cabinets": cabinets,
@@ -2620,6 +2622,36 @@ fn report_panels_tracks_correction_and_undo_without_changing_the_job() {
     assert_eq!(report_panels(&mut s, &both)["ready"], true);
     s.undo().unwrap();
     assert_eq!(report_panels(&mut s, &both), blocked);
+}
+
+#[test]
+fn report_panels_blocks_front_stock_that_overflows_the_outer_depth() {
+    let mut s = job_session();
+    let cabinet = base_cabinet(&mut s);
+    let limit = i64::MAX - nm(24.0);
+    for thickness in [limit, limit + 1] {
+        s.execute(
+            "cabinet.set",
+            json!({
+                "id": cabinet, "key": "stock.front", "value": {"length": thickness}
+            }),
+        )
+        .unwrap();
+        let report = report_panels(&mut s, &[cabinet]);
+        let door = report["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["part"] == "Door");
+        if thickness == limit {
+            assert_eq!(report["ready"], true);
+            assert_eq!(door.unwrap()["thickness"], limit);
+        } else {
+            assert_eq!(report["ready"], false);
+            assert_eq!(report["diagnostics"][0]["code"], "front_depth_overflow");
+            assert_eq!(door, None);
+        }
+    }
 }
 
 #[test]
